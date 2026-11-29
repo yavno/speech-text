@@ -29,12 +29,13 @@ public enum RewriteModes {
             whenToUse: "An email, letter, chat message or reply addressed to someone.",
             // A letter's greeting and sign-off said as such: "only where the form calls for
             // them" left GPT-6 Luna writing one-line letters into Gmail, 2 of 3 times, which
-            // the owner wants in every email; a chat message gets neither (#115, 2026-11-26).
+            // the owner wants in every email (#115, 2026-11-26). A chat message has no rule
+            // either way: "polite and natural for the app" decides (the owner, 2026-11-29).
             instructions: """
             Write the message in the register asked for, else polite and natural for the \
             app. A letter (mail, or asked for) opens with a greeting and ends with a \
-            sign-off unless it continues one; a chat message has neither. Invent no names, \
-            dates or facts; leave an obvious [placeholder].
+            sign-off unless it continues one. Invent no names, dates or facts; leave an \
+            obvious [placeholder].
             """
         ),
         PromptPreset(
