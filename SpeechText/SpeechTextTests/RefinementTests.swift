@@ -470,9 +470,10 @@ final class RewriteModesTests: XCTestCase {
         // Today's prompt is 3615 characters with its six built-ins; this one, 3100, its
         // framing 1878 and the three modes 1222 (2026-11-04); Clean-up alone is 1539 with the
         // context rule a field for another program gained in review (2026-11-06). The modes
-        // 1301 once Message said a letter's greeting and sign-off and Structured Markdown
+        // 1329 once Message said a letter's greeting and sign-off and Structured Markdown
         // headings (#115, 2026-11-26): the length is a rate-limit budget, not a latency one.
-        // The framing 2019 once a title named for the text counted as a heading (#115).
+        // The framing 2019 once a title named for the text counted as a heading (#115). The
+        // modes 1301 once Message dropped its chat rule (2026-11-29).
         let framing = RewriteModes.routingPrompt(modes: [], defaultID: nil, forAnotherProgram: false).count
         let whole = RewriteModes.request(context: nil, presets: builtIns).system.count
         XCTAssertLessThanOrEqual(framing, 2050, "framing is \(framing) characters")
