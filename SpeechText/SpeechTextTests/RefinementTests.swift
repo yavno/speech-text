@@ -470,7 +470,7 @@ final class RewriteModesTests: XCTestCase {
         // Today's prompt is 3615 characters with its six built-ins; this one, 3100, its
         // framing 1878 and the three modes 1222 (2026-11-04); Clean-up alone is 1539 with the
         // context rule a field for another program gained in review (2026-11-06). The modes
-        // 1329 once Message said a letter's greeting and sign-off and Structured Markdown
+        // 1301 once Message said a letter's greeting and sign-off and Structured Markdown
         // headings (#115, 2026-11-26): the length is a rate-limit budget, not a latency one.
         // The framing 2019 once a title named for the text counted as a heading (#115).
         let framing = RewriteModes.routingPrompt(modes: [], defaultID: nil, forAnotherProgram: false).count
@@ -983,14 +983,14 @@ final class RewriteRouterTests: XCTestCase {
     /// not change for #114. These are the SHA-256 of what the service sent with no step one,
     /// first read at 40ac8ad7, the commit before #111 added the Markdown fact, and read
     /// again where the one-step prompt changed on purpose and was measured (#115's rules
-    /// and modes, 2026-11-26). Frozen values, so a change to the fact's path that reached
-    /// this request cannot also change the expectation; apps on the list and off it, and an
-    /// editor on a Markdown file.
+    /// and modes, 2026-11-26; Message without a chat rule, 2026-11-29). Frozen values, so a
+    /// change to the fact's path that reached this request cannot also change the
+    /// expectation; apps on the list and off it, and an editor on a Markdown file.
     func testTheOneStepRequestIsTheOneSentBeforeMarkdownWasKnown() async throws {
         let contexts: [(FocusContext, String)] = [
-            (slack, "88e37ede1b77913ac12731643c1a92bd3feab157e9ec11ab30e9955d7377c927"),
-            (FocusContext(appName: "Discord", bundleID: "com.hnc.Discord", windowTitle: "#general"), "cf1536c8add78b8a6927606c4d53cbdab2d94c44dd79c32779954584e61df758"),
-            (FocusContext(appName: "Obsidian", bundleID: "md.obsidian", windowTitle: "Notes.md - Vault"), "094c81534220ca7940e1e26a6e499f0f8ef9e2a15d5448713db836484c0abcf1"),
+            (slack, "1872d6158c48ba4661e04e6daa70d0ffd1a9b6d294626ce2d72c3a811e081ccd"),
+            (FocusContext(appName: "Discord", bundleID: "com.hnc.Discord", windowTitle: "#general"), "6c841ba64afd88a51de6ba5364f56fc2a50ad6e76f3b8fe600888ce74a2bf411"),
+            (FocusContext(appName: "Obsidian", bundleID: "md.obsidian", windowTitle: "Notes.md - Vault"), "f1ad868a615c3af8fb9a54098541af90ffedb839f5e81af888ad7009331470dd"),
             (FocusContext(appName: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92", windowTitle: "README.md — speech-text"), "147573e9a63572457051e33a1b6cdb582b196094363dbe070bbf7ba82ae7eaf4"),
             (FocusContext(appName: "T3 Code", bundleID: "com.t3tools.t3code"), "bafe8eff3a36707a643e0597895bb0eb74c3befba1308b1e37dc71ccd06e7d39"),
             (FocusContext(appName: "Claude", bundleID: "com.anthropic.claudefordesktop"), "69f939894c28047fa79ffbb9d606417a82996443467d5cb744f62baffe01c215"),
