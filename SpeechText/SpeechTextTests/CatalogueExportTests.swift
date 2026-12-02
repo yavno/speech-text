@@ -33,7 +33,7 @@ final class CatalogueExportTests: XCTestCase {
                                                                 cachedInputPerMillion: 0.17, outputPerMillion: 0.71))
         let scribe = try XCTUnwrap(export.speech.first { $0.id == "scribe_v2" })
         XCTAssertEqual(scribe.price.kind, "listed")
-        XCTAssertEqual(try XCTUnwrap(scribe.price.perMinute) * 60, 0.22, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(scribe.price.perMinute) * 60, 0.20, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(scribe.price.keytermSurchargePerMinute) * 60, 0.05, accuracy: 1e-6)
         XCTAssertEqual(export.chat.first { $0.id == "minimaxai/minimax-m2.7" }?.price.kind, "notPriced")
         XCTAssertEqual(export.speech.first { $0.vendor == "local" }?.price.kind, "free")

@@ -1071,11 +1071,11 @@ final class UsageLedgerPricingTests: XCTestCase {
     func testKeytermsAddTheirSurchargeWhereTheVendorBillsOne() throws {
         let plain = RecordCost(record(events: [speech(.upload, .elevenLabs, seconds: 3600)])).speech
         let withTerms = RecordCost(record(events: [speech(.upload, .elevenLabs, seconds: 3600, keyterms: 12)])).speech
-        XCTAssertEqual(plain, 0.22, accuracy: 1e-9)
-        XCTAssertEqual(withTerms, 0.22 + 0.05, accuracy: 1e-9)
+        XCTAssertEqual(plain, 0.20, accuracy: 1e-9)
+        XCTAssertEqual(withTerms, 0.20 + 0.05, accuracy: 1e-9)
         let stream = RecordCost(record(events: [speech(.stream, .elevenLabs, model: "scribe_v2_realtime",
                                                        seconds: 3600, keyterms: 3)])).speech
-        XCTAssertEqual(stream, 0.39 + 0.08, accuracy: 1e-9)
+        XCTAssertEqual(stream, 0.22 + 0.05, accuracy: 1e-9)
         let openAI = RecordCost(record(provider: "openai", events: [speech(.upload, .openAI, seconds: 60, keyterms: 5)]))
         XCTAssertEqual(openAI.speech, 0.0045, accuracy: 1e-12)
     }

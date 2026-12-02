@@ -235,7 +235,7 @@ public let chatModelCatalog: [ChatModelDescriptor] = [
                         lifecycle: .superseded(by: "gpt-6.1-terra")),
     ChatModelDescriptor(provider: .openai, id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol",
                         reasoningEffort: "none", reasoningOutput: .unchanged, refusalFallbacks: false,
-                        price: .listed(.perMillion(input: 4, cachedInput: 0.40, output: 20)),
+                        price: .listed(.perMillion(input: 5, cachedInput: 0.50, output: 30)),
                         lifecycle: .superseded(by: "gpt-6.2-sol")),
 ] + localChatModels.map { local in
     // No switches: reasoning is the template's business (`ChatTemplates`), not a request's.
