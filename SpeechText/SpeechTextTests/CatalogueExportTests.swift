@@ -29,8 +29,8 @@ final class CatalogueExportTests: XCTestCase {
     func testPricesAreWrittenInTheVendorsOwnUnits() throws {
         let gptOSS = try XCTUnwrap(export.chat.first { $0.id == "openai/gpt-oss-120b" })
         XCTAssertEqual(gptOSS.vendor, "groq")
-        XCTAssertEqual(gptOSS.price, CatalogueExport.ChatPrice(kind: "listed", inputPerMillion: 0.15,
-                                                                cachedInputPerMillion: 0.075, outputPerMillion: 0.60))
+        XCTAssertEqual(gptOSS.price, CatalogueExport.ChatPrice(kind: "listed", inputPerMillion: 0.33,
+                                                                cachedInputPerMillion: 0.17, outputPerMillion: 0.71))
         let scribe = try XCTUnwrap(export.speech.first { $0.id == "scribe_v2" })
         XCTAssertEqual(scribe.price.kind, "listed")
         XCTAssertEqual(try XCTUnwrap(scribe.price.perMinute) * 60, 0.22, accuracy: 1e-6)

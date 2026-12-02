@@ -142,17 +142,17 @@ public struct ChatRates: Hashable, Sendable {
 /// the owner's call; none of the GPT-6 family is measured on the corpus.
 ///
 /// Prices are pay-as-you-go list prices per million tokens as of `UsagePrices.checked`
-/// (docs/prices.md): Groq's models page (cached input for gpt-oss at the 50 % discount its
-/// prompt-caching page states, and for Qwen3.8 27B from `/v1/models`, the one place it is
-/// published), Anthropic's pricing page (cache hits as the
-/// cached price), OpenAI's pricing page (standard tier). A model on this Mac is free.
+/// (docs/prices.md): Groq's models page (cached input from gpt-oss's own model pages, and
+/// for Qwen3.8 27B from `/v1/models`, the one place it is published), Anthropic's
+/// pricing page (cache hits as the cached price), OpenAI's pricing page (standard tier).
+/// A model on this Mac is free.
 public let chatModelCatalog: [ChatModelDescriptor] = [
     ChatModelDescriptor(provider: .groq, id: "openai/gpt-oss-120b", displayName: "GPT-OSS 120B",
                         reasoningEffort: "low", reasoningOutput: .excluded, refusalFallbacks: false,
-                        price: .listed(.perMillion(input: 0.15, cachedInput: 0.075, output: 0.60))),
+                        price: .listed(.perMillion(input: 0.33, cachedInput: 0.17, output: 0.71))),
     ChatModelDescriptor(provider: .groq, id: "openai/gpt-oss-20b", displayName: "GPT-OSS 20B (fastest)",
                         reasoningEffort: "low", reasoningOutput: .excluded, refusalFallbacks: false,
-                        price: .listed(.perMillion(input: 0.075, cachedInput: 0.0375, output: 0.30))),
+                        price: .listed(.perMillion(input: 0.17, cachedInput: 0.09, output: 0.36))),
     ChatModelDescriptor(provider: .groq, id: "qwen/qwen3.8-27b", displayName: "Qwen3.8 27B (preview)",
                         reasoningEffort: "none", reasoningOutput: .hidden, refusalFallbacks: false,
                         price: .listed(.perMillion(input: 0.80, cachedInput: 0.40, output: 4.00))),
