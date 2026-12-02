@@ -30,10 +30,12 @@ retires or adds ([vendor watch](vendor-watch.md)).
 The pay-as-you-go, standard-tier price, in US dollars:
 
 - **Groq:** the models page, console.groq.com/docs/models (speech by the hour, chat per
-  million tokens). Cached input: the prompt-caching page lists the models it covers and
-  a 50 % discount, but the cached price itself is stated only by `/v1/models`, which the
-  vendor watch reads; use its figure (gpt-oss's is half the input price rounded up, as of
-  2 December 2026). Every other model's cached price is its input price.
+  million tokens). Cached input: each model's own page, console.groq.com/docs/model/<id>,
+  where it has a *Cached Input* line (gpt-oss: half the input price rounded up, as of
+  2 December 2026).
+  Qwen3.8 27B's page has none, and its cached price ($0.40) is stated only by
+  `/v1/models`, which the vendor watch reads. Every other model's cached price is its
+  input price.
 - **ElevenLabs:** elevenlabs.io/pricing/api. Scribe v2 and Scribe v2 Realtime by the hour,
   and *keyterm prompting* as a separate line per model. Use the pricing page's figure,
   not the API reference's percentage.

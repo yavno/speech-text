@@ -142,8 +142,8 @@ public struct ChatRates: Hashable, Sendable {
 /// the owner's call; none of the GPT-6 family is measured on the corpus.
 ///
 /// Prices are pay-as-you-go list prices per million tokens as of `UsagePrices.checked`
-/// (docs/prices.md): Groq's models page (cached input from `/v1/models`, the one place
-/// the figure is published: half the input price, rounded up, for gpt-oss), Anthropic's
+/// (docs/prices.md): Groq's models page (cached input from gpt-oss's own model pages, and
+/// for Qwen3.8 27B from `/v1/models`, the one place it is published), Anthropic's
 /// pricing page (cache hits as the cached price), OpenAI's pricing page (standard tier).
 /// A model on this Mac is free.
 public let chatModelCatalog: [ChatModelDescriptor] = [
