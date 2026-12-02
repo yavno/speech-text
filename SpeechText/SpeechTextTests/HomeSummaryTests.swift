@@ -219,8 +219,8 @@ final class ListPriceTests: XCTestCase {
     private let speech: [String: (Double, Double)] = [
         "groq/whisper-large-v3-turbo": (0.04 / 60, 0),
         "groq/whisper-large-v3": (0.111 / 60, 0),
-        "elevenLabs/scribe_v2": (0.22 / 60, 0.05 / 60),
-        "elevenLabs/scribe_v2_realtime": (0.39 / 60, 0.08 / 60),
+        "elevenLabs/scribe_v2": (0.20 / 60, 0.05 / 60),
+        "elevenLabs/scribe_v2_realtime": (0.22 / 60, 0.05 / 60),
         "openAI/gpt-transcribe": (0.0045, 0),
         "openAI/gpt-4o-mini-transcribe": (0.003, 0),
         "openAI/gpt-live-transcribe": (0.017, 0),
@@ -240,7 +240,7 @@ final class ListPriceTests: XCTestCase {
         "anthropic/claude-haiku-5-5": (0.10, 0.01, 0.50),
         "openai/gpt-5.6-luna": (0.20, 0.02, 1.20),
         "openai/gpt-5.6-terra": (2, 0.20, 12),
-        "openai/gpt-5.6-sol": (4, 0.40, 20),
+        "openai/gpt-5.6-sol": (5, 0.50, 30),
         "openai/gpt-6-luna": (0.10, 0.01, 0.50),
         "openai/gpt-6-sol": (2, 0.20, 10),
         "openai/gpt-6.1-terra": (1, 0.05, 5),
@@ -302,7 +302,7 @@ final class ListPriceTests: XCTestCase {
     }
 
     func testTheTableSaysWhenItWasChecked() {
-        XCTAssertEqual(UsagePrices.checkedText, "26 October 2026")
+        XCTAssertEqual(UsagePrices.checkedText, "2 December 2026")
         XCTAssertEqual(UsagePrices.disclaimer, "estimated from known prices")
     }
 }

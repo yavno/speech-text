@@ -3625,19 +3625,19 @@
         }
       }
     },
-    "The previous Sol. Costs twice as much." : {
+    "The previous Sol. Costs about three times as much." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Sol is a model's name.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El Sol anterior. Cuesta el doble."
+            "value" : "El Sol anterior. Cuesta casi el triple."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Попередня Sol. Коштує вдвічі більше."
+            "value" : "Попередня Sol. Коштує приблизно втричі більше."
           }
         }
       }

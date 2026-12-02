@@ -242,7 +242,7 @@ public let sttModelCatalog: [STTModelDescriptor] = {
         STTModelDescriptor(
             id: "scribe_v2", vendor: .elevenLabs, displayName: "Scribe v2",
             delivery: .upload, language: .single, batchUpload: .itself, requirement: elevenLabsKey,
-            price: .listed(SpeechRates(perHour: 0.22, keytermSurchargePerHour: 0.05)),
+            price: .listed(SpeechRates(perHour: 0.20, keytermSurchargePerHour: 0.05)),
             languages: scribeLanguages, languageNotes: [:],
             vocabulary: .termList(.scribeUpload)
         ),
@@ -252,7 +252,7 @@ public let sttModelCatalog: [STTModelDescriptor] = {
             id: elevenLabsRealtimeModel, vendor: .elevenLabs, displayName: "Scribe v2 Realtime — live text",
             delivery: .realtime(.init(sampleRate: 16_000, transcripts: .cumulative, serverVAD: true)),
             language: .single, batchUpload: .model("scribe_v2"), requirement: elevenLabsKey,
-            price: .listed(SpeechRates(perHour: 0.39, keytermSurchargePerHour: 0.08)),
+            price: .listed(SpeechRates(perHour: 0.22, keytermSurchargePerHour: 0.05)),
             // UNVERIFIED: ElevenLabs gives the realtime model "90+ languages" and no list of
             // its own (checked 2026-10-17), so Scribe v2's list stands in for it.
             languages: scribeLanguages, languageNotes: [:],
