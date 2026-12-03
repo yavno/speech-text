@@ -459,6 +459,21 @@ final class LooseModeMarkerTests: XCTestCase {
         XCTAssertNil(TextRefinementService.parse(raw, presetNames: presets).presetName)
     }
 
+    /// gpt-6-luna, 2026-12-03: the marker's name alone on line 1, without brackets.
+    func testABarePresetNameOnLineOneComesOff() {
+        let r = TextRefinementService.parse("Message\nЗустріч переносимо на п’ятницю.",
+                                            presetNames: ["Polish", "Message"])
+        XCTAssertEqual(r.presetName, "Message")
+        XCTAssertEqual(r.text, "Зустріч переносимо на п’ятницю.")
+    }
+
+    func testABareNameIsTakenOnlyAsAWholeLineWithTextBelow() {
+        XCTAssertEqual(TextRefinementService.parse("Translate", presetNames: presets).text, "Translate")
+        let raw = "Email to Anna\nHi Anna,"
+        XCTAssertEqual(TextRefinementService.parse(raw, presetNames: presets).text, raw)
+        XCTAssertNil(TextRefinementService.parse(raw, presetNames: presets).presetName)
+    }
+
     func testWithoutPresetNamesTheStrictParserIsUnchanged() {
         XCTAssertEqual(TextRefinementService.parse("<<Email>>\nHi").text, "<<Email>>\nHi")
     }

@@ -406,8 +406,9 @@ public enum TextRefinementService {
     /// the closing `</mode:NAME>` a model sometimes adds at the very end, taken only when
     /// it names the same preset: `</div>` closing a reply's own HTML is the reply's.
     private static func takeLooseModeMarker(from text: String, presetNames: [String]) -> (String, String)? {
-        guard !presetNames.isEmpty,
-              let match = text.range(of: #"^<{1,2}\s*(?:mode\s*:\s*)?([^<>\n]+?)\s*>{1,2}"#,
+        guard !presetNames.isEmpty else { return nil }
+        if let bare = takeBareModeName(from: text, presetNames: presetNames) { return bare }
+        guard let match = text.range(of: #"^<{1,2}\s*(?:mode\s*:\s*)?([^<>\n]+?)\s*>{1,2}"#,
                                      options: .regularExpression)
         else { return nil }
         let inner = text[match]
@@ -421,6 +422,21 @@ public enum TextRefinementService {
            closingTagName(rest[closing]).caseInsensitiveCompare(name) == .orderedSame {
             rest = String(rest[..<closing.lowerBound])
         }
+        return (name, rest)
+    }
+
+    /// A first line that is a preset's name and nothing else, with the text below it: the
+    /// marker written without its brackets. gpt-6-luna replied `Message` and then the
+    /// message to a Slack dictation (2026-12-03, one of 843 entries in the owner's History),
+    /// and the name was pasted with it. Taken only when the whole line is the name and text
+    /// follows, so a reply that is just "Translate", or opens with "Message to Anna", stays.
+    private static func takeBareModeName(from text: String, presetNames: [String]) -> (String, String)? {
+        guard let newline = text.firstIndex(where: \.isNewline) else { return nil }
+        let line = text[..<newline].trimmingCharacters(in: .whitespaces)
+        let rest = text[newline...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rest.isEmpty,
+              let name = presetNames.first(where: { $0.caseInsensitiveCompare(line) == .orderedSame })
+        else { return nil }
         return (name, rest)
     }
 
