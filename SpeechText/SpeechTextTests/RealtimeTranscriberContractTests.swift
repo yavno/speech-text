@@ -560,12 +560,12 @@ final class RealtimeTranscriberContractTests: XCTestCase {
 
             rig.clock.advance(by: STTTuning.streamFinishTimeoutSeconds)
             await eventually("\(vendor)'s finish to return") { done.isSet }
+            await eventually("\(vendor)'s events to end") { rig.log.hasEnded }
             XCTAssertEqual(rig.log.failures.count, 1, "\(vendor)")
             guard case TranscriptionError.realtime(_, let code, _)? = rig.log.failures.first else {
                 return XCTFail("expected a realtime failure, got \(rig.log.failures)")
             }
             XCTAssertEqual(code, vendor == .scribe ? "no_commit_reply" : "no_transcript", "\(vendor)")
-            await eventually("\(vendor)'s events to end") { rig.log.hasEnded }
             XCTAssertTrue(rig.socket.isCancelled, "\(vendor)")
         }
     }
