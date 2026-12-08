@@ -81,9 +81,10 @@ public enum STTTuning {
     /// rejected: the reply to each client commit often ended in an invented sentence.
     static let streamLongestTrustedSegmentSeconds: Double = 30
 
-    /// How long `finish()` waits for the transcript of its final commit before pasting
-    /// what it has. Scribe normally answers well inside a second; this only bounds the
-    /// wait when the server is slow or the reply is lost, so the paste can never hang.
+    /// How long `finish()` waits for the transcript of its final commit. Scribe normally
+    /// answers well inside a second; this only bounds the wait, so the paste can never
+    /// hang. With no reply by then the stream fails and the stop uploads the segment
+    /// (docs/decisions.md › A commit with no reply is answered by the upload).
     static let streamFinishTimeoutSeconds: Double = 4
 
     /// How long a stop made before the realtime session is ready waits for it. OpenAI's
