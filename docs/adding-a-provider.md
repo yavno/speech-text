@@ -183,7 +183,8 @@ Read the streaming entries in docs/decisions.md › Key patterns first. The rule
 - **An upload twin is required**: `batchUpload: .model(id)` from the same vendor. A failed
   or dropped stream is finished by uploading the same audio.
 - Follow the `StreamingTranscriber` protocol comments: `send` never blocks, `finish()` pads
-  the tail with silence and waits a bounded time, `connect` once per instance.
+  the tail with silence and waits a bounded time, and emits `.failed` when that time runs
+  out with no reply to its commit; `connect` once per instance.
 - Events are **cumulative per segment**; accumulate deltas inside the transcriber.
   `.committed` means the segment ended at a pause.
 - Hold audio until the session is ready (bounded buffer); if it fills, emit `.failed`,

@@ -39,7 +39,8 @@ public protocol StreamingTranscriber: AnyObject, Sendable {
     /// Pushes mono 16-bit little-endian PCM. May be called from the audio thread.
     func send(pcm16: Data)
     /// Commits whatever audio is still pending, waits (bounded) for the provider's last
-    /// committed segment, then closes the connection and ends `events`.
+    /// committed segment, then closes the connection and ends `events`. A wait that runs
+    /// out with no reply to the commit emits `.failed`, so the stop uploads the segment.
     func finish() async
     /// Drops the connection immediately without waiting for anything.
     func cancel()
