@@ -542,20 +542,31 @@ final class RealtimeTranscriberContractTests: XCTestCase {
         }
     }
 
-    /// No reply never hangs the paste: the wait ends at its bound, with the stream's text
-    /// as it is and no failure.
-    func testTheStopsWaitIsBounded() async {
+    /// No reply never hangs the paste: the wait ends at its bound. A server that never
+    /// answered the commit cannot be trusted with the partials it sent (on 2026-12-08
+    /// they were a few words of 13–17 s dictations), so the stream fails and the stop
+    /// uploads the segment.
+    func testTheStopsWaitIsBoundedAndNoReplyFailsTheStream() async {
         for vendor in Vendor.allCases {
             let rig = Rig(vendor)
             await rig.becomeReady()
+            let partial = vendor == .scribe
+                ? #"{"message_type":"partial_transcript","text":"Якщо не поспішати."}"#
+                : #"{"type":"conversation.item.input_audio_transcription.delta","item_id":"a","delta":"Якщо не поспішати."}"#
+            await deliver(partial, to: rig.socket)
             let done = startFinish(rig.transcriber)
             await eventually("\(vendor)'s finish timeout") { rig.clock.isSleeping(for: STTTuning.streamFinishTimeoutSeconds) }
             XCTAssertFalse(done.isSet, "\(vendor)")
 
             rig.clock.advance(by: STTTuning.streamFinishTimeoutSeconds)
             await eventually("\(vendor)'s finish to return") { done.isSet }
-            XCTAssertTrue(rig.log.failures.isEmpty, "\(vendor)")
+            XCTAssertEqual(rig.log.failures.count, 1, "\(vendor)")
+            guard case TranscriptionError.realtime(_, let code, _)? = rig.log.failures.first else {
+                return XCTFail("expected a realtime failure, got \(rig.log.failures)")
+            }
+            XCTAssertEqual(code, vendor == .scribe ? "no_commit_reply" : "no_transcript", "\(vendor)")
             await eventually("\(vendor)'s events to end") { rig.log.hasEnded }
+            XCTAssertTrue(rig.socket.isCancelled, "\(vendor)")
         }
     }
 

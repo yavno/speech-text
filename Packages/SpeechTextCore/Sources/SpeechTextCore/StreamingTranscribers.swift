@@ -348,8 +348,7 @@ final class ElevenLabsRealtimeTranscriber: StreamingTranscriber, @unchecked Send
             group.addTask { [weak self] in
                 await self?.sleep(STTTuning.streamFinishTimeoutSeconds)
                 guard !Task.isCancelled else { return }
-                dlog("ElevenLabs", "realtime: no commit reply within \(STTTuning.streamFinishTimeoutSeconds)s — using what we have", level: .notice)
-                self?.endFinishWait()
+                self?.finishTimedOut()
             }
             // The group waits for both children on exit; the timeout resumes the
             // continuation, and the continuation's arrival cancels the timeout.
@@ -623,6 +622,28 @@ final class ElevenLabsRealtimeTranscriber: StreamingTranscriber, @unchecked Send
         lock.unlock()
         dlog("ElevenLabs", "realtime: no commit followed the held partial — uploading the segment instead", level: .notice)
         report(TranscriptionError.realtime(.elevenLabs, "unresolved_tail", "a partial followed the stop's commit and no commit carried it"),
+               closing: claim)
+    }
+
+    /// The finish timeout ran out. With no reply to the stop's commit, what the stream
+    /// holds is whatever partials it sent, and those can be a few words of a long
+    /// dictation: on 2026-12-08 Scribe went quiet for three dictations of 13–17 s,
+    /// sent no partial while they were spoken and none commit, and the stop pasted the
+    /// two to six words that trickled in after it. It answered the commit in every one
+    /// of the 536 streams before those, so a silent server is a broken one: the stream
+    /// fails and the stop uploads the segment. A reply that did come leaves the wait to
+    /// `endFinishWait`, which settles a held partial as it always has.
+    private func finishTimedOut() {
+        lock.lock()
+        guard !isClosed, !commitArrived, settle?.replied != true else {
+            lock.unlock()
+            endFinishWait()
+            return
+        }
+        let claim = claimCloseLocked()
+        lock.unlock()
+        dlog("ElevenLabs", "realtime: no commit reply within \(STTTuning.streamFinishTimeoutSeconds)s — uploading the segment instead", level: .notice)
+        report(TranscriptionError.realtime(.elevenLabs, "no_commit_reply", "the stop's commit got no reply within \(STTTuning.streamFinishTimeoutSeconds)s"),
                closing: claim)
     }
 
@@ -1004,8 +1025,7 @@ final class OpenAIRealtimeTranscriber: StreamingTranscriber, @unchecked Sendable
             group.addTask { [weak self] in
                 await self?.sleep(STTTuning.streamFinishTimeoutSeconds)
                 guard !Task.isCancelled else { return }
-                dlog("OpenAI", "realtime: no transcript within \(STTTuning.streamFinishTimeoutSeconds)s — using what we have", level: .notice)
-                self?.resumeFinish()
+                self?.finishTimedOut()
             }
             await group.next()
             group.cancelAll()
@@ -1303,6 +1323,24 @@ final class OpenAIRealtimeTranscriber: StreamingTranscriber, @unchecked Sendable
         lock.unlock()
     }
 
+    /// The finish timeout ran out with no transcript for the stop's commit: the deltas
+    /// in hand may be a fraction of what was said, so the stream fails and the stop
+    /// uploads the segment — as `ElevenLabsRealtimeTranscriber.finishTimedOut` explains.
+    /// It never timed out in the 49 streams History held on 2026-12-08.
+    private func finishTimedOut() {
+        lock.lock()
+        guard !isClosed, !commitArrived else {
+            lock.unlock()
+            return
+        }
+        let claim = claimCloseLocked()
+        lock.unlock()
+        dlog("OpenAI", "realtime: no transcript within \(STTTuning.streamFinishTimeoutSeconds)s — uploading the segment instead", level: .notice)
+        continuation.yield(.failed(TranscriptionError.realtime(.openAI, "no_transcript",
+            "the stop's commit got no transcript within \(STTTuning.streamFinishTimeoutSeconds)s")))
+        tearDown(claim)
+    }
+
     private func resumeFinish() {
         lock.lock()
         if awaitingCommit { commitArrived = true }
@@ -1332,6 +1370,11 @@ final class OpenAIRealtimeTranscriber: StreamingTranscriber, @unchecked Sendable
         lock.lock()
         defer { lock.unlock() }
         guard !isClosed else { return nil }
+        return claimCloseLocked()
+    }
+
+    /// `claimClose` for a caller that already holds `lock` and has seen it open.
+    private func claimCloseLocked() -> ClosedSocket {
         isClosed = true
         let claim = ClosedSocket(task: task, receiveLoop: receiveLoop)
         task = nil
