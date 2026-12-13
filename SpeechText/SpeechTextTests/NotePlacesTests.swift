@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+@testable import SpeechTextCore
+
+// MARK: - Where a note and its audio go (NotePlaces.swift)
+
+final class NotePlacesTests: XCTestCase {
+
+    private let started = NoteDate(text: "2026-11-25T14:02:17+02:00")!
+
+    private func places(_ choices: NoteChoices = NoteChoices(style: .obsidian), app: String = "Zoom", title: String? = nil,
+                        started: NoteDate? = nil, taken: Set<String> = []) -> NotePlaces {
+        // A volume as the Mac's are by default: case and accents do not tell two names apart.
+        let folded = Set(taken.map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) })
+        return NotePlaces(started: started ?? self.started, app: app, title: title, choices: choices) {
+            folded.contains($0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+        }
+    }
+
+    func testTheDefaultNames() {
+        XCTAssertEqual(places().note, "2026/11/2026-11-25 14.02 Zoom.md")
+        XCTAssertEqual(places(title: "Weekly sync").note, "2026/11/2026-11-25 14.02 Weekly sync.md")
+        let both = NoteChoices(style: .obsidian, fileNamePattern: "{date} {app} – {title} ({time})")
+        XCTAssertEqual(places(both, title: "Sync").name, "2026-11-25 Zoom – Sync (14.02)")
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, fileNamePattern: "{date} {unknown}")).name, "2026-11-25 {unknown}")
+    }
+
+    /// The date and the time are the call's own, on the clock it was held by.
+    func testTheTimeIsOnTheCallsClock() {
+        let newYear = NoteDate(text: "2026-12-31T23:30:00-05:00")!
+        XCTAssertEqual(places(started: newYear).note, "2026/12/2026-12-31 23.30 Zoom.md")
+        let kyiv = NoteDate(newYear.date, in: TimeZone(identifier: "Europe/Kyiv")!)
+        XCTAssertEqual(places(started: kyiv).note, "2027/01/2027-01-01 06.30 Zoom.md")
+    }
+
+    func testTheLayouts() {
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .oneFolder)).note, "2026-11-25 14.02 Zoom.md")
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .byYear)).note, "2026/2026-11-25 14.02 Zoom.md")
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .byYearAndMonth)).folder, "2026/11")
+        XCTAssertEqual(places(started: NoteDate(text: "2027-03-01T09:00:00+01:00")!).folder, "2027/03")
+    }
+
+    /// What a disk, Windows or Obsidian refuses becomes a space, and spaces close up.
+    func testRefusedCharactersBecomeSpaces() {
+        XCTAssertEqual(places(title: "Q4: plan / review? <draft>").name, "2026-11-25 14.02 Q4 plan review draft")
+        XCTAssertEqual(places(title: "Sync #2 [team] ^x | \"y\" * \\z").name, "2026-11-25 14.02 Sync 2 team x y z")
+        XCTAssertEqual(places(title: "tab\there\nnew\u{0}line\u{200B}").name, "2026-11-25 14.02 tab here new line")
+        XCTAssertEqual(places(title: "...hidden.").name, "2026-11-25 14.02 hidden")
+        XCTAssertEqual(places(title: "Оксана і Тарас").name, "2026-11-25 14.02 Оксана і Тарас")
+        XCTAssertEqual(places(title: "evil\u{202E}gpj.exe").name, "2026-11-25 14.02 evil gpj.exe")
+        XCTAssertEqual(places(title: "👩‍👩‍👧 family").name, "2026-11-25 14.02 👩‍👩‍👧 family")
+    }
+
+    /// A title made only of what is refused is no title; a name with nothing left is the
+    /// date and the time; a name Windows keeps for a device gets them in front.
+    func testANameOfOnlyRefusedCharacters() {
+        XCTAssertEqual(places(title: "///").name, "2026-11-25 14.02 Zoom")
+        let titleOnly = NoteChoices(style: .obsidian, fileNamePattern: "{title}")
+        XCTAssertEqual(places(titleOnly, app: "|", title: "/:*").name, "2026-11-25 14.02")
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, fileNamePattern: "?")).name, "2026-11-25 14.02")
+        XCTAssertEqual(places(titleOnly, title: "con").name, "2026-11-25 14.02 con")
+        XCTAssertEqual(places(titleOnly, title: "LPT1.txt").name, "2026-11-25 14.02 LPT1.txt")
+        XCTAssertEqual(places(titleOnly, title: "Console").name, "Console")
+    }
+
+    /// A long title is cut by the bytes a disk counts, decomposed as HFS+ stores them, at a
+    /// whole character, with room left for " 2" and ".m4a".
+    func testALongTitleIsCutByBytes() {
+        for letter in ["я", "é", "👩‍👩‍👧", "a"] {
+            let name = places(title: String(repeating: letter, count: 400)).name
+            XCTAssertLessThanOrEqual(name.decomposedStringWithCanonicalMapping.utf8.count, NotePlaces.maxNameBytes, letter)
+            XCTAssertGreaterThan(name.decomposedStringWithCanonicalMapping.utf8.count, NotePlaces.maxNameBytes - 30, letter)
+            XCTAssertTrue(name.dropFirst("2026-11-25 14.02 ".count).allSatisfy { String($0) == letter }, letter)
+            XCTAssertLessThanOrEqual((name + " 99.m4a").decomposedStringWithCanonicalMapping.utf8.count, 255)
+        }
+    }
+
+    /// Two calls in the same minute keep two notes, and a name is taken by the note or by
+    /// the audio where this one's would go — whatever its case.
+    func testCollisions() {
+        XCTAssertEqual(places(taken: ["2026/11/2026-11-25 14.02 Zoom.md"]).name, "2026-11-25 14.02 Zoom 2")
+        XCTAssertEqual(places(taken: ["2026/11/2026-11-25 14.02 Zoom.md", "2026/11/2026-11-25 14.02 Zoom 2.md"]).name,
+                       "2026-11-25 14.02 Zoom 3")
+        XCTAssertEqual(places(taken: ["2026/11/attachments/2026-11-25 14.02 zoom.M4A"]).name, "2026-11-25 14.02 Zoom 2")
+        let beside = NoteChoices(style: .obsidian, audio: .besideNote)
+        XCTAssertEqual(places(beside, taken: ["2026/11/attachments/2026-11-25 14.02 Zoom.m4a"]).name, "2026-11-25 14.02 Zoom")
+        XCTAssertEqual(places(beside, taken: ["2026/11/2026-11-25 14.02 Zoom.m4a"]).name, "2026-11-25 14.02 Zoom 2")
+        let notKept = NoteChoices(style: .obsidian, audio: .doNotKeep)
+        XCTAssertEqual(places(notKept, taken: ["2026/11/attachments/2026-11-25 14.02 Zoom.m4a"]).name, "2026-11-25 14.02 Zoom")
+        XCTAssertEqual(places(taken: ["2026/11/2026-11-25 14.02 Zóom.md"]).name, "2026-11-25 14.02 Zoom 2")
+    }
+
+    func testWhereTheAudioGoes() {
+        func audio(_ choice: NoteAudio) -> String? { places(NoteChoices(style: .obsidian, audio: choice)).audio }
+        XCTAssertEqual(audio(.attachmentsFolder), "2026/11/attachments/2026-11-25 14.02 Zoom.m4a")
+        XCTAssertEqual(audio(.besideNote), "2026/11/2026-11-25 14.02 Zoom.m4a")
+        XCTAssertNil(audio(.deleteWhenFinal))
+        XCTAssertNil(audio(.doNotKeep))
+        XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .oneFolder)).audio, "attachments/2026-11-25 14.02 Zoom.m4a")
+    }
+
+    /// Obsidian embeds the audio by name, Markdown links it by its path from the note, and
+    /// the plain style only names the path.
+    func testTheAudiosLinkInEachStyle() {
+        for style in NoteStyle.allCases {
+            let link = places(NoteChoices(style: style)).audioLink(style: style)
+            XCTAssertEqual(link?.frontMatter, NoteExample.audio(style).frontMatter)
+            XCTAssertEqual(link?.body, NoteExample.audio(style).body)
+        }
+        let titled = places(NoteChoices(style: .obsidian), title: "Plan (v2)")
+        XCTAssertEqual(titled.audioLink(style: .obsidian),
+                       NotePlaces.AudioLink(frontMatter: "[[2026-11-25 14.02 Plan (v2).m4a]]", body: "![[2026-11-25 14.02 Plan (v2).m4a]]"))
+        XCTAssertEqual(titled.audioLink(style: .markdown),
+                       NotePlaces.AudioLink(frontMatter: "attachments/2026-11-25 14.02 Plan (v2).m4a",
+                                            body: "[2026-11-25 14.02 Plan (v2).m4a](attachments/2026-11-25%2014.02%20Plan%20%28v2%29.m4a)"))
+        XCTAssertEqual(titled.audioLink(style: .plain),
+                       NotePlaces.AudioLink(frontMatter: "attachments/2026-11-25 14.02 Plan (v2).m4a", body: nil))
+        let beside = places(NoteChoices(style: .markdown, audio: .besideNote), title: "Оксана")
+        XCTAssertEqual(beside.audioLink(style: .markdown)?.body,
+                       "[2026-11-25 14.02 Оксана.m4a](2026-11-25%2014.02%20%D0%9E%D0%BA%D1%81%D0%B0%D0%BD%D0%B0.m4a)")
+        XCTAssertNil(places(NoteChoices(style: .obsidian, audio: .doNotKeep)).audioLink(style: .obsidian))
+    }
+
+    /// Obsidian when the folder or one above it holds `.obsidian/`, Markdown otherwise.
+    func testTheDefaultStyleFollowsAVault() {
+        let vault = URL(fileURLWithPath: "/Users/someone/Vault")
+        let inside = vault.appendingPathComponent("Calls/2026")
+        let vaults: (Set<String>) -> (URL) -> Bool = { found in { found.contains($0.standardizedFileURL.path) } }
+        XCTAssertEqual(NoteStyle.defaultStyle(for: vault, isDirectory: vaults(["/Users/someone/Vault/.obsidian"])), .obsidian)
+        XCTAssertEqual(NoteStyle.defaultStyle(for: inside, isDirectory: vaults(["/Users/someone/Vault/.obsidian"])), .obsidian)
+        XCTAssertEqual(NoteStyle.defaultStyle(for: inside, isDirectory: vaults(["/Users/someone/Vault/Calls/2026/x/.obsidian"])),
+                       .markdown)
+        XCTAssertEqual(NoteStyle.defaultStyle(for: inside, isDirectory: vaults([])), .markdown)
+        XCTAssertEqual(NoteStyle.defaultStyle(for: URL(fileURLWithPath: "/"), isDirectory: vaults(["/.obsidian"])), .obsidian)
+    }
+}

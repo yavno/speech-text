@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+// MARK: - Where a note and its audio go
+
+/// Where a call's note and its audio go in the notes folder, as paths under it with "/"
+/// between folders. The disk stays at the edge: whether a path is taken is asked of the
+/// caller, which answers from the volume and so with its own rules on case and accents.
+public struct NotePlaces: Equatable, Sendable {
+    /// The longest name, in UTF-8 bytes of its decomposed form, that the note and its audio
+    /// share. A name may be 255 bytes on APFS and HFS+, and HFS+ stores it decomposed, which
+    /// can make it longer than it was typed; 240 leaves room for a collision's " 2" and the
+    /// longer of the two extensions, ".m4a".
+    static let maxNameBytes = 240
+
+    /// The folder an attachment goes to, under the note's own folder. The name is Obsidian's
+    /// own for a subfolder of attachments beside the notes, so a vault set up that way keeps
+    /// one such folder.
+    static let attachmentsFolder = "attachments"
+
+    /// The note's folder in the notes folder: "", "2026" or "2026/11".
+    public var folder: String
+    /// What the note and its audio are called, without an extension: "2026-11-25 14.02 Zoom".
+    public var name: String
+    /// The audio, when it is kept in the notes folder; nil when it is deleted once the note is
+    /// final, or not kept at all, since then it never goes there.
+    public var audio: String?
+
+    public var note: String { Self.join(folder, name + ".md") }
+
+    /// The places for a call that began at `started` in `app`. A name already taken — by a
+    /// note, or by the audio where this one's would go — gets " 2", " 3" and so on, so two
+    /// calls in the same minute keep two notes.
+    public init(started: NoteDate, app: String, title: String?, choices: NoteChoices, isTaken: (String) -> Bool) {
+        let local = started.local
+        switch choices.layout {
+        case .oneFolder: folder = ""
+        case .byYear: folder = String(format: "%04d", local.year ?? 0)
+        case .byYearAndMonth: folder = String(format: "%04d/%02d", local.year ?? 0, local.month ?? 0)
+        }
+        let base = Self.name(pattern: choices.fileNamePattern, started: started, app: app, title: title)
+        var candidate = base
+        var count = 1
+        repeat {
+            name = candidate
+            audio = Self.audio(choices.audio, folder: folder, name: candidate)
+            count += 1
+            candidate = "\(base) \(count)"
+        } while isTaken(note) || audio.map(isTaken) == true
+    }
+
+    private static func audio(_ choice: NoteAudio, folder: String, name: String) -> String? {
+        switch choice {
+        case .besideNote: join(folder, name + ".m4a")
+        case .attachmentsFolder: join(folder, attachmentsFolder, name + ".m4a")
+        case .deleteWhenFinal, .doNotKeep: nil
+        }
+    }
+
+    private static func join(_ parts: String...) -> String {
+        parts.filter { !$0.isEmpty }.joined(separator: "/")
+    }
+
+    // MARK: Names
+
+    /// The name a pattern gives: `{date}` as 2026-11-25 and `{time}` as 14.02, both on the
+    /// clock the call was held by; `{app}`; and `{title}`, the calendar's, or the app's name
+    /// when the calendar named none. Characters a disk, Windows or Obsidian refuses become
+    /// spaces; a name with nothing left is the date and the time.
+    static func name(pattern: String, started: NoteDate, app: String, title: String?) -> String {
+        let local = started.local
+        let date = String(format: "%04d-%02d-%02d", local.year ?? 0, local.month ?? 0, local.day ?? 0)
+        let time = String(format: "%02d.%02d", local.hour ?? 0, local.minute ?? 0)
+        let app = cleaned(app)
+        let title = title.map(cleaned).flatMap { $0.isEmpty ? nil : $0 } ?? app
+        var name = pattern.replacingOccurrences(of: "{date}", with: date).replacingOccurrences(of: "{time}", with: time)
+            .replacingOccurrences(of: "{app}", with: app).replacingOccurrences(of: "{title}", with: title)
+        name = cleaned(name)
+        if name.isEmpty || reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") {
+            name = cleaned("\(date) \(time) \(name)")
+        }
+        while name.decomposedStringWithCanonicalMapping.utf8.count > maxNameBytes { name.removeLast() }
+        return trimmed(name)
+    }
+
+    /// What a disk refuses (`/`, and `:` in the Finder), what Windows refuses on a synced
+    /// copy (`\ * ? " < > |`), and what breaks an Obsidian link (`# ^ [ ]`).
+    private static let refused = Set("/\\:*?\"<>|#^[]")
+
+    /// Names Windows keeps for devices, whatever the extension.
+    private static let reserved = Set(["CON", "PRN", "AUX", "NUL"] + (1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
+
+    /// A refused character, a space of any kind, and an invisible one standing alone — a
+    /// control, a zero-width space, a direction override that would make a name read
+    /// backwards — become one space. A joiner inside an emoji is part of the emoji.
+    private static func cleaned(_ text: String) -> String {
+        let spaced = String(text.map { character in
+            let first = character.unicodeScalars.first!.properties.generalCategory
+            return refused.contains(character) || character.isWhitespace || first == .control || first == .format ? " " : character
+        })
+        return trimmed(spaced.split(separator: " ").joined(separator: " "))
+    }
+
+    /// A leading dot hides a file, and Windows refuses a trailing dot or space.
+    private static func trimmed(_ name: String) -> String {
+        name.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+    }
+
+    // MARK: The audio's link
+
+    /// The audio as the note names it: its front matter key, and the line at the top of the
+    /// transcript that embeds or links it — none in the plain style, which has no links.
+    public struct AudioLink: Equatable, Sendable {
+        public var frontMatter: String
+        public var body: String?
+    }
+
+    /// Nil when the audio is not kept in the notes folder.
+    public func audioLink(style: NoteStyle) -> AudioLink? {
+        guard let audio else { return nil }
+        let file = name + ".m4a"
+        let relative = folder.isEmpty ? audio : String(audio.dropFirst(folder.count + 1))
+        switch style {
+        case .obsidian:
+            // Obsidian finds a file by its name wherever it is in the vault.
+            return AudioLink(frontMatter: "[[\(file)]]", body: "![[\(file)]]")
+        case .markdown:
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "()")
+            let path = relative.addingPercentEncoding(withAllowedCharacters: allowed) ?? relative
+            return AudioLink(frontMatter: relative, body: "[\(file)](\(path))")
+        case .plain:
+            return AudioLink(frontMatter: relative, body: nil)
+        }
+    }
+}
+
+extension NoteStyle {
+    /// Obsidian when the notes folder, or a folder above it, is a vault — it holds
+    /// `.obsidian/` — and Markdown otherwise. Whether a folder exists is asked of the caller.
+    public static func defaultStyle(for folder: URL, isDirectory: (URL) -> Bool) -> NoteStyle {
+        var components = folder.standardizedFileURL.pathComponents
+        while !components.isEmpty {
+            let directory = URL(fileURLWithPath: NSString.path(withComponents: components), isDirectory: true)
+            if isDirectory(directory.appendingPathComponent(".obsidian", isDirectory: true)) { return .obsidian }
+            components.removeLast()
+        }
+        return .markdown
+    }
+}
