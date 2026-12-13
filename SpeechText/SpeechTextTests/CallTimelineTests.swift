@@ -70,6 +70,38 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.end(at: .nan), [.microphone: 0, .call: 0])
     }
 
+    /// One host time read wrong — an hour ahead, an hour behind, before the start, past any
+    /// clock — is not believed: its buffer goes straight on, and the buffers after it are
+    /// written as before. Nothing traps on the way.
+    func testAClockReadWrongCostsNothingAfterIt() {
+        var timeline = CallTimeline(start: t0)
+        _ = timeline.place(.microphone, hostTime: t0, frameCount: buffer)
+        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3600, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.04, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 - 3600, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.08, frameCount: buffer), [.frames(0..<buffer)])
+        _ = timeline.place(.microphone, hostTime: t0 + 0.1, frameCount: 32_000)
+        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.1 - 3600, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], 5 * buffer + 32_000 + buffer)
+        XCTAssertEqual(timeline.place(.call, hostTime: 1e18, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.frame(at: 1e18), Int(Int32.max) * 16_000)
+        XCTAssertEqual(timeline.frame(at: -1e18), 0)
+        var ending = CallTimeline(start: t0)
+        _ = ending.place(.microphone, hostTime: t0, frameCount: 16_000)
+        XCTAssertEqual(ending.end(at: 1e18), [.microphone: 0, .call: 16_000])
+    }
+
+    /// A long stretch with nothing on the call track is a gap, not a clock read wrong: the
+    /// microphone went on meanwhile.
+    func testALongGapOnOneTrackIsBelievedWhileTheOtherGoesOn() {
+        var timeline = CallTimeline(start: t0)
+        let twentyMinutes = 20 * 60 * 16_000
+        _ = timeline.place(.call, hostTime: t0, frameCount: buffer)
+        _ = timeline.place(.microphone, hostTime: t0, frameCount: twentyMinutes)
+        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 20 * 60, frameCount: buffer),
+                       [.silence(twentyMinutes - buffer), .frames(0..<buffer)])
+    }
+
     /// A buffer from before the start keeps only what follows it.
     func testABufferFromBeforeTheStart() {
         var timeline = CallTimeline(start: t0)
