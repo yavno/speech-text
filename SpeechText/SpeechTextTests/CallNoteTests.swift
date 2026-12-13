@@ -39,7 +39,7 @@ enum NoteExample {
         return CallNote(
             id: id, status: status, app: "Zoom", title: "Weekly sync", started: started, ended: ended,
             participants: NoteName.participants(lines, names: names, choices: choices, words: words),
-            invited: ["Oksana", "Taras"].map { NoteName.label($0, style: style) }, languages: ["uk", "en"],
+            invited: ["Oksana", "Taras"].map { NoteName.link($0, style: style) }, languages: ["uk", "en"],
             translation: "uk", engineLive: "groq/whisper-large-v3-turbo", engineFinal: "elevenlabs/scribe_v2",
             audio: link.frontMatter,
             sections: [
@@ -89,7 +89,7 @@ enum NoteExample {
 
         [00:00:04] **Me:** Shall we start?
 
-        [00:00:09] **[[Oksana]]:** We ship on Friday.
+        [00:00:09] **Oksana:** We ship on Friday.
         > Ми випускаємо в п'ятницю.
 
         [00:12:41] **Speaker 2:** Agreed.
@@ -250,8 +250,9 @@ final class NoteFrontMatterTests: XCTestCase {
 final class NoteLineTests: XCTestCase {
 
     func testTheLineFormat() {
-        let line = NoteLine(time: 9, speaker: "[[Oksana]]", text: "We ship on Friday.", translation: "Ми випускаємо в п'ятницю.")
-        XCTAssertEqual(line.markdown, "[00:00:09] **[[Oksana]]:** We ship on Friday.\n> Ми випускаємо в п'ятницю.")
+        let line = NoteLine(time: 9, speaker: "Oksana", text: "We ship on Friday.", translation: "Ми випускаємо в п'ятницю.")
+        XCTAssertEqual(line.markdown, "[00:00:09] **Oksana:** We ship on Friday.\n> Ми випускаємо в п'ятницю.")
+        XCTAssertEqual(NoteLine(time: -5, speaker: "Me", text: "x").markdown, "[00:00:00] **Me:** x")
         XCTAssertEqual(NoteLine(time: 3 * 3600 + 61, speaker: "Me", text: "").markdown, "[03:01:01] **Me:**")
         XCTAssertEqual(NoteLine(time: 100 * 3600, speaker: "Me", text: "x").markdown, "[100:00:00] **Me:** x")
     }
@@ -292,22 +293,39 @@ final class NoteLineTests: XCTestCase {
         ])
     }
 
+    /// A clock no line can have is no line, and nothing traps on it.
+    func testAClockPastAnyTimeIsNoLine() {
+        XCTAssertEqual(NoteLine.lines(inTranscript: "[3000000000000000:00:00] **A:** b"), [])
+        XCTAssertEqual(NoteLine.lines(inTranscript: "[99999999999999999999999:00:00] **A:** b"), [])
+        XCTAssertEqual(NoteLine.lines(inTranscript: "[596523:14:08] **A:** b"), [])
+        let latest = NoteLine(time: Int(Int32.max), speaker: "A", text: "b")
+        XCTAssertEqual(latest.markdown, "[596523:14:07] **A:** b")
+        XCTAssertEqual(NoteLine.lines(inTranscript: Substring(latest.markdown)), [latest])
+    }
+
+    /// The transcript names people plainly; only the front matter links them, and only in
+    /// the Obsidian style.
     func testHowPeopleAreNamed() {
-        let obsidian = NoteChoices(style: .obsidian), markdown = NoteChoices(style: .markdown)
+        let obsidian = NoteChoices(style: .obsidian)
         let words = NoteExample.english
-        XCTAssertEqual(NoteName.label(speaker: 0, names: [:], choices: obsidian, words: words), "Me")
-        XCTAssertEqual(NoteName.label(speaker: 0, names: [:], choices: NoteChoices(style: .obsidian, yourName: " Vlad\n"),
-                                      words: words), "[[Vlad]]")
-        XCTAssertEqual(NoteName.label(speaker: 0, names: [:], choices: NoteChoices(style: .plain, yourName: "Vlad"),
-                                      words: words), "Vlad")
-        XCTAssertEqual(NoteName.label(speaker: 2, names: [1: "Oksana"], choices: obsidian, words: words), "Speaker 2")
-        XCTAssertEqual(NoteName.label(speaker: 1, names: [1: "Oksana"], choices: obsidian, words: words), "[[Oksana]]")
-        XCTAssertEqual(NoteName.label(speaker: 1, names: [1: "Oksana"], choices: markdown, words: words), "Oksana")
-        XCTAssertEqual(NoteName.label(speaker: 1, names: [1: "  "], choices: obsidian, words: words), "Speaker 1")
-        XCTAssertEqual(NoteName.label(speaker: 3, names: [:], choices: obsidian, words: NoteExample.ukrainian), "Мовець 3")
+        XCTAssertEqual(NoteName.name(speaker: 0, names: [:], choices: obsidian, words: words), "Me")
+        let vlad = NoteChoices(style: .obsidian, yourName: " Vlad\n")
+        XCTAssertEqual(NoteName.name(speaker: 0, names: [:], choices: vlad, words: words), "Vlad")
+        XCTAssertEqual(NoteName.name(speaker: 2, names: [1: "Oksana"], choices: obsidian, words: words), "Speaker 2")
+        XCTAssertEqual(NoteName.name(speaker: 1, names: [1: "Oksana"], choices: obsidian, words: words), "Oksana")
+        XCTAssertEqual(NoteName.name(speaker: 1, names: [1: "  "], choices: obsidian, words: words), "Speaker 1")
+        XCTAssertEqual(NoteName.name(speaker: 3, names: [:], choices: obsidian, words: NoteExample.ukrainian), "Мовець 3")
+        let lines = [CallLine(track: .microphone, speaker: 0, start: 0, end: 1, text: "a"),
+                     CallLine(track: .call, speaker: 1, start: 1, end: 2, text: "b")]
+        XCTAssertEqual(NoteName.participants(lines, names: [1: "Oksana"], choices: vlad, words: words), ["[[Vlad]]", "[[Oksana]]"])
+        XCTAssertEqual(NoteName.participants(lines, names: [1: "Oksana"], choices: NoteChoices(style: .markdown, yourName: "Vlad"),
+                                             words: words), ["Vlad", "Oksana"])
+        XCTAssertEqual(NoteLine.lines(lines, names: [1: "Oksana"], choices: vlad, words: words).map(\.speaker), ["Vlad", "Oksana"])
+        XCTAssertEqual(NoteName.link("Oksana", style: .obsidian), "[[Oksana]]")
+        XCTAssertEqual(NoteName.link("Oksana", style: .plain), "Oksana")
         // Obsidian would read these as a folder, a heading or an alias, not as a page.
         for name in ["A/B", "Sync #2", "Ann|Bob", "Q: who"] {
-            XCTAssertEqual(NoteName.label(name, style: .obsidian), name)
+            XCTAssertEqual(NoteName.link(name, style: .obsidian), name)
         }
         XCTAssertEqual(NoteName.name(of: "[[Oksana]]"), "Oksana")
         XCTAssertEqual(NoteName.name(of: "Speaker 2"), "Speaker 2")
@@ -348,9 +366,10 @@ final class NoteLineTests: XCTestCase {
 final class NoteWriteTests: XCTestCase {
 
     private func write(_ note: CallNote, over existing: String?, words: NoteWords = NoteExample.english,
-                       asked: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> String {
+                       choices: NoteChoices = NoteChoices(style: .obsidian), asked: Bool = false,
+                       file: StaticString = #filePath, line: UInt = #line) -> String {
         do {
-            return try note.written(over: existing, words: words, askedByUser: asked)
+            return try note.written(over: existing, words: words, choices: choices, askedByUser: asked)
         } catch {
             XCTFail("\(error)", file: file, line: line)
             return ""
@@ -471,9 +490,7 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: edited), NoteExample.obsidian)
 
         let final = edited.replacingOccurrences(of: "status: live", with: "status: final")
-        XCTAssertThrowsError(try NoteExample.note(style: .obsidian).written(over: final, words: NoteExample.english)) {
-            XCTAssertEqual($0 as? NoteWriteRefusal, .final)
-        }
+        XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: final), .final)
         var again = NoteExample.note(style: .obsidian, status: .final)
         again.sections = [.transcript: NoteExample.note(style: .obsidian).sections[.transcript]!]
         let rerun = write(again, over: final, asked: true)
@@ -571,20 +588,84 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertTrue(write(note, over: kept).contains("tags:\n  - work\n  - call\n---"))
     }
 
-    func testAnotherCallsNoteIsNeverWrittenOver() {
-        let other = NoteExample.obsidian.replacingOccurrences(of: "6f1d2c4e", with: "00000000")
-        XCTAssertThrowsError(try NoteExample.note(style: .obsidian).written(over: other, words: NoteExample.english)) {
-            XCTAssertEqual($0 as? NoteWriteRefusal, .anotherCall(UUID(uuidString: "00000000-9a3b-4c57-8e21-0b5a7d3f9c10")!))
+    /// What a write that is refused was refused for; nil for one that was made.
+    private func refusal(_ note: CallNote, over existing: String, asked: Bool = false,
+                         choices: NoteChoices = NoteChoices(style: .obsidian)) -> NoteWriteRefusal? {
+        do {
+            _ = try note.written(over: existing, words: NoteExample.english, choices: choices, askedByUser: asked)
+            return nil
+        } catch {
+            return error as? NoteWriteRefusal
         }
     }
 
-    /// A file with no front matter, or none of the note's, keeps its text: the app's parts
-    /// are added around it.
-    func testAFileWithoutFrontMatterKeepsItsText() {
-        let written = write(NoteExample.note(style: .obsidian), over: "Just text.\n")
-        XCTAssertTrue(written.hasPrefix("---\nschema: 1\n"))
-        XCTAssertTrue(written.contains("tags: [call]\n---\nJust text.\n\n## Summary\n"))
-        XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: written), written)
+    func testAnotherCallsNoteIsNeverWrittenOver() {
+        let other = NoteExample.obsidian.replacingOccurrences(of: "6f1d2c4e", with: "00000000")
+        XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: other),
+                       .anotherCall(UUID(uuidString: "00000000-9a3b-4c57-8e21-0b5a7d3f9c10")!))
+    }
+
+    /// A file that is there is written over only when its front matter says it is this
+    /// call's note. One whose front matter cannot be found — a line above it, its closing
+    /// `---` gone — could be a final note, and is refused, as is one with no id.
+    func testAFileNotKnownToBeThisCallsNoteIsRefused() {
+        let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: final")
+        let call = NoteExample.note(style: .obsidian)
+        for file in ["Just text.\n", "\n" + final, " " + final,
+                     final.replacingOccurrences(of: "tags: [call]\n---\n", with: "tags: [call]\n"),
+                     NoteExample.obsidian.replacingOccurrences(of: "id: 6f1d2c4e-9a3b-4c57-8e21-0b5a7d3f9c10\n", with: "")] {
+            XCTAssertEqual(refusal(call, over: file), .notACallNote, file)
+            XCTAssertEqual(refusal(call, over: file, asked: true), .notACallNote, file)
+        }
+        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: "\n" + final, words: NoteExample.english,
+                                                    choices: NoteChoices(style: .obsidian))) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .notACallNote)
+        }
+        XCTAssertEqual(write(call, over: ""), NoteExample.obsidian)
+    }
+
+    /// A note a later version of the contract wrote is left alone; a state typed by hand is
+    /// read as a person means it.
+    func testALaterSchemaIsLeftAloneAndAFinalTypedByHandIsFinal() {
+        let later = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: 2")
+        XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: later, asked: true), .laterSchema(2))
+        XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: later, style: .obsidian)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .laterSchema(2))
+        }
+        for typed in ["Final", " FINAL"] {
+            let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \(typed)")
+            XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: final), .final, typed)
+            XCTAssertEqual(NoteReading(final).status, .final, typed)
+        }
+    }
+
+    /// A list one item a line with a blank line inside it is replaced whole, and comes out
+    /// valid.
+    func testAListWithABlankLineInsideComesOutWhole() {
+        let edited = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]\n", with: "tags:\n  - a\n\n  - b\n\n")
+        let written = write(NoteExample.note(style: .obsidian), over: edited)
+        XCTAssertTrue(written.contains("status: live\ntags: [a, b, call]\n\n---\n"), written)
+        XCTAssertEqual(NoteReading(written).frontMatter.list("tags"), ["a", "b", "call"])
+    }
+
+    /// The writer is the one place that keeps a switched-off section out of the note.
+    func testASectionSwitchedOffIsNeverWritten() {
+        let transcriptOnly = NoteChoices(style: .obsidian, sections: [.transcript])
+        let fresh = write(NoteExample.note(style: .obsidian), over: nil, choices: transcriptOnly)
+        XCTAssertEqual(NoteReading(fresh).sections.keys.sorted { $0.rawValue < $1.rawValue }, [.transcript])
+        var changed = NoteExample.note(style: .obsidian)
+        changed.sections[.summary] = "Not to be written."
+        let over = write(changed, over: NoteExample.obsidian, choices: NoteChoices(style: .obsidian, sections: [.transcript]))
+        XCTAssertEqual(over, NoteExample.obsidian)
+        let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: final")
+        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: final, words: NoteExample.english,
+                                                    choices: transcriptOnly)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .sectionOff(.questions))
+        }
+        XCTAssertThrowsError(try NoteEdit.replacing(.summary, with: "x", in: final, words: NoteExample.english,
+                                                    choices: transcriptOnly)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .sectionOff(.summary))
+        }
     }
 
     func testAByteOrderMarkIsKept() {
@@ -592,7 +673,8 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: marked), marked)
     }
 
-    /// Whatever the app writes into a section can neither end it early nor hide the next one.
+    /// A heading or a marker starting a line, and a code fence left open, in what the app
+    /// writes into a section neither end it early nor hide the next one.
     func testASectionsContentCannotHideASection() {
         var note = NoteExample.note(style: .obsidian)
         note.sections[.summary] = "# Big\n## Topic\n### Sub\n<!-- speechtext:transcript -->\n```swift\nlet x = 1"
@@ -647,50 +729,68 @@ final class NoteEditTests: XCTestCase {
         .replacingOccurrences(of: "## Questions\n<!-- speechtext:questions -->\n",
                               with: "## Questions\n<!-- speechtext:questions -->\n\n**Q:** When?\n\nFriday.\n")
         .replacingOccurrences(of: "We ship on Friday.", with: "We ship on Friday, corrected by hand.")
+    private let choices = NoteChoices(style: .obsidian)
 
-    func testAQuestionIsAddedAtTheEndOfQuestions() {
-        let asked = NoteEdit.appending("**Q:** Who?\n\nOksana.", to: .questions, in: final, words: NoteExample.english)
+    func testAQuestionIsAddedAtTheEndOfQuestions() throws {
+        let asked = try NoteEdit.appending("**Q:** Who?\n\nOksana.", to: .questions, in: final, words: NoteExample.english,
+                                           choices: choices)
         XCTAssertEqual(asked, final.replacingOccurrences(of: "Friday.\n\n## Transcript",
                                                          with: "Friday.\n\n**Q:** Who?\n\nOksana.\n\n## Transcript"))
     }
 
-    func testAQuestionAddsTheSectionInItsPlace() {
+    func testAQuestionAddsTheSectionInItsPlace() throws {
         let without = final.replacingOccurrences(of: "## Questions\n<!-- speechtext:questions -->\n\n**Q:** When?\n\nFriday.\n\n",
                                                  with: "")
-        let asked = NoteEdit.appending("**Q:** Who?", to: .questions, in: without, words: NoteExample.spanish)
+        let asked = try NoteEdit.appending("**Q:** Who?", to: .questions, in: without, words: NoteExample.spanish,
+                                           choices: choices)
         XCTAssertEqual(asked, final.replacingOccurrences(of: "## Questions\n<!-- speechtext:questions -->\n\n**Q:** When?\n\nFriday.",
                                                          with: "## Preguntas\n<!-- speechtext:questions -->\n\n**Q:** Who?"))
     }
 
-    func testAQuestionToAnEmptySectionOrTheLastOne() {
-        let asked = NoteEdit.appending("**Q:** Why?", to: .questions, in: NoteExample.obsidian, words: NoteExample.english)
+    func testAQuestionToAnEmptySectionOrTheLastOne() throws {
+        let asked = try NoteEdit.appending("**Q:** Why?", to: .questions, in: NoteExample.obsidian, words: NoteExample.english,
+                                           choices: choices)
         XCTAssertTrue(asked.contains("<!-- speechtext:questions -->\n\n**Q:** Why?\n\n## Transcript"))
-        let last = NoteEdit.appending("[00:20:00] **Me:** Bye.", to: .transcript, in: String(final.dropLast()),
-                                      words: NoteExample.english)
+        let last = try NoteEdit.appending("[00:20:00] **Me:** Bye.", to: .transcript, in: String(final.dropLast()),
+                                          words: NoteExample.english, choices: choices)
         XCTAssertEqual(last, final + "\n[00:20:00] **Me:** Bye.\n")
     }
 
     /// A section made again replaces what is under its marker and keeps its heading.
-    func testASectionMadeAgainKeepsItsHeading() {
+    func testASectionMadeAgainKeepsItsHeading() throws {
         let renamed = final.replacingOccurrences(of: "## Summary", with: "## TL;DR")
-        let remade = NoteEdit.replacing(.summary, with: "Shipping Friday.", in: renamed, words: NoteExample.spanish)
+        let remade = try NoteEdit.replacing(.summary, with: "Shipping Friday.", in: renamed, words: NoteExample.spanish,
+                                            choices: choices)
         XCTAssertEqual(remade, renamed.replacingOccurrences(of: "<!-- speechtext:summary -->\n",
                                                             with: "<!-- speechtext:summary -->\n\nShipping Friday.\n"))
     }
 
-    /// A rename changes the speaker's labels and the participants, and nothing else: the
-    /// hand corrections on their lines stay.
-    func testASpeakerRenamedTouchesOnlyTheirLabels() {
-        let renamed = NoteEdit.renamingSpeaker("[[Oksana]]", to: "[[Oksana P.]]", in: final)
+    /// A rename changes the speaker's name on their lines and their entry in the participants,
+    /// and nothing else: the hand corrections on their lines stay.
+    func testASpeakerRenamedTouchesOnlyTheirNames() throws {
+        let renamed = try NoteEdit.renamingSpeaker("Oksana", to: "Oksana P.", in: final, style: .obsidian)
         XCTAssertEqual(renamed, final
             .replacingOccurrences(of: "\"[[Oksana]]\", \"Speaker 2\"]", with: "\"[[Oksana P.]]\", \"Speaker 2\"]")
-            .replacingOccurrences(of: "**[[Oksana]]:** We ship", with: "**[[Oksana P.]]:** We ship"))
-        let merged = NoteEdit.renamingSpeaker("Speaker 2", to: "[[Oksana]]", in: final)
+            .replacingOccurrences(of: "**Oksana:** We ship", with: "**Oksana P.:** We ship"))
+        XCTAssertEqual(try NoteEdit.renamingSpeaker("[[Oksana]]", to: "Oksana P.", in: final, style: .obsidian), renamed)
+        let merged = try NoteEdit.renamingSpeaker("Speaker 2", to: "Oksana", in: final, style: .obsidian)
         XCTAssertTrue(merged.contains("participants: [\"Me\", \"[[Oksana]]\"]\n"))
-        XCTAssertTrue(merged.contains("[00:12:41] **[[Oksana]]:** Agreed."))
+        XCTAssertTrue(merged.contains("[00:12:41] **Oksana:** Agreed."))
         XCTAssertTrue(merged.contains("invited: [\"[[Oksana]]\", \"[[Taras]]\"]\n"))
-        let marked = NoteEdit.renamingSpeaker("Me", to: "a*b", in: final)
+        let marked = try NoteEdit.renamingSpeaker("Me", to: "a*b", in: final, style: .obsidian)
+        XCTAssertTrue(marked.contains("participants: [\"a*b\", \"[[Oksana]]\", \"Speaker 2\"]\n"))
         XCTAssertTrue(marked.contains("[00:00:04] **a\\*b:** Shall we start?"))
         XCTAssertEqual(NoteReading(marked).lines.first?.speaker, "a*b")
+        let plain = try NoteEdit.renamingSpeaker("Speaker 2", to: "Taras", in: final, style: .plain)
+        XCTAssertTrue(plain.contains("participants: [\"Me\", \"[[Oksana]]\", \"Taras\"]\n"))
+    }
+
+    /// A name that is empty or breaks a line would leave the speaker's lines unreadable.
+    func testANameThatIsNoNameIsRefused() {
+        for name in ["", "   ", "Ok\nsana", "Ok\r\nsana", "Ok\u{2028}sana"] {
+            XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Oksana", to: name, in: final, style: .obsidian), name) {
+                XCTAssertEqual($0 as? NoteWriteRefusal, .notAName)
+            }
+        }
     }
 }

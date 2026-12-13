@@ -38,17 +38,26 @@ public struct FrontMatter: Equatable, Sendable {
 
     var items: [Item]
 
-    /// What lies between the opening `---` and the closing one.
+    /// What lies between the opening `---` and the closing one. Blank lines inside a key's
+    /// lines — between two items of a list — are its own, so that the key is replaced whole or
+    /// not at all; blank lines after it are not.
     init(raw: Substring) {
         items = []
+        var blanks: [Substring] = []
         for line in physicalLines(raw) {
             let content = lineContent(line)
-            if let last = items.indices.last, items[last].key != nil, Self.continues(content) {
-                items[last].raw += line
+            if isBlank(line) {
+                blanks.append(line)
+            } else if let last = items.indices.last, items[last].key != nil, Self.continues(content) {
+                items[last].raw += blanks.joined() + line
+                blanks = []
             } else {
+                items += blanks.map { Item(key: nil, raw: String($0)) }
+                blanks = []
                 items.append(Item(key: Self.key(of: content), raw: String(line)))
             }
         }
+        items += blanks.map { Item(key: nil, raw: String($0)) }
     }
 
     public init() { items = [] }

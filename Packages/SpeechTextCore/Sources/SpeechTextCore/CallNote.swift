@@ -188,33 +188,34 @@ public struct NoteWords: Sendable {
 
 // MARK: - People
 
-/// How a person is written into a note.
+/// How a person is written into a note. The transcript names a person plainly on every
+/// line; only the front matter links them — `participants` and `invited` — and only in the
+/// Obsidian style, so a call gives a person's page one backlink, not one for every line they
+/// said.
 public enum NoteName {
-    /// A name as the note writes it: linked in the Obsidian style, `[[Oksana]]`, and written
-    /// out in the others, where a link needs a path and the app makes no page for anyone. A
-    /// name Obsidian would read as something other than a page is written out there too.
-    public static func label(_ name: String, style: NoteStyle) -> String {
+    /// A person as the front matter lists them: linked in the Obsidian style, `[[Oksana]]`,
+    /// and written out in the others, where a link needs a path and the app makes no page for
+    /// anyone. A name Obsidian would read as something other than a page is written out too.
+    public static func link(_ name: String, style: NoteStyle) -> String {
         let name = oneLine(name)
         guard style == .obsidian, !name.contains(where: { "[]|#^\\/:*\"<>?".contains($0) }) else { return name }
         return "[[\(name)]]"
     }
 
-    /// The name a label stands for: "Oksana" for "[[Oksana]]".
+    /// The name a front matter entry stands for: "Oksana" for "[[Oksana]]".
     public static func name(of label: String) -> String {
         guard label.hasPrefix("[["), label.hasSuffix("]]"), label.count >= 4 else { return label }
         return String(label.dropFirst(2).dropLast(2))
     }
 
-    /// The label of one of a call's speakers: the name the user gave them, or the note's word
+    /// A speaker as the transcript names them: the name the user gave them, or the note's word
     /// for one nobody named. The user is "Me" until they give the name the note uses for them.
-    public static func label(speaker: Int, names: [Int: String], choices: NoteChoices, words: NoteWords) -> String {
-        let given = speaker == CallLine.user ? choices.yourName : names[speaker] ?? ""
-        guard oneLine(given).isEmpty else { return label(given, style: choices.style) }
-        return speaker == CallLine.user ? words.me : words.speaker(speaker)
+    public static func name(speaker: Int, names: [Int: String], choices: NoteChoices, words: NoteWords) -> String {
+        given(speaker, names: names, choices: choices) ?? (speaker == CallLine.user ? words.me : words.speaker(speaker))
     }
 
-    /// The people who spoke, as the transcript names them: the user first, then the others
-    /// in the order they were first heard.
+    /// The people who spoke, as `participants` lists them: the user first, then the others in
+    /// the order they were first heard; a name someone gave linked, the note's own words not.
     public static func participants(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                                     words: NoteWords) -> [String] {
         var speakers: [Int] = []
@@ -222,7 +223,15 @@ public enum NoteName {
             speakers.append(line.speaker)
         }
         if let user = speakers.firstIndex(of: CallLine.user) { speakers.insert(speakers.remove(at: user), at: 0) }
-        return speakers.map { label(speaker: $0, names: names, choices: choices, words: words) }
+        return speakers.map { speaker in
+            given(speaker, names: names, choices: choices).map { link($0, style: choices.style) }
+                ?? name(speaker: speaker, names: names, choices: choices, words: words)
+        }
+    }
+
+    private static func given(_ speaker: Int, names: [Int: String], choices: NoteChoices) -> String? {
+        let given = oneLine(speaker == CallLine.user ? choices.yourName : names[speaker] ?? "")
+        return given.isEmpty ? nil : given
     }
 }
 
@@ -241,7 +250,7 @@ func oneLine(_ text: String) -> String {
 public struct NoteLine: Equatable, Sendable {
     /// Seconds into the recording, where to listen in the audio.
     public var time: Int
-    /// The speaker's label: "Me", "[[Oksana]]", "Speaker 2".
+    /// The speaker's name as the line writes it: "Me", "Oksana", "Speaker 2".
     public var speaker: String
     public var text: String
     public var translation: String?
@@ -257,8 +266,8 @@ public struct NoteLine: Equatable, Sendable {
     public static func lines(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                              words: NoteWords) -> [NoteLine] {
         lines.sorted { $0.start < $1.start }.map { line in
-            NoteLine(time: line.start.isFinite ? Int(min(max(line.start, 0), Double(Int32.max))) : 0,
-                     speaker: NoteName.label(speaker: line.speaker, names: names, choices: choices, words: words),
+            NoteLine(time: line.start.isFinite ? Int(min(max(line.start, 0), Double(latest))) : 0,
+                     speaker: NoteName.name(speaker: line.speaker, names: names, choices: choices, words: words),
                      text: line.text, translation: choices.writesTranslation ? line.translation : nil)
         }
     }
@@ -293,6 +302,7 @@ public struct NoteLine: Equatable, Sendable {
     }
 
     var markdown: String {
+        let time = max(0, self.time)
         let hours = time / 3600, minutes = time / 60 % 60, seconds = time % 60
         var text = String(format: "[%02d:%02d:%02d]", hours, minutes, seconds) + " **" + Self.escaped(speaker) + ":**"
         let said = oneLine(self.text)
@@ -301,14 +311,19 @@ public struct NoteLine: Equatable, Sendable {
         return text
     }
 
-    /// Reads `[hh:mm:ss] **speaker:** text`.
+    /// The latest time a line can have, the one a written line is held to: 68 years.
+    static let latest = Int(Int32.max)
+
+    /// Reads `[hh:mm:ss] **speaker:** text`. A clock past `latest` is no time, and the line no
+    /// line.
     init?(_ content: Substring) {
         let scalars = Array(content.unicodeScalars)
         guard scalars.first == "[", let close = scalars.firstIndex(of: "]") else { return nil }
         let clock = String(String.UnicodeScalarView(scalars[1..<close])).split(separator: ":", omittingEmptySubsequences: false)
         guard clock.count == 3, clock.allSatisfy({ $0.count >= 2 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }),
               let hours = Int(clock[0]), let minutes = Int(clock[1]), let seconds = Int(clock[2]),
-              minutes < 60, seconds < 60, clock[1].count == 2, clock[2].count == 2 else { return nil }
+              minutes < 60, seconds < 60, clock[1].count == 2, clock[2].count == 2, hours <= Self.latest / 3600,
+              hours * 3600 + minutes * 60 + seconds <= Self.latest else { return nil }
         var index = close + 1
         guard scalars[index...].starts(with: " **".unicodeScalars) else { return nil }
         index += 3
@@ -329,11 +344,9 @@ public struct NoteLine: Equatable, Sendable {
     /// What a backslash escapes in Markdown.
     static let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".unicodeScalars)
 
-    /// A label written into `**…:**`: a link left as it is, anything else with Markdown's
-    /// own characters escaped, so a name can neither end the bold early nor become markup.
+    /// A name written into `**…:**`, Markdown's own characters escaped, so that it can
+    /// neither end the bold early nor become markup — a link included.
     static func escaped(_ label: String) -> String {
-        let link = NoteName.name(of: label)
-        if link != label, !link.contains(where: { "[]".contains($0) }) { return label }
         var out = ""
         for character in label {
             if "\\*_`[]<>".contains(character) { out.append("\\") }

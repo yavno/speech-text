@@ -23,7 +23,7 @@ public struct CallNote: Equatable, Sendable {
     public var title: String?
     public var started: NoteDate?
     public var ended: NoteDate?
-    /// The people who spoke, as the transcript names them (`NoteName.participants`).
+    /// The people who spoke, a name someone gave linked in the Obsidian style (`NoteName.participants`).
     public var participants: [String]?
     /// The calendar's list, whether or not they spoke.
     public var invited: [String]?
@@ -67,20 +67,29 @@ public struct CallNote: Equatable, Sendable {
                        "translation", "translation_of_mine", "engine_live", "engine_final", "audio", "status", "tags"]
 
     /// The note's text once this write is made over `existing`, the file as it is now (nil
-    /// for a note not written yet). The keys the app writes and the sections in `sections`
-    /// are replaced; everything else is kept byte for byte, wherever the user put it.
+    /// for a note not written yet). The keys the app writes, and the sections in `sections`
+    /// that `choices` switch on, are replaced; everything else is kept byte for byte. A
+    /// section switched off is never written, whoever asks.
     ///
     /// While the note is `recording` or `live` this is the call session's write, and a
     /// heading is written in `words`' language whatever the file's says. A `final` note is
     /// written only when the user asks (`askedByUser`) — the final pass run again — and then
     /// keeps the headings it has.
-    public func written(over existing: String?, words: NoteWords, askedByUser: Bool = false) throws -> String {
+    ///
+    /// A file that is there is written over only when it is this call's note: its front
+    /// matter found where a note has it, carrying this call's id, in a version of the contract
+    /// this one knows (`NoteWriteRefusal`).
+    public func written(over existing: String?, words: NoteWords, choices: NoteChoices,
+                        askedByUser: Bool = false) throws -> String {
+        let isNew = existing?.isEmpty ?? true
         let text = NoteText(existing ?? "")
-        var matter = text.frontMatter?.matter ?? FrontMatter()
-        if let id = matter.text("id").flatMap(UUID.init(uuidString:)), id != self.id {
-            throw NoteWriteRefusal.anotherCall(id)
+        var matter = FrontMatter()
+        if !isNew {
+            matter = try text.callMatter()
+            guard let id = matter.text("id").flatMap(UUID.init(uuidString:)) else { throw NoteWriteRefusal.notACallNote }
+            guard id == self.id else { throw NoteWriteRefusal.anotherCall(id) }
         }
-        let isFinal = matter.text("status") == NoteStatus.final.rawValue
+        let isFinal = NoteReading.status(in: matter) == .final
         if isFinal, !askedByUser { throw NoteWriteRefusal.final }
 
         func set(_ key: String, _ value: FrontMatter.Value?, _ quoting: FrontMatter.Quoting = .whenNeeded) {
@@ -111,20 +120,28 @@ public struct CallNote: Equatable, Sendable {
         default: break
         }
 
-        let body = NoteBody(text.body).written(sections, headings: isFinal ? nil : words, words: words,
-                                                newline: text.newline)
+        let body = NoteBody(text.body).written(sections.filter { choices.sections.contains($0.key) },
+                                                headings: isFinal ? nil : words, words: words, newline: text.newline)
         // A new note has a blank line under its front matter, as the spec's example does.
-        let isNew = existing?.isEmpty ?? true
         return text.joined(matter: matter, body: isNew ? text.newline + body : body)
     }
 }
 
-/// Why a write was not made.
+/// Why a write was not made. Each leaves the file as it was.
 public enum NoteWriteRefusal: Error, Equatable {
     /// The file holds another call's note: a note is addressed by its id.
     case anotherCall(UUID)
+    /// No front matter where a note has it — a line above it, or its closing `---` gone — or
+    /// one with no id: nothing says the file is this call's note, or that it is not final.
+    case notACallNote
     /// The note is final, and the app writes to a final note only when the user asks.
     case final
+    /// A later version wrote the note, to a contract this one does not know.
+    case laterSchema(Int)
+    /// The section is switched off in the notes folder's choices.
+    case sectionOff(NoteSection)
+    /// A speaker's new name is empty or breaks a line, and their lines could not be read.
+    case notAName
 }
 
 // MARK: - Reading a note back
@@ -145,7 +162,12 @@ public struct NoteReading: Sendable {
     }
 
     public var id: UUID? { frontMatter.text("id").flatMap(UUID.init(uuidString:)) }
-    public var status: NoteStatus? { frontMatter.text("status").flatMap(NoteStatus.init(rawValue:)) }
+    public var status: NoteStatus? { Self.status(in: frontMatter) }
+
+    /// A state as a person may type it too: "Final" is final.
+    static func status(in matter: FrontMatter) -> NoteStatus? {
+        matter.text("status").flatMap { NoteStatus(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased()) }
+    }
     public var lines: [NoteLine] { sections[.transcript].map { NoteLine.lines(inTranscript: Substring($0)) } ?? [] }
 
     /// The note as the app would write it again; nil for a file that is no call's note.
@@ -166,16 +188,20 @@ public struct NoteReading: Sendable {
 
 /// The writes a `final` note takes, each only when the user asks for it. Each changes the
 /// one thing it names and keeps the rest of the file as it is — the user's corrections in
-/// the app's own sections included, since the note is now the truth.
+/// the app's own sections included, since the note is now the truth. A file whose front
+/// matter cannot be found, or that a later version wrote, is refused as a session's write is.
 public enum NoteEdit {
     /// `block` added at the end of a section — a question and its answer, to Questions —
     /// with nothing already there rewritten. A section the note lacks is added in its place,
-    /// under a heading in `words`' language.
-    public static func appending(_ block: String, to section: NoteSection, in text: String, words: NoteWords) -> String {
+    /// under a heading in `words`' language; one switched off is refused.
+    public static func appending(_ block: String, to section: NoteSection, in text: String, words: NoteWords,
+                                 choices: NoteChoices) throws -> String {
+        guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
         let note = NoteText(text)
+        let matter = try note.callMatter()
         let body = NoteBody(note.body)
         guard let found = body.located.first(where: { $0.section == section }) else {
-            return note.joined(matter: note.frontMatter?.matter,
+            return note.joined(matter: matter,
                                body: body.written([section: block], headings: words, words: words, newline: note.newline))
         }
         let last = (found.marker + 1..<found.end).last { !isBlank(body.lines[$0]) } ?? found.marker
@@ -183,27 +209,37 @@ public enum NoteEdit {
         if !out.hasLineEnd { out += note.newline }
         out += note.newline + NoteBody.lines(of: NoteBody.safe(block), newline: note.newline)
         if last + 1 < body.lines.count, !isBlank(body.lines[last + 1]) { out += note.newline }
-        return note.joined(matter: note.frontMatter?.matter, body: out + body.lines[(last + 1)...].joined())
+        return note.joined(matter: matter, body: out + body.lines[(last + 1)...].joined())
     }
 
     /// A section made again: what is under its marker replaced — ticked boxes and hand
-    /// corrections included, which the app says first — and its heading kept as it is.
-    public static func replacing(_ section: NoteSection, with content: String, in text: String, words: NoteWords) -> String {
+    /// corrections included, which the app says first — and its heading kept as it is. One
+    /// switched off is refused.
+    public static func replacing(_ section: NoteSection, with content: String, in text: String, words: NoteWords,
+                                 choices: NoteChoices) throws -> String {
+        guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
         let note = NoteText(text)
-        return note.joined(matter: note.frontMatter?.matter,
+        return note.joined(matter: try note.callMatter(),
                            body: NoteBody(note.body).written([section: content], headings: nil, words: words,
                                                              newline: note.newline))
     }
 
-    /// A speaker renamed, by label — "Speaker 2" to "[[Taras]]": every transcript line
-    /// that names them, and the participants. Nothing else on those lines changes.
-    public static func renamingSpeaker(_ old: String, to new: String, in text: String) -> String {
+    /// A speaker renamed — "Speaker 2" to "Taras": every transcript line that names them,
+    /// and their entry in the participants, linked in the Obsidian style. Nothing else on
+    /// those lines changes. A name that is empty or breaks a line is refused.
+    public static func renamingSpeaker(_ old: String, to new: String, in text: String, style: NoteStyle) throws -> String {
+        let new = new.trimmingCharacters(in: .whitespaces)
+        guard !new.isEmpty, !new.contains(where: \.isNewline) else { throw NoteWriteRefusal.notAName }
+        let old = NoteName.name(of: old)
         let note = NoteText(text)
-        var matter = note.frontMatter?.matter
-        if let participants = matter?.list("participants"), participants.contains(old) {
+        var matter = try note.callMatter()
+        if let participants = matter.list("participants"), participants.contains(where: { NoteName.name(of: $0) == old }) {
             var renamed: [String] = []
-            for label in participants.map({ $0 == old ? new : $0 }) where !renamed.contains(label) { renamed.append(label) }
-            matter?.set("participants", .list(renamed), quoting: .always, order: CallNote.keys, newline: note.newline)
+            for entry in participants.map({ NoteName.name(of: $0) == old ? NoteName.link(new, style: style) : $0 })
+            where !renamed.contains(entry) {
+                renamed.append(entry)
+            }
+            matter.set("participants", .list(renamed), quoting: .always, order: CallNote.keys, newline: note.newline)
         }
         let body = NoteBody(note.body)
         guard let transcript = body.located.first(where: { $0.section == .transcript }) else {
@@ -212,9 +248,8 @@ public enum NoteEdit {
         var lines = body.lines.map(String.init)
         for index in transcript.marker + 1..<transcript.end {
             let line = body.lines[index]
-            guard let label = NoteLine.labelRange(in: lineContent(line)), NoteLine(lineContent(line))?.speaker == old else {
-                continue
-            }
+            guard let label = NoteLine.labelRange(in: lineContent(line)),
+                  NoteLine(lineContent(line)).map({ NoteName.name(of: $0.speaker) }) == old else { continue }
             lines[index] = String(line[..<label.lowerBound]) + NoteLine.escaped(new) + String(line[label.upperBound...])
         }
         return note.joined(matter: matter, body: lines.joined())
@@ -249,9 +284,21 @@ struct NoteText {
         }
     }
 
+    /// `---` at the start of its line, as Obsidian reads it; spaces after it are allowed.
     private static func isDelimiter(_ line: Substring, closing: Bool) -> Bool {
-        let content = lineContent(line).trimmingCharacters(in: .whitespaces)
-        return content == "---" || (closing && content == "...")
+        let content = lineContent(line)
+        let mark = content.prefix(3)
+        return (mark == "---" || (closing && mark == "...")) && content.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
+    }
+
+    /// The front matter of a note the app may write to: found where a note has it, and of a
+    /// contract this version knows.
+    func callMatter() throws -> FrontMatter {
+        guard let matter = frontMatter?.matter else { throw NoteWriteRefusal.notACallNote }
+        if let schema = matter.text("schema").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), schema > CallNote.schema {
+            throw NoteWriteRefusal.laterSchema(schema)
+        }
+        return matter
     }
 
     /// The file again, with `matter` for its front matter (none when nil and it had none)
@@ -427,9 +474,9 @@ struct NoteBody {
         physicalLines(Substring(text)).map { lineContent($0) + newline }.joined()
     }
 
-    /// A section's content made safe to find again: a heading of the section's level or above
-    /// is moved one below it, a line that would read as a marker is escaped, and a code fence
-    /// left open is closed, so nothing in it can end the section early or hide the next one.
+    /// A section's content made safer to find again: a heading of the section's level or
+    /// above that starts its line is moved one below it, a line that would read as a marker
+    /// is escaped, and a code fence left open is closed.
     static func safe(_ content: String) -> String {
         var out: [String] = []
         var fence: (character: Character, count: Int)?
