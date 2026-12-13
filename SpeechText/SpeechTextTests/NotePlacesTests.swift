@@ -53,6 +53,37 @@ final class NotePlacesTests: XCTestCase {
         XCTAssertEqual(places(title: "👩‍👩‍👧 family").name, "2026-11-25 14.02 👩‍👩‍👧 family")
     }
 
+    /// A character is refused for what any of its scalars is — `/` joined to a zero-width
+    /// joiner, `#` in a keycap — so no title, whatever it holds, puts a path separator or a
+    /// refused character into a name, nor makes it hidden or empty.
+    func testNoTitlePutsARefusedCharacterIntoAName() {
+        XCTAssertEqual(places(title: "A/\u{200D}B").name, "2026-11-25 14.02 A B")
+        XCTAssertEqual(places(title: "Room #\u{FE0F}\u{20E3}1").name, "2026-11-25 14.02 Room 1")
+        XCTAssertEqual(places(title: "x:\u{301}y").name, "2026-11-25 14.02 x y")
+        let refused = Set("/\\:*?\"<>|#^[]".unicodeScalars)
+        let pool: [Unicode.Scalar] = Array("/\\:*?\"<>|#^[] .a".unicodeScalars)
+            + ["\u{200D}", "\u{301}", "\u{FE0F}", "\u{20E3}", "\u{0}", "\u{202E}", "\u{200B}", "я", "👩", "\n", "\t"]
+        var state: UInt64 = 0x0A11_0FF5
+        func next(_ count: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(count))
+        }
+        for pattern in [NoteChoices.defaultFileNamePattern, "{title}", "{title}{app}"] {
+            for _ in 0..<1_000 {
+                var title = String.UnicodeScalarView()
+                for _ in 0..<(1 + next(12)) { title.append(pool[next(pool.count)]) }
+                let found = places(NoteChoices(style: .obsidian, fileNamePattern: pattern), title: String(title))
+                let name = found.name
+                XCTAssertFalse(name.unicodeScalars.contains { refused.contains($0) || $0.properties.generalCategory == .control },
+                               "\(String(title).debugDescription) gave \(name.debugDescription)")
+                XCTAssertFalse(name.isEmpty)
+                XCTAssertNotEqual(name.unicodeScalars.first, ".")
+                XCTAssertEqual(found.note.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).count, 3)
+                XCTAssertFalse(name.unicodeScalars.first.map { $0.properties.generalCategory == .nonspacingMark } ?? true)
+            }
+        }
+    }
+
     /// A title made only of what is refused is no title; a name with nothing left is the
     /// date and the time; a name Windows keeps for a device gets them in front.
     func testANameOfOnlyRefusedCharacters() {

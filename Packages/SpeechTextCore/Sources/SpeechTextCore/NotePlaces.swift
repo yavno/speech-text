@@ -91,25 +91,36 @@ public struct NotePlaces: Equatable, Sendable {
 
     /// What a disk refuses (`/`, and `:` in the Finder), what Windows refuses on a synced
     /// copy (`\ * ? " < > |`), and what breaks an Obsidian link (`# ^ [ ]`).
-    private static let refused = Set("/\\:*?\"<>|#^[]")
+    private static let refused = Set("/\\:*?\"<>|#^[]".unicodeScalars)
 
     /// Names Windows keeps for devices, whatever the extension.
     private static let reserved = Set(["CON", "PRN", "AUX", "NUL"] + (1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
 
-    /// A refused character, a space of any kind, and an invisible one standing alone — a
-    /// control, a zero-width space, a direction override that would make a name read
-    /// backwards — become one space. A joiner inside an emoji is part of the emoji.
+    /// A character that holds a refused one — compared scalar by scalar, so that `/` joined
+    /// to a zero-width joiner or `#` in a keycap emoji is still a `/` or a `#` — a space of
+    /// any kind, and an invisible one standing alone — a control, a zero-width space, a
+    /// direction override that would make a name read backwards — become one space. A joiner
+    /// inside an emoji is part of the emoji.
     private static func cleaned(_ text: String) -> String {
         let spaced = String(text.map { character in
             let first = character.unicodeScalars.first!.properties.generalCategory
-            return refused.contains(character) || character.isWhitespace || first == .control || first == .format ? " " : character
+            let refuses = character.unicodeScalars.contains { refused.contains($0) }
+            return refuses || character.isWhitespace || first == .control || first == .format ? " " : character
         })
         return trimmed(spaced.split(separator: " ").joined(separator: " "))
     }
 
-    /// A leading dot hides a file, and Windows refuses a trailing dot or space.
+    /// A leading dot hides a file, and Windows refuses a trailing dot or space. A combining
+    /// mark at the start would cling to whatever stands before the name — the `/` of its
+    /// folder, the `[[` of a link — so it goes too.
     private static func trimmed(_ name: String) -> String {
-        name.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        var scalars = Array(name.unicodeScalars)
+        let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
+        while let first = scalars.first, first == " " || first == "." || marks.contains(first.properties.generalCategory) {
+            scalars.removeFirst()
+        }
+        while let last = scalars.last, last == " " || last == "." { scalars.removeLast() }
+        return String(String.UnicodeScalarView(scalars))
     }
 
     // MARK: The audio's link
