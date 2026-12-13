@@ -76,25 +76,21 @@ public struct CallNote: Equatable, Sendable {
     /// written only when the user asks (`askedByUser`) — the final pass run again — and then
     /// keeps the headings it has.
     ///
-    /// A file that is there is written over only when it is this call's note: its front
-    /// matter found where a note has it, carrying this call's id, in a version of the contract
-    /// this one knows (`NoteWriteRefusal`).
+    /// A file that is there is written over only when it is this call's note beyond doubt:
+    /// its front matter found where a note has it and holding nothing else, carrying this
+    /// call's id, in this version of the contract (`NoteWriteRefusal`).
     public func written(over existing: String?, words: NoteWords, choices: NoteChoices,
                         askedByUser: Bool = false) throws -> String {
         let isNew = existing?.isEmpty ?? true
         let text = NoteText(existing ?? "")
-        var matter = FrontMatter()
-        if !isNew {
-            matter = try text.callMatter()
-            guard let id = matter.text("id").flatMap(UUID.init(uuidString:)) else { throw NoteWriteRefusal.notACallNote }
-            guard id == self.id else { throw NoteWriteRefusal.anotherCall(id) }
-        }
+        let matter = isNew ? FrontMatter() : try text.callMatter(for: id)
+        var written = matter
         let isFinal = NoteReading.status(in: matter) == .final
         if isFinal, !askedByUser { throw NoteWriteRefusal.final }
 
         func set(_ key: String, _ value: FrontMatter.Value?, _ quoting: FrontMatter.Quoting = .whenNeeded) {
             guard let value else { return }
-            matter.set(key, value, quoting: quoting, order: Self.keys, newline: text.newline)
+            written.set(key, value, quoting: quoting, order: Self.keys, newline: text.newline)
         }
         set("schema", .text(String(Self.schema)), .never)
         set("id", .text(id.uuidString.lowercased()), .never)
@@ -116,14 +112,14 @@ public struct CallNote: Equatable, Sendable {
         switch matter["tags"] {
         case .list(let tags) where !tags.contains("call"): set("tags", .list(tags + ["call"]))
         case .text(let tag) where tag != "call": set("tags", .list((tag.isEmpty ? [] : [tag]) + ["call"]))
-        case nil where !matter.keys.contains("tags"): set("tags", .list(["call"]))
+        case nil: set("tags", .list(["call"]))
         default: break
         }
 
         let body = NoteBody(text.body).written(sections.filter { choices.sections.contains($0.key) },
                                                 headings: isFinal ? nil : words, words: words, newline: text.newline)
         // A new note has a blank line under its front matter, as the spec's example does.
-        return text.joined(matter: matter, body: isNew ? text.newline + body : body)
+        return text.joined(matter: written, body: isNew ? text.newline + body : body)
     }
 }
 
@@ -131,13 +127,16 @@ public struct CallNote: Equatable, Sendable {
 public enum NoteWriteRefusal: Error, Equatable {
     /// The file holds another call's note: a note is addressed by its id.
     case anotherCall(UUID)
-    /// No front matter where a note has it — a line above it, or its closing `---` gone — or
-    /// one with no id: nothing says the file is this call's note, or that it is not final.
+    /// No front matter beyond doubt where a note has it — a line above it, its closing `---`
+    /// gone, a line in it that no front matter holds, a key the app writes in a form it cannot
+    /// read — or one with no id: nothing says the file is this call's note, or that it is not
+    /// final.
     case notACallNote
     /// The note is final, and the app writes to a final note only when the user asks.
     case final
-    /// A later version wrote the note, to a contract this one does not know.
-    case laterSchema(Int)
+    /// The note's `schema` is not this version's, read exactly: another version wrote it, to a
+    /// contract this one may not know.
+    case otherSchema(String)
     /// The section is switched off in the notes folder's choices.
     case sectionOff(NoteSection)
     /// A speaker's new name is empty or breaks a line, and their lines could not be read.
@@ -188,24 +187,24 @@ public struct NoteReading: Sendable {
 
 /// The writes a `final` note takes, each only when the user asks for it. Each changes the
 /// one thing it names and keeps the rest of the file as it is — the user's corrections in
-/// the app's own sections included, since the note is now the truth. A file whose front
-/// matter cannot be found, or that a later version wrote, is refused as a session's write is.
+/// the app's own sections included, since the note is now the truth. Each takes the call's
+/// id and refuses a file that is not that call's note beyond doubt, as a session's write does,
+/// and each changes the markers of the one section it writes and no others.
 public enum NoteEdit {
     /// `block` added at the end of a section — a question and its answer, to Questions —
     /// with nothing already there rewritten. A section the note lacks is added in its place,
-    /// under a heading in `words`' language; one switched off is refused. Orphan markers are
-    /// left empty, as in any write.
-    public static func appending(_ block: String, to section: NoteSection, in text: String, words: NoteWords,
-                                 choices: NoteChoices) throws -> String {
+    /// under a heading in `words`' language; one switched off is refused.
+    public static func appending(_ block: String, to section: NoteSection, in text: String, call: UUID,
+                                 words: NoteWords, choices: NoteChoices) throws -> String {
         guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
         let note = NoteText(text)
-        let matter = try note.callMatter()
+        let matter = try note.callMatter(for: call)
         let body = NoteBody(note.body)
         guard let found = body.located.first(where: { $0.section == section }) else {
             return note.joined(matter: matter,
                                body: body.written([section: block], headings: words, words: words, newline: note.newline))
         }
-        let stray = body.stray
+        let stray = body.strays(of: [section])
         let last = ((found.open + 1)..<found.close).last { !isBlank(body.lines[$0]) } ?? found.open
         var out = ""
         for index in body.lines.indices where !((last + 1)..<found.close).contains(index) {
@@ -221,24 +220,27 @@ public enum NoteEdit {
     /// A section made again: what is between its markers replaced — ticked boxes and hand
     /// corrections included, which the app says first — and its heading kept as it is. One
     /// switched off is refused.
-    public static func replacing(_ section: NoteSection, with content: String, in text: String, words: NoteWords,
-                                 choices: NoteChoices) throws -> String {
+    public static func replacing(_ section: NoteSection, with content: String, in text: String, call: UUID,
+                                 words: NoteWords, choices: NoteChoices) throws -> String {
         guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
         let note = NoteText(text)
-        return note.joined(matter: try note.callMatter(),
+        return note.joined(matter: try note.callMatter(for: call),
                            body: NoteBody(note.body).written([section: content], headings: nil, words: words,
                                                              newline: note.newline))
     }
 
     /// A speaker renamed — "Speaker 2" to "Taras": every transcript line that names them,
     /// and their entry in the participants, linked in the Obsidian style. Nothing else on
-    /// those lines changes. A name that is empty or breaks a line is refused.
-    public static func renamingSpeaker(_ old: String, to new: String, in text: String, style: NoteStyle) throws -> String {
-        let new = new.trimmingCharacters(in: .whitespaces)
+    /// those lines changes. A name typed as a link, `[[Taras]]`, is the name inside it; one
+    /// that is empty or breaks a line is refused. The transcript's own orphan markers are
+    /// dealt with as any write of it deals with them, and only when it has its pair.
+    public static func renamingSpeaker(_ old: String, to new: String, in text: String, call: UUID,
+                                       style: NoteStyle) throws -> String {
+        let new = NoteName.name(of: new.trimmingCharacters(in: .whitespaces)).trimmingCharacters(in: .whitespaces)
         guard !new.isEmpty, !new.contains(where: \.isNewline) else { throw NoteWriteRefusal.notAName }
         let old = NoteName.name(of: old)
         let note = NoteText(text)
-        var matter = try note.callMatter()
+        var matter = try note.callMatter(for: call)
         if let participants = matter.list("participants"), participants.contains(where: { NoteName.name(of: $0) == old }) {
             var renamed: [String] = []
             for entry in participants.map({ NoteName.name(of: $0) == old ? NoteName.link(new, style: style) : $0 })
@@ -252,6 +254,7 @@ public enum NoteEdit {
             return note.joined(matter: matter, body: String(note.body))
         }
         var lines = body.lines.map(String.init)
+        for index in body.strays(of: [.transcript]) { lines[index] = String(body.lines[index][lineContent(body.lines[index]).endIndex...]) }
         for index in transcript.open + 1..<transcript.close {
             let line = body.lines[index]
             guard let label = NoteLine.labelRange(in: lineContent(line)),
@@ -297,13 +300,18 @@ struct NoteText {
         return (mark == "---" || (closing && mark == "...")) && content.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
     }
 
-    /// The front matter of a note the app may write to: found where a note has it, and of a
-    /// contract this version knows.
-    func callMatter() throws -> FrontMatter {
-        guard let matter = frontMatter?.matter else { throw NoteWriteRefusal.notACallNote }
-        if let schema = matter.text("schema").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), schema > CallNote.schema {
-            throw NoteWriteRefusal.laterSchema(schema)
+    /// The front matter of call `id`'s note, when the file is that beyond doubt: found where
+    /// a note has it, holding nothing a note's front matter cannot hold, its `schema` exactly
+    /// this version's, its id the call's.
+    func callMatter(for id: UUID) throws -> FrontMatter {
+        guard let matter = frontMatter?.matter, matter.isCertain(owning: CallNote.keys) else {
+            throw NoteWriteRefusal.notACallNote
         }
+        if matter.keys.contains("schema"), matter.text("schema") != String(CallNote.schema) {
+            throw NoteWriteRefusal.otherSchema(matter.text("schema") ?? "")
+        }
+        guard let found = matter.text("id").flatMap(UUID.init(uuidString:)) else { throw NoteWriteRefusal.notACallNote }
+        guard found == id else { throw NoteWriteRefusal.anotherCall(found) }
         return matter
     }
 
@@ -329,10 +337,11 @@ struct NoteText {
 /// version knows, is its own closing one; the first such pair of a section is the section.
 /// Every other marker of a section — an opening with no closing, a closing with no opening,
 /// one of two openings, the markers of a second pair, a marker caught between another
-/// section's two — is an orphan. The text around an orphan is the user's. Any write of the
-/// body leaves every orphan's line empty, whatever its section: the lines around it keep their
-/// neighbours, so no line of the user's becomes the heading above an opening marker, and the
-/// markers left are pairs only, so no two strays can make a new pair around the user's text.
+/// section's two — is an orphan. The text around an orphan is the user's. A write changes the
+/// markers of the sections it writes and no others: it leaves the lines of their orphans empty
+/// (`strays(of:)`), so the lines around keep their neighbours and no line of the user's ends up
+/// as the heading above an opening marker, and leaves a damaged section it does not write
+/// exactly as it is, so putting its missing marker back repairs it.
 struct NoteBody {
     struct Marker: Equatable {
         let section: NoteSection
@@ -353,31 +362,62 @@ struct NoteBody {
     let located: [Located]
     /// The lines of every marker that belongs to no pair, by section.
     let orphans: [NoteSection: [Int]]
-
-    /// The lines a write leaves empty: every orphan, of every section.
-    var stray: Set<Int> { Set(orphans.values.joined()) }
+    /// Every marker line, in order.
+    private let markers: [(line: Int, marker: Marker)]
 
     init(_ body: Substring) {
         let lines = physicalLines(body)
         self.lines = lines
-        let markers = lines.indices.compactMap { index in Self.marker(lineContent(lines[index])).map { (index, $0) } }
-        var located: [Located] = []
-        var orphans: [NoteSection: [Int]] = [:]
+        markers = lines.indices.compactMap { index in Self.marker(lineContent(lines[index])).map { (index, $0) } }
+        let pairs = Self.firstPairs(markers)
+        located = pairs.values.sorted { $0.open < $1.open }.map { pair in
+            let heading = pair.open > 0 && Self.isHeading(lineContent(lines[pair.open - 1])) ? pair.open - 1 : nil
+            return Located(section: pair.section, heading: heading, open: pair.open, close: pair.close)
+        }
+        let paired = Set(pairs.values.flatMap { [$0.open, $0.close] })
+        orphans = Dictionary(grouping: markers.filter { !paired.contains($0.line) }, by: \.marker.section)
+            .mapValues { $0.map(\.line) }
+    }
+
+    struct Pair: Equatable {
+        let section: NoteSection
+        let open: Int
+        let close: Int
+    }
+
+    /// Each section's first pair among `markers`: an opening marker whose next marker is its
+    /// own closing one.
+    private static func firstPairs(_ markers: [(line: Int, marker: Marker)]) -> [NoteSection: Pair] {
+        var pairs: [NoteSection: Pair] = [:]
         var next = 0
         while next < markers.count {
-            let (index, marker) = markers[next]
-            if !marker.closes, next + 1 < markers.count, markers[next + 1].1 == Marker(section: marker.section, closes: true),
-               !located.contains(where: { $0.section == marker.section }) {
-                let heading = index > 0 && Self.isHeading(lineContent(lines[index - 1])) ? index - 1 : nil
-                located.append(Located(section: marker.section, heading: heading, open: index, close: markers[next + 1].0))
+            let (line, marker) = markers[next]
+            if !marker.closes, next + 1 < markers.count, markers[next + 1].marker == Marker(section: marker.section, closes: true),
+               pairs[marker.section] == nil {
+                pairs[marker.section] = Pair(section: marker.section, open: line, close: markers[next + 1].line)
                 next += 2
             } else {
-                orphans[marker.section, default: []].append(index)
                 next += 1
             }
         }
-        self.located = located
-        self.orphans = orphans
+        return pairs
+    }
+
+    /// The orphan lines of `sections` a write of them leaves empty: all of them, but one whose
+    /// going would let markers of any section make a pair they do not make now — two orphans
+    /// of a section not written closing around text that is the user's. That one stays, and
+    /// the section it sits in keeps its damage until the user mends it.
+    func strays(of sections: Set<NoteSection>) -> Set<Int> {
+        let now = Self.firstPairs(markers)
+        var empty = Set(sections.flatMap { orphans[$0] ?? [] })
+        while !empty.isEmpty {
+            let then = Self.firstPairs(markers.filter { !empty.contains($0.line) })
+            let spans = Set(now.keys).union(then.keys).filter { now[$0] != then[$0] }.flatMap { [now[$0], then[$0]] }.compactMap { $0 }
+            let held = empty.filter { line in spans.contains { $0.open < line && line < $0.close } }
+            guard !held.isEmpty else { break }
+            empty.subtract(held)
+        }
+        return empty
     }
 
     /// The marker a line is, alone on it but for spaces: `<!-- speechtext:summary -->` opens,
@@ -415,8 +455,8 @@ struct NoteBody {
         return inside[first...last].joined(separator: "\n")
     }
 
-    /// The body with each section in `contents` written anew, every orphan's line left empty,
-    /// and every other line as it stands. A section the body has no pair for goes after the pair
+    /// The body with each section in `contents` written anew, the orphan lines of those
+    /// sections left empty (`strays(of:)`), and every other line as it stands. A section the body has no pair for goes after the pair
     /// of the nearest section before it in the note's order, or else before the pair of the
     /// nearest one after it, or else at the end. With `headings`, every section written gets
     /// its heading in their language; without, one keeps the heading it has, or has none.
@@ -435,7 +475,7 @@ struct NoteBody {
                 atEnd.append(section)
             }
         }
-        let stray = stray
+        let stray = strays(of: Set(contents.keys))
 
         enum Piece {
             case user(Substring)
@@ -498,12 +538,19 @@ struct NoteBody {
         physicalLines(Substring(text)).map { lineContent($0) + newline }.joined()
     }
 
-    /// What the app writes into a section, its blank lines at the ends left out and every
-    /// line that has a marker's shape — whatever section it names — escaped with a backslash,
-    /// so that nothing in a summary a model wrote can open or close a section.
+    /// What the app writes into a section, as `content(of:)` will read it back, so that a
+    /// write settles at once: its lines without what ended them, blank ones at the ends left
+    /// out; and every line that has a marker's shape — whatever section it names — escaped with
+    /// a backslash, so that nothing in a summary a model wrote can open or close a section.
     static func escapingMarkers(_ content: String) -> String {
-        physicalLines(Substring(content.trimmingCharacters(in: .newlines))).map(lineContent)
-            .map { markerShape($0) == nil ? String($0) : "\\" + $0 }.joined(separator: "\n")
+        var lines = physicalLines(Substring(content)).map { line in
+            var content = lineContent(line)
+            while content.utf8.last == 0x0D || content.utf8.last == 0x0A { content = content.dropLast() }
+            return content
+        }
+        while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+        while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
+        return lines.map { markerShape($0) == nil ? String($0) : "\\" + $0 }.joined(separator: "\n")
     }
 }
 

@@ -64,6 +64,23 @@ public struct FrontMatter: Equatable, Sendable {
 
     public var keys: [String] { items.compactMap(\.key) }
 
+    /// Whether this is front matter beyond doubt: every line a key, a line a key runs on to,
+    /// or a blank one; no key twice; and every key in `owned` that is there readable, so that
+    /// writing it loses nothing. A heading, a comment, a marker or a sentence is none of these
+    /// — which is what a deleted closing `---` leaves between the opening one and a later rule
+    /// in the note's body, a rule that would otherwise be taken for the front matter's end.
+    func isCertain(owning owned: [String]) -> Bool {
+        var seen: Set<String> = []
+        for item in items {
+            if let key = item.key {
+                guard seen.insert(key).inserted else { return false }
+            } else if !isBlank(Substring(item.raw)) {
+                return false
+            }
+        }
+        return owned.allSatisfy { !seen.contains($0) || self[$0] != nil }
+    }
+
     var raw: String { items.map(\.raw).joined() }
 
     /// A key's value, or nil when the key is absent or written in a form this reader does

@@ -676,6 +676,41 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertEqual(NoteReading(opened).lines, [])
     }
 
+    /// A section the user switched off is not written, and a damage in it is left as it is.
+    func testADamagedSectionSwitchedOffIsLeftAsItIs() {
+        let close = "<!-- /speechtext:transcript -->\n"
+        let damaged = NoteExample.obsidian.replacingOccurrences(of: close, with: "")
+        let off = NoteChoices(style: .obsidian, sections: [.summary, .actionItems, .questions])
+        var changed = NoteExample.note(style: .obsidian)
+        changed.sections[.summary] = "Changed."
+        let written = write(changed, over: damaged, choices: off)
+        XCTAssertEqual(written + close, write(changed, over: NoteExample.obsidian, choices: off))
+        XCTAssertEqual(NoteReading(written + close).lines.count, 3)
+    }
+
+    /// The two ways a write could make a pair around text that was the user's. A stray of a
+    /// section written, between the user's heading and an opening marker with none: its line
+    /// is emptied, not taken away, so the heading stays the user's. A stray of a section
+    /// written, between two strays of one that is not: it stays, so those two do not close
+    /// around the user's text.
+    func testAWriteNeverMakesAPairAroundTheUsersText() throws {
+        let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: final")
+            .replacingOccurrences(of: "## Summary\n<!-- speechtext:summary -->",
+                                  with: "## My heading\n<!-- /speechtext:questions -->\n<!-- speechtext:summary -->")
+        var again = NoteExample.note(style: .obsidian, status: .final)
+        again.sections = [.questions: "Asked."]
+        let written = write(again, over: final, asked: true)
+        XCTAssertTrue(written.contains("---\n\n## My heading\n\n<!-- speechtext:summary -->\n"))
+        XCTAssertEqual(write(again, over: written, asked: true), written)
+
+        let caught = "<!-- speechtext:transcript -->\nThe user's own words.\n<!-- speechtext:questions -->\n<!-- /speechtext:transcript -->\n"
+        let live = NoteExample.obsidian.replacingOccurrences(of: "---\n\n## Summary", with: "---\n\n" + caught + "\n## Summary")
+        let noTranscript = NoteChoices(style: .obsidian, sections: [.summary, .actionItems, .questions])
+        let kept = write(NoteExample.note(style: .obsidian), over: live, choices: noTranscript)
+        XCTAssertEqual(kept, live)
+        XCTAssertEqual(NoteReading(kept).lines.count, 3)
+    }
+
     /// A heading deleted above its opening marker comes back while the note is not final.
     func testADeletedHeadingComesBack() {
         let edited = NoteExample.obsidian.replacingOccurrences(of: "## Summary\n", with: "")
@@ -754,8 +789,8 @@ final class NoteWriteTests: XCTestCase {
     }
 
     /// A file that is there is written over only when its front matter says it is this
-    /// call's note. One whose front matter cannot be found — a line above it, its closing
-    /// `---` gone — could be a final note, and is refused, as is one with no id.
+    /// call's note beyond doubt. One whose front matter cannot be found — a line above it,
+    /// its closing `---` gone — could be a final note, and is refused, as is one with no id.
     func testAFileNotKnownToBeThisCallsNoteIsRefused() {
         let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: final")
         let call = NoteExample.note(style: .obsidian)
@@ -765,21 +800,75 @@ final class NoteWriteTests: XCTestCase {
             XCTAssertEqual(refusal(call, over: file), .notACallNote, file)
             XCTAssertEqual(refusal(call, over: file, asked: true), .notACallNote, file)
         }
-        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: "\n" + final, words: NoteExample.english,
-                                                    choices: NoteChoices(style: .obsidian))) {
+        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: "\n" + final, call: NoteExample.id,
+                                                    words: NoteExample.english, choices: NoteChoices(style: .obsidian))) {
             XCTAssertEqual($0 as? NoteWriteRefusal, .notACallNote)
         }
         XCTAssertEqual(write(call, over: ""), NoteExample.obsidian)
     }
 
-    /// A note a later version of the contract wrote is left alone; a state typed by hand is
-    /// read as a person means it.
-    func testALaterSchemaIsLeftAloneAndAFinalTypedByHandIsFinal() {
-        let later = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: 2")
-        XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: later, asked: true), .laterSchema(2))
-        XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: later, style: .obsidian)) {
-            XCTAssertEqual($0 as? NoteWriteRefusal, .laterSchema(2))
+    /// A closing `---` deleted while a later rule stands in the body — one in a summary is
+    /// enough — would make that rule the front matter's end and the body front matter; front
+    /// matter that holds what no front matter can, or a key the app writes in a form it cannot
+    /// read, is not front matter beyond doubt, and nothing is written over it.
+    func testFrontMatterThatCouldBeTheBodyIsRefused() throws {
+        let call = CallNote(id: NoteExample.id, status: .live,
+                            sections: [.summary: "A\n\n---\n\nB", .transcript: "[00:00:01] **Me:** hello"])
+        let written = try call.written(over: nil, words: NoteExample.english, choices: NoteChoices(style: .obsidian))
+        let closingGone = written.replacingOccurrences(of: "tags: [call]\n---\n", with: "tags: [call]\n")
+        XCTAssertEqual(refusal(call, over: closingGone), .notACallNote)
+        XCTAssertEqual(refusal(call, over: closingGone.replacingOccurrences(of: "A\n\n---", with: "A\n\n...")), .notACallNote)
+        let edits = [
+            "status: live\n- a bullet\n",
+            "status: live\n# a comment, or a heading\n",
+            "status: live\nA sentence.\n",
+            "status: live\n<!-- speechtext:summary -->\n",
+            "status: live\nstatus: live\n",
+            "status: live\nparticipants:\n  a: 1\n",
+        ]
+        for edit in edits {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "status: live\n", with: edit)
+                .replacingOccurrences(of: "participants: [\"Me\", \"[[Oksana]]\", \"Speaker 2\"]\n",
+                                      with: edit.contains("participants") ? "" : "participants: [\"Me\", \"[[Oksana]]\", \"Speaker 2\"]\n")
+            XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: file), .notACallNote, edit)
         }
+        // A key of the user's may hold what the subset does not read; it is kept, and the note written.
+        let theirs = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]\n", with: "tags: [call]\nmine:\n  a: 1\n")
+        XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: theirs), theirs)
+    }
+
+    /// The user's edits are made only to this call's note, as a session's write is.
+    func testAnEditIsMadeOnlyToThisCallsNote() {
+        let notOurs = "---\nfoo: 1\n---\ntext\n"
+        let choices = NoteChoices(style: .obsidian)
+        XCTAssertThrowsError(try NoteEdit.replacing(.summary, with: "x", in: notOurs, call: NoteExample.id,
+                                                    words: NoteExample.english, choices: choices)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .notACallNote)
+        }
+        let other = UUID()
+        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: NoteExample.obsidian, call: other,
+                                                    words: NoteExample.english, choices: choices)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .anotherCall(NoteExample.id))
+        }
+        XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: notOurs, call: NoteExample.id, style: .obsidian))
+    }
+
+    /// A note of any `schema` but this version's, read exactly, is left alone; a state typed
+    /// by hand is read as a person means it.
+    func testAnotherSchemaIsLeftAloneAndAFinalTypedByHandIsFinal() {
+        for schema in ["2", "2.0", "1.0", "01", "99999999999999999999999", "one", "[1]"] {
+            let other = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: \(schema)")
+            guard case .otherSchema? = refusal(NoteExample.note(style: .obsidian), over: other, asked: true) else {
+                XCTFail("schema: \(schema) was written over")
+                continue
+            }
+        }
+        let later = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: 2")
+        XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: later, call: NoteExample.id, style: .obsidian)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .otherSchema("2"))
+        }
+        let quoted = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: \"1\"")
+        XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: quoted), quoted)
         for typed in ["Final", " FINAL"] {
             let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \(typed)")
             XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: final), .final, typed)
@@ -806,11 +895,11 @@ final class NoteWriteTests: XCTestCase {
         let over = write(changed, over: NoteExample.obsidian, choices: NoteChoices(style: .obsidian, sections: [.transcript]))
         XCTAssertEqual(over, NoteExample.obsidian)
         let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: final")
-        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: final, words: NoteExample.english,
+        XCTAssertThrowsError(try NoteEdit.appending("**Q:** ?", to: .questions, in: final, call: NoteExample.id, words: NoteExample.english,
                                                     choices: transcriptOnly)) {
             XCTAssertEqual($0 as? NoteWriteRefusal, .sectionOff(.questions))
         }
-        XCTAssertThrowsError(try NoteEdit.replacing(.summary, with: "x", in: final, words: NoteExample.english,
+        XCTAssertThrowsError(try NoteEdit.replacing(.summary, with: "x", in: final, call: NoteExample.id, words: NoteExample.english,
                                                     choices: transcriptOnly)) {
             XCTAssertEqual($0 as? NoteWriteRefusal, .sectionOff(.summary))
         }
@@ -870,7 +959,7 @@ final class NoteWriteTests: XCTestCase {
         let final = try note(.final, all).written(over: nil, words: words, choices: choices)
         for typed in ["```ls``` is the command", "```", "~~~ open and never closed"] {
             let edited = final.replacingOccurrences(of: "\ns\n", with: "\n\(typed)\n")
-            let remade = try NoteEdit.replacing(.summary, with: "new", in: edited, words: words, choices: choices)
+            let remade = try NoteEdit.replacing(.summary, with: "new", in: edited, call: NoteExample.id, words: words, choices: choices)
             XCTAssertTrue(remade.contains("**Me:** hi"), typed)
             XCTAssertEqual(NoteReading(remade).sections[.summary], "new", typed)
         }
@@ -929,7 +1018,7 @@ final class NoteEditTests: XCTestCase {
     private let choices = NoteChoices(style: .obsidian)
 
     func testAQuestionIsAddedAtTheEndOfQuestions() throws {
-        let asked = try NoteEdit.appending("**Q:** Who?\n\nOksana.", to: .questions, in: final, words: NoteExample.english,
+        let asked = try NoteEdit.appending("**Q:** Who?\n\nOksana.", to: .questions, in: final, call: NoteExample.id, words: NoteExample.english,
                                            choices: choices)
         XCTAssertEqual(asked, final.replacingOccurrences(of: "Friday.\n\n<!-- /speechtext:questions -->",
                                                          with: "Friday.\n\n**Q:** Who?\n\nOksana.\n\n<!-- /speechtext:questions -->"))
@@ -938,23 +1027,23 @@ final class NoteEditTests: XCTestCase {
     func testAQuestionAddsTheSectionInItsPlace() throws {
         let without = final.replacingOccurrences(
             of: "## Questions\n<!-- speechtext:questions -->\n\n**Q:** When?\n\nFriday.\n\n<!-- /speechtext:questions -->\n\n", with: "")
-        let asked = try NoteEdit.appending("**Q:** Who?", to: .questions, in: without, words: NoteExample.spanish,
+        let asked = try NoteEdit.appending("**Q:** Who?", to: .questions, in: without, call: NoteExample.id, words: NoteExample.spanish,
                                            choices: choices)
         XCTAssertEqual(asked, final.replacingOccurrences(of: "## Questions\n<!-- speechtext:questions -->\n\n**Q:** When?\n\nFriday.",
                                                          with: "## Preguntas\n<!-- speechtext:questions -->\n\n**Q:** Who?"))
         let stray = without.replacingOccurrences(of: "## Transcript", with: "<!-- /speechtext:questions -->\n## Transcript")
-        XCTAssertEqual(try NoteEdit.appending("**Q:** Who?", to: .questions, in: stray, words: NoteExample.spanish,
+        XCTAssertEqual(try NoteEdit.appending("**Q:** Who?", to: .questions, in: stray, call: NoteExample.id, words: NoteExample.spanish,
                                               choices: choices),
                        asked.replacingOccurrences(of: "<!-- /speechtext:questions -->\n\n## Transcript",
                                                   with: "<!-- /speechtext:questions -->\n\n\n## Transcript"))
     }
 
     func testAQuestionToAnEmptySectionOrTheLastOne() throws {
-        let asked = try NoteEdit.appending("**Q:** Why?", to: .questions, in: NoteExample.obsidian, words: NoteExample.english,
+        let asked = try NoteEdit.appending("**Q:** Why?", to: .questions, in: NoteExample.obsidian, call: NoteExample.id, words: NoteExample.english,
                                            choices: choices)
         XCTAssertTrue(asked.contains("<!-- speechtext:questions -->\n\n**Q:** Why?\n\n<!-- /speechtext:questions -->\n\n## Transcript"))
         let last = try NoteEdit.appending("[00:20:00] **Me:** Bye.", to: .transcript, in: String(final.dropLast()),
-                                          words: NoteExample.english, choices: choices)
+                                          call: NoteExample.id, words: NoteExample.english, choices: choices)
         XCTAssertEqual(last, String(final.dropLast()).replacingOccurrences(
             of: "> Згода.\n\n<!--", with: "> Згода.\n\n[00:20:00] **Me:** Bye.\n\n<!--"))
     }
@@ -962,7 +1051,7 @@ final class NoteEditTests: XCTestCase {
     /// A section made again replaces what is between its markers and keeps its heading.
     func testASectionMadeAgainKeepsItsHeading() throws {
         let renamed = final.replacingOccurrences(of: "## Summary", with: "## TL;DR")
-        let remade = try NoteEdit.replacing(.summary, with: "Shipping Friday.", in: renamed, words: NoteExample.spanish,
+        let remade = try NoteEdit.replacing(.summary, with: "Shipping Friday.", in: renamed, call: NoteExample.id, words: NoteExample.spanish,
                                             choices: choices)
         XCTAssertEqual(remade, renamed.replacingOccurrences(
             of: "<!-- speechtext:summary -->\n<!-- /speechtext:summary -->\n",
@@ -972,27 +1061,65 @@ final class NoteEditTests: XCTestCase {
     /// A rename changes the speaker's name on their lines and their entry in the participants,
     /// and nothing else: the hand corrections on their lines stay.
     func testASpeakerRenamedTouchesOnlyTheirNames() throws {
-        let renamed = try NoteEdit.renamingSpeaker("Oksana", to: "Oksana P.", in: final, style: .obsidian)
+        let renamed = try NoteEdit.renamingSpeaker("Oksana", to: "Oksana P.", in: final, call: NoteExample.id, style: .obsidian)
         XCTAssertEqual(renamed, final
             .replacingOccurrences(of: "\"[[Oksana]]\", \"Speaker 2\"]", with: "\"[[Oksana P.]]\", \"Speaker 2\"]")
             .replacingOccurrences(of: "**Oksana:** We ship", with: "**Oksana P.:** We ship"))
-        XCTAssertEqual(try NoteEdit.renamingSpeaker("[[Oksana]]", to: "Oksana P.", in: final, style: .obsidian), renamed)
-        let merged = try NoteEdit.renamingSpeaker("Speaker 2", to: "Oksana", in: final, style: .obsidian)
+        XCTAssertEqual(try NoteEdit.renamingSpeaker("[[Oksana]]", to: "Oksana P.", in: final, call: NoteExample.id, style: .obsidian), renamed)
+        let merged = try NoteEdit.renamingSpeaker("Speaker 2", to: "Oksana", in: final, call: NoteExample.id, style: .obsidian)
         XCTAssertTrue(merged.contains("participants: [\"Me\", \"[[Oksana]]\"]\n"))
         XCTAssertTrue(merged.contains("[00:12:41] **Oksana:** Agreed."))
         XCTAssertTrue(merged.contains("invited: [\"[[Oksana]]\", \"[[Taras]]\"]\n"))
-        let marked = try NoteEdit.renamingSpeaker("Me", to: "a*b", in: final, style: .obsidian)
+        let marked = try NoteEdit.renamingSpeaker("Me", to: "a*b", in: final, call: NoteExample.id, style: .obsidian)
         XCTAssertTrue(marked.contains("participants: [\"a*b\", \"[[Oksana]]\", \"Speaker 2\"]\n"))
         XCTAssertTrue(marked.contains("[00:00:04] **a\\*b:** Shall we start?"))
         XCTAssertEqual(NoteReading(marked).lines.first?.speaker, "a*b")
-        let plain = try NoteEdit.renamingSpeaker("Speaker 2", to: "Taras", in: final, style: .plain)
+        let plain = try NoteEdit.renamingSpeaker("Speaker 2", to: "Taras", in: final, call: NoteExample.id, style: .plain)
         XCTAssertTrue(plain.contains("participants: [\"Me\", \"[[Oksana]]\", \"Taras\"]\n"))
+    }
+
+    /// A write changes the markers of the sections it writes and no others: a damaged section
+    /// it does not write is left exactly as it is, so that putting its marker back mends it.
+    func testADamagedSectionAWriteDoesNotWriteIsLeftAsItIs() throws {
+        let close = "<!-- /speechtext:transcript -->\n"
+        let damaged = final.replacingOccurrences(of: close, with: "")
+        let english = NoteExample.english
+        let asked = try NoteEdit.appending("**Q:** x", to: .questions, in: damaged, call: NoteExample.id, words: english,
+                                           choices: choices)
+        let whole = try NoteEdit.appending("**Q:** x", to: .questions, in: final, call: NoteExample.id, words: english,
+                                           choices: choices)
+        XCTAssertEqual(asked, whole.replacingOccurrences(of: close, with: ""))
+        XCTAssertEqual(asked + close, whole)
+        XCTAssertEqual(NoteReading(asked + close).lines.count, 3)
+        let remade = try NoteEdit.replacing(.summary, with: "Again.", in: damaged, call: NoteExample.id, words: english,
+                                            choices: choices)
+        XCTAssertEqual(remade + close, try NoteEdit.replacing(.summary, with: "Again.", in: final, call: NoteExample.id,
+                                                             words: english, choices: choices))
+    }
+
+    /// A name typed as a link is the name inside it: plain on the lines, linked in the
+    /// participants.
+    func testANameTypedAsALinkIsTheNameInside() throws {
+        let renamed = try NoteEdit.renamingSpeaker("Speaker 2", to: " [[Taras]] ", in: final, call: NoteExample.id, style: .obsidian)
+        XCTAssertTrue(renamed.contains("[00:12:41] **Taras:** Agreed."))
+        XCTAssertTrue(renamed.contains("participants: [\"Me\", \"[[Oksana]]\", \"[[Taras]]\"]\n"))
+        XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Speaker 2", to: "[[ ]]", in: final, call: NoteExample.id, style: .obsidian))
+    }
+
+    /// A rename writes the transcript's lines, and deals with the transcript's own strays as
+    /// any write of it does; another section's stray it leaves alone.
+    func testARenameDealsWithTheTranscriptsStraysOnly() throws {
+        let strays = final + "<!-- /speechtext:transcript -->\n<!-- speechtext:summary -->\n"
+        let renamed = try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: strays, call: NoteExample.id, style: .obsidian)
+        XCTAssertTrue(renamed.hasSuffix("> Згода.\n\n<!-- /speechtext:transcript -->\n\n<!-- speechtext:summary -->\n"))
+        XCTAssertTrue(renamed.contains("[00:00:04] **Vlad:** Shall we start?"))
+        XCTAssertEqual(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: renamed, call: NoteExample.id, style: .obsidian), renamed)
     }
 
     /// A name that is empty or breaks a line would leave the speaker's lines unreadable.
     func testANameThatIsNoNameIsRefused() {
         for name in ["", "   ", "Ok\nsana", "Ok\r\nsana", "Ok\u{2028}sana"] {
-            XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Oksana", to: name, in: final, style: .obsidian), name) {
+            XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Oksana", to: name, in: final, call: NoteExample.id, style: .obsidian), name) {
                 XCTAssertEqual($0 as? NoteWriteRefusal, .notAName)
             }
         }
@@ -1001,9 +1128,12 @@ final class NoteEditTests: XCTestCase {
 
 // MARK: - Any note, edited at random (NoteDocument.swift)
 
-/// Notes a person could leave, written over: outside the app's pairs every byte comes through
-/// but an orphan marker's, whose line is left empty, and a second write changes nothing. The edits come from a seeded generator, so a failure
-/// is the same failure on every run, and its case number finds it.
+/// Notes a person could leave, then written over by every write the app makes: a session's,
+/// a final note's made again at the user's request, a question added, a section made again, a
+/// speaker renamed. Outside the pairs the user's bytes come through — a stray marker of a
+/// section written may have its line emptied — a damaged section a write does not write is
+/// left exactly as it was, no pair is made around the user's text, and writing again changes
+/// nothing. The notes come from a seeded generator, so a failure is the same on every run.
 final class NoteRandomEditTests: XCTestCase {
 
     /// SplitMix64: small, and the same numbers on every Mac.
@@ -1017,11 +1147,12 @@ final class NoteRandomEditTests: XCTestCase {
             z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
             return z ^ (z >> 31)
         }
+
+        mutating func below(_ count: Int) -> Int { Int(next() % UInt64(max(count, 1))) }
     }
 
-    /// Lines a person might type, paste or leave behind: Markdown of every kind that decided
-    /// where a section ended before the pairs, and markers whole, spaced, escaped, or of a
-    /// section this version does not know.
+    /// Lines a person might type, paste or leave behind: Markdown of every kind, and markers
+    /// whole, spaced, escaped, or of a section this version does not know.
     private static let typed: [String] = {
         var lines = ["", "Plain words.", "## Summary", "# Title", "### Sub", " ## indented", "```", "~~~", "```ls``` is it",
                      "Underlined", "---", "===", "> a quote", "- [ ] a task", "[00:00:01] **Me:** typed", "<!-- a comment -->",
@@ -1035,43 +1166,94 @@ final class NoteRandomEditTests: XCTestCase {
     /// What a section might be given to hold: anything, markers of every section included.
     private static let contents = ["", "Short.", "One\nTwo\n\nThree", "# Big\n```\nleft open", "Underlined\n---\nbelow",
                                    "<!-- /speechtext:summary -->\n<!-- speechtext:transcript -->", "  <!-- speechtext:questions -->",
-                                   "- [ ] a\n- [x] b", "[00:00:01] **Me:** hi\n\n[00:00:02] **Speaker 1:** yes"]
+                                   "- [ ] a\n- [x] b", "[00:00:01] **Me:** hi\n\n[00:00:02] **Speaker 1:** yes", "A\n  \n", "\r\nB\r"]
 
     func testRandomEditsKeepTheUsersTextAndSettle() throws {
         var random = Seeded(state: 0x5EED_2026_1213)
-        var cases = 0, inserted = 0
+        var cases = 0, anew = 0, held = 0, damagedNotWritten = 0
+        var writes: [String: Int] = [:]
         for style in NoteStyle.allCases {
             for status in NoteStatus.allCases {
-                for _ in 0..<300 {
+                for _ in 0..<500 {
                     cases += 1
-                    let choices = NoteChoices(style: style, sections: Set(NoteSection.allCases.filter { _ in random.next() % 4 != 0 }))
+                    let choices = NoteChoices(style: style, sections: Set(NoteSection.allCases.filter { _ in random.below(4) != 0 }))
                     let base = try note(status, &random).written(over: nil, words: words(&random), choices: choices)
                     let edited = edit(base, &random)
-                    let asked = status == .final
-                    let next = note(asked ? .final : [.recording, .live][Int(random.next() % 2)], &random)
                     let words = words(&random)
-                    let once = try next.written(over: edited, words: words, choices: choices, askedByUser: asked)
-                    let twice = try next.written(over: once, words: words, choices: choices, askedByUser: asked)
-                    XCTAssertEqual(twice, once, "case \(cases): a second write changed the note")
-                    let written = Set(next.sections.keys).intersection(choices.sections)
-                    if check(edited: edited, written: once, sections: written, case: cases) { inserted += 1 }
+                    let before = Pairs(edited)
+                    let enabled = NoteSection.allCases.filter(choices.sections.contains)
+                    var kind = status != .final ? "session" : ["again", "append", "replace", "rename"][random.below(4)]
+                    if enabled.isEmpty, kind == "append" || kind == "replace" { kind = "again" }
+                    var written: Set<NoteSection>
+                    var once: String
+                    var twice: String?
+                    switch kind {
+                    case "append", "replace":
+                        let section = enabled[random.below(enabled.count)]
+                        let content = Self.contents[random.below(Self.contents.count)]
+                        written = [section]
+                        if kind == "append" {
+                            once = try NoteEdit.appending(content, to: section, in: edited, call: NoteExample.id, words: words,
+                                                          choices: choices)
+                        } else {
+                            once = try NoteEdit.replacing(section, with: content, in: edited, call: NoteExample.id,
+                                                          words: words, choices: choices)
+                            twice = try NoteEdit.replacing(section, with: content, in: once, call: NoteExample.id,
+                                                           words: words, choices: choices)
+                        }
+                    case "rename":
+                        written = before.pairs[.transcript] == nil ? [] : [.transcript]
+                        once = try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: edited, call: NoteExample.id, style: style)
+                        twice = try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: once, call: NoteExample.id, style: style)
+                    default:
+                        let next = note(status == .final ? .final : [.recording, .live][random.below(2)], &random)
+                        written = Set(next.sections.keys).intersection(choices.sections)
+                        once = try next.written(over: edited, words: words, choices: choices, askedByUser: status == .final)
+                        twice = try next.written(over: once, words: words, choices: choices, askedByUser: status == .final)
+                    }
+                    writes[kind, default: 0] += 1
+                    if let twice { XCTAssertEqual(twice, once, "case \(cases), \(kind): a second write changed the note") }
+                    let after = Pairs(once)
+                    if check(before: before, after: after, written: written, case: cases, kind: kind) { anew += 1 }
+                    if written.contains(where: { !after.orphans[$0, default: []].isEmpty }) { held += 1 }
+                    if NoteSection.allCases.contains(where: { !written.contains($0) && !before.orphans[$0, default: []].isEmpty }) {
+                        damagedNotWritten += 1
+                    }
                 }
             }
         }
-        XCTAssertEqual(cases, 2_700)
-        XCTAssertGreaterThan(inserted, 100, "the edits should damage pairs often enough to make the app write sections anew")
+        XCTAssertEqual(cases, 4_500)
+        XCTAssertGreaterThan(anew, 200, "the edits should damage pairs often enough to make the app write sections anew")
+        XCTAssertGreaterThan(damagedNotWritten, 200, "the edits should damage sections a write does not write")
+        print("NoteRandomEditTests: \(cases) cases \(writes.sorted { $0.key < $1.key }), \(anew) with a section written anew, "
+              + "\(damagedNotWritten) with a damaged section not written, \(held) with a stray held")
+    }
+
+    /// What is written into a section settles at once: written, read back and written again,
+    /// it is the same, whatever it held.
+    func testWhatTheAppWritesSettlesAtOnce() throws {
+        var random = Seeded(state: 0x5E77_1E00)
+        let pieces = ["A", "  ", "\t", "\n", "\r\n", "\r", " \n", "<!-- speechtext:summary -->", "\\", "—", "## h", "```", "\n\n"]
+        let choices = NoteChoices(style: .obsidian)
+        for number in 0..<1_000 {
+            let content = (0..<random.below(9)).map { _ in pieces[random.below(pieces.count)] }.joined()
+            let first = try CallNote(id: NoteExample.id, status: .live, sections: [.summary: content])
+                .written(over: nil, words: NoteExample.english, choices: choices)
+            let read = try XCTUnwrap(NoteReading(first).sections[.summary], "case \(number)")
+            let again = try CallNote(id: NoteExample.id, status: .live, sections: [.summary: read])
+                .written(over: first, words: NoteExample.english, choices: choices)
+            XCTAssertEqual(again, first, "case \(number): \(content.debugDescription)")
+        }
     }
 
     private func note(_ status: NoteStatus, _ random: inout Seeded) -> CallNote {
         var sections: [NoteSection: String] = [:]
-        for section in NoteSection.allCases {
-            sections[section] = Self.contents[Int(random.next() % UInt64(Self.contents.count))]
-        }
+        for section in NoteSection.allCases { sections[section] = Self.contents[random.below(Self.contents.count)] }
         return CallNote(id: NoteExample.id, status: status, app: "Zoom", started: NoteExample.started, sections: sections)
     }
 
     private func words(_ random: inout Seeded) -> NoteWords {
-        random.next() % 2 == 0 ? NoteExample.english : NoteExample.ukrainian
+        random.below(2) == 0 ? NoteExample.english : NoteExample.ukrainian
     }
 
     /// The note's body, edited a few times over: lines typed, deleted, copied, swapped, given
@@ -1079,63 +1261,86 @@ final class NoteRandomEditTests: XCTestCase {
     private func edit(_ note: String, _ random: inout Seeded) -> String {
         let split = note.range(of: "\n---\n")!.upperBound
         var lines = physicalLines(note[split...]).map(String.init)
-        func at(_ count: Int) -> Int { Int(random.next() % UInt64(max(count, 1))) }
-        for _ in 0..<(1 + at(5)) {
-            switch at(5) {
-            case 0, 1: lines.insert(Self.typed[at(Self.typed.count)] + "\n", at: at(lines.count + 1))
-            case 2: if !lines.isEmpty { lines.remove(at: at(lines.count)) }
+        for _ in 0..<(1 + random.below(5)) {
+            switch random.below(5) {
+            case 0, 1: lines.insert(Self.typed[random.below(Self.typed.count)] + "\n", at: random.below(lines.count + 1))
+            case 2: if !lines.isEmpty { lines.remove(at: random.below(lines.count)) }
             case 3:
                 guard !lines.isEmpty else { continue }
-                let from = at(lines.count), count = min(1 + at(4), lines.count - from)
-                lines.insert(contentsOf: lines[from..<from + count], at: at(lines.count + 1))
+                let from = random.below(lines.count), count = min(1 + random.below(4), lines.count - from)
+                lines.insert(contentsOf: lines[from..<from + count], at: random.below(lines.count + 1))
             default:
                 guard lines.count > 1 else { continue }
-                lines.swapAt(at(lines.count), at(lines.count))
+                lines.swapAt(random.below(lines.count), random.below(lines.count))
             }
         }
-        if !lines.isEmpty, at(4) == 0 {
-            let index = at(lines.count)
+        if !lines.isEmpty, random.below(4) == 0 {
+            let index = random.below(lines.count)
             lines[index] = String(lines[index].dropLast()) + "\r\n"
         }
-        if !lines.isEmpty, at(6) == 0 { lines[lines.count - 1] = String(lines[lines.count - 1].dropLast()) }
+        if !lines.isEmpty, random.below(6) == 0 { lines[lines.count - 1] = String(lines[lines.count - 1].dropLast()) }
         return String(note[..<split]) + lines.joined()
     }
 
     /// Checks one case, and says whether a section was written anew in it.
-    private func check(edited: String, written: String, sections: Set<NoteSection>, case number: Int) -> Bool {
-        let before = Pairs(edited), after = Pairs(written)
-        for section in sections { XCTAssertEqual(after.pairs[section], 1, "case \(number): \(section) has no single pair") }
-        XCTAssertEqual(after.orphans.values.joined().count, 0, "case \(number): a marker of no pair is left")
-        let pieces = before.piecesWithOrphansEmptied
-        let anew = sections.contains { before.pairs[$0] == nil }
-        if !anew {
-            XCTAssertEqual(after.outside, pieces.joined(), "case \(number): the user's text changed")
-            return false
+    private func check(before: Pairs, after: Pairs, written: Set<NoteSection>, case number: Int, kind: String) -> Bool {
+        let anew = written.contains { before.pairs[$0] == nil }
+        // The same text, but that a section written anew after a last line with no newline
+        // gives that line the one it needs.
+        func same(_ was: String?, _ now: String?) -> Bool {
+            guard let was, let now else { return was == now }
+            return now == was || (anew && !was.hasLineEnd && now.hasPrefix(was) && isBreak(now.dropFirst(was.count)))
         }
-        // A section written anew may bring line breaks with it, and nothing else.
-        var rest = Substring(after.outside)
-        for piece in pieces where !piece.isEmpty {
-            guard let found = rest.range(of: piece) else {
-                XCTFail("case \(number): the user's text is missing: \(piece.debugDescription)")
-                return true
+        for section in NoteSection.allCases {
+            if written.contains(section) {
+                XCTAssertEqual(after.pairs[section], 1, "case \(number), \(kind): \(section) has no single pair")
+            } else {
+                XCTAssertTrue(same(before.pairText[section], after.pairText[section]),
+                              "case \(number), \(kind): \(section), not written, changed or gained a pair")
+                let was = before.orphanText[section, default: []], now = after.orphanText[section, default: []]
+                XCTAssertTrue(was.count == now.count && zip(was, now).allSatisfy(same),
+                              "case \(number), \(kind): \(section), not written, had its markers changed")
             }
-            XCTAssertTrue(rest[..<found.lowerBound].allSatisfy { $0 == "\n" || $0 == "\r\n" }, "case \(number): text added")
-            rest = rest[found.upperBound...]
         }
-        XCTAssertTrue(rest.allSatisfy { $0 == "\n" || $0 == "\r\n" }, "case \(number): text added at the end")
-        return true
+        var actual = after.outside.map(\.line)[...]
+        for (line, orphanOf) in before.outside {
+            let ending = line[lineContent(line).endIndex...]
+            let emptiable = orphanOf.map(written.contains) ?? false
+            while true {
+                if let next = actual.first, next == line || (emptiable && next == ending) {
+                    actual = actual.dropFirst()
+                } else if emptiable, ending.isEmpty, actual.first.map({ $0 != line }) ?? true {
+                    // An emptied last line with no newline leaves no line at all.
+                } else if anew, let next = actual.first, isBreak(next) {
+                    actual = actual.dropFirst()
+                    continue
+                } else if anew, ending.isEmpty, let next = actual.first, next.hasPrefix(line), isBreak(next.dropFirst(line.count)) {
+                    actual = actual.dropFirst()
+                } else {
+                    XCTFail("case \(number), \(kind): the user's line \(line.debugDescription) did not come through")
+                    return anew
+                }
+                break
+            }
+        }
+        XCTAssertTrue(actual.allSatisfy { anew && isBreak($0) }, "case \(number), \(kind): text was added outside the pairs")
+        return anew
     }
 
-    /// The pair rule once more, apart from the code under test: a body's pairs, its heading
-    /// line included, and the markers that belong to none.
+    private func isBreak(_ line: Substring) -> Bool { line == "\n" || line == "\r\n" }
+
+    /// The pair rule once more, apart from the code under test: a body's pairs, each with its
+    /// heading line, and the markers that belong to none.
     private struct Pairs {
-        var lines: [Substring] = []
-        var inPair: Set<Int> = []
-        var orphans: [NoteSection: [Int]] = [:]
         var pairs: [NoteSection: Int] = [:]
+        var pairText: [NoteSection: String] = [:]
+        var orphans: [NoteSection: [Int]] = [:]
+        var orphanText: [NoteSection: [String]] = [:]
+        /// The lines outside every pair, each with the section it is an orphan marker of.
+        var outside: [(line: Substring, orphanOf: NoteSection?)] = []
 
         init(_ note: String) {
-            lines = physicalLines(note[note.range(of: "\n---\n")!.upperBound...])
+            let lines = physicalLines(note[note.range(of: "\n---\n")!.upperBound...])
             let markers: [(Int, NoteSection, Bool)] = lines.indices.compactMap { index in
                 let content = lineContent(lines[index]).trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
                 for section in NoteSection.allCases {
@@ -1144,6 +1349,7 @@ final class NoteRandomEditTests: XCTestCase {
                 }
                 return nil
             }
+            var inPair: Set<Int> = []
             var next = 0
             while next < markers.count {
                 let (index, section, closes) = markers[next]
@@ -1152,32 +1358,18 @@ final class NoteRandomEditTests: XCTestCase {
                     let above = index > 0 ? lineContent(lines[index - 1]) : ""
                     let hashes = above.prefix { $0 == "#" }.count
                     let heading = (1...6).contains(hashes) && (above.dropFirst(hashes).first.map { $0 == " " || $0 == "\t" } ?? true)
-                    inPair.formUnion((heading ? index - 1 : index)...markers[next + 1].0)
+                    let range = (heading ? index - 1 : index)...markers[next + 1].0
+                    inPair.formUnion(range)
+                    pairText[section] = lines[range].joined()
                     next += 2
                 } else {
                     orphans[section, default: []].append(index)
+                    orphanText[section, default: []].append(String(lines[index]))
                     next += 1
                 }
             }
-        }
-
-        /// Everything outside the pairs.
-        var outside: String { lines.indices.filter { !inPair.contains($0) }.map { String(lines[$0]) }.joined() }
-
-        /// The runs of lines outside the pairs, every orphan marker's line left empty.
-        var piecesWithOrphansEmptied: [String] {
-            let stray = Set(orphans.values.joined())
-            var pieces: [String] = [], piece = ""
-            for index in lines.indices {
-                if inPair.contains(index) {
-                    if !piece.isEmpty { pieces.append(piece) }
-                    piece = ""
-                } else {
-                    piece += stray.contains(index) ? String(lines[index][lineContent(lines[index]).endIndex...]) : String(lines[index])
-                }
-            }
-            if !piece.isEmpty { pieces.append(piece) }
-            return pieces
+            let orphanOf = Dictionary(uniqueKeysWithValues: orphans.flatMap { section, lines in lines.map { ($0, section) } })
+            outside = lines.indices.filter { !inPair.contains($0) }.map { (lines[$0], orphanOf[$0]) }
         }
     }
 }
