@@ -1,0 +1,209 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+@testable import SpeechTextCore
+
+// MARK: - The journal a call is recorded to (CallJournal.swift)
+
+final class CallJournalTests: XCTestCase {
+
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("CallJournalTests-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private let start = CallJournalStart(id: UUID(uuidString: "6f1d2c4e-9a3b-4c57-8e21-0b5a7d3f9c10")!,
+                                         started: NoteDate(text: "2026-11-25T14:02:17+02:00")!, app: "Zoom",
+                                         title: "Weekly sync", audio: .attachmentsFolder,
+                                         note: "2026/11/2026-11-25 14.02 Weekly sync.md")
+    private let mine = CallLine(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, track: .microphone,
+                                speaker: CallLine.user, start: 1, end: 2.5, text: "Hello,\nthere \"you\"", language: "en")
+    private let theirs = CallLine(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, track: .call, speaker: 1,
+                                  start: 2.5, end: 4, text: "Привіт", language: "uk", translation: "Hi")
+    private let kept = URL(fileURLWithPath: "/Users/someone/Calls/2026/11/attachments/2026-11-25 14.02 Weekly sync.m4a")
+
+    /// A small call: lines heard, one corrected by a person, a speaker named and unnamed, a
+    /// mark, a line removed, the end and the stop.
+    private var records: [CallJournalRecord] {
+        var corrected = theirs
+        corrected.text = "Привіт, усім"
+        corrected.isEdited = true
+        return [.start(start), .line(mine), .line(theirs), .speakerNamed(1, "Oksana"), .line(corrected),
+                .mark(CallMark(.endSuspected, at: 3.5)), .speakerNamed(2, "Taras"), .lineRemoved(mine.id),
+                .speakerNamed(1, nil), .ended(Date(timeIntervalSince1970: 1_795_610_823)), .stop(audio: kept)]
+    }
+
+    /// What the first `count` records say, worked out on its own, as the replay must.
+    private func expected(_ count: Int) -> CallJournalReplay {
+        var replay = CallJournalReplay()
+        for record in records.prefix(count) {
+            switch record {
+            case .start(let start): replay.start = start
+            case .line(let line):
+                if let index = replay.lines.firstIndex(where: { $0.id == line.id }) { replay.lines[index] = line } else {
+                    replay.lines.append(line)
+                }
+            case .lineRemoved(let id): replay.lines.removeAll { $0.id == id }
+            case .speakerNamed(let speaker, let name): replay.speakerNames[speaker] = name
+            case .mark(let mark): replay.marks.append(mark)
+            case .ended(let date): replay.ended = date
+            case .stop(let audio): replay.stop = audio.map { .kept($0) } ?? .notKept
+            }
+        }
+        return replay
+    }
+
+    private func encoded(_ records: [CallJournalRecord]) -> Data {
+        records.reduce(into: Data()) { $0.append(CallJournal.encode($1)) }
+    }
+
+    func testEveryRecordReadsBackAsItWasWritten() {
+        let replay = CallJournal.replay(records: encoded(records), trackBytes: [:])
+        var want = expected(records.count)
+        want.samples = [.microphone: 0, .call: 0]
+        want.recordBytes = encoded(records).count
+        XCTAssertEqual(replay, want)
+        XCTAssertEqual(replay.lines.map(\.text), ["Привіт, усім"])
+        XCTAssertEqual(replay.speakerNames, [2: "Taras"])
+        XCTAssertEqual(replay.stop, .kept(kept))
+    }
+
+    /// Cut at any byte, the records read back are exactly the whole ones before the cut: a
+    /// record torn in the middle, its line feed missing, is not read at all.
+    func testACutAtEveryByteReadsBackTheWholeRecordsBeforeIt() {
+        let data = encoded(records)
+        var ends: [Int] = [0]
+        for record in records { ends.append(ends.last! + CallJournal.encode(record).count) }
+        for cut in 0...data.count {
+            let whole = ends.lastIndex { $0 <= cut }!
+            var want = expected(whole)
+            want.samples = [.microphone: 0, .call: 0]
+            want.recordBytes = ends[whole]
+            XCTAssertEqual(CallJournal.replay(records: data.prefix(cut), trackBytes: [:]), want, "cut at \(cut)")
+        }
+    }
+
+    /// A track cut at any byte holds its whole samples, the half of one a crash left out.
+    func testATrackCutAtEveryByteHoldsItsWholeSamples() throws {
+        let samples: [Int16] = [0, 1, -1, 32767, -32768, 256, -257, 12345, -12345]
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        try samples.withUnsafeBufferPointer { try writer.append($0, to: .call) }
+        writer.close()
+        let bytes = try Data(contentsOf: CallJournal.url(of: .call, in: directory))
+        XCTAssertEqual(bytes.count, samples.count * 2)
+        for cut in 0...bytes.count {
+            let count = CallJournal.replay(records: Data(), trackBytes: [.call: cut]).samples[.call]!
+            XCTAssertEqual(count, cut / 2)
+            let read = stride(from: 0, to: count * 2, by: 2).map { Int16(bitPattern: UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8) }
+            XCTAssertEqual(read, Array(samples.prefix(count)))
+        }
+    }
+
+    /// No stop record: the call did not end, or its stop was cut while it was written — the
+    /// audio is still whole in the journal, and the call is recovered as one that did not end.
+    func testAStopCutWhileItWasWrittenIsNoStop() {
+        let data = encoded(records)
+        let stop = CallJournal.encode(.stop(audio: kept))
+        for cut in (data.count - stop.count)..<data.count {
+            let replay = CallJournal.replay(records: data.prefix(cut), trackBytes: [.microphone: 64, .call: 64])
+            XCTAssertEqual(replay.stop, .none, "cut at \(cut)")
+            XCTAssertNotNil(replay.ended)
+            XCTAssertEqual(replay.samples, [.microphone: 32, .call: 32])
+        }
+        XCTAssertEqual(CallJournal.replay(records: data, trackBytes: [:]).stop, .kept(kept))
+    }
+
+    /// The three ways a journal can stand at launch, each told apart.
+    func testAStopWithAFileWithoutOneAndNone() throws {
+        let body = encoded(Array(records.dropLast()))
+        XCTAssertEqual(CallJournal.replay(records: body, trackBytes: [:]).stop, .none)
+        XCTAssertEqual(CallJournal.replay(records: body + CallJournal.encode(.stop(audio: kept)), trackBytes: [:]).stop,
+                       .kept(kept))
+        XCTAssertEqual(CallJournal.replay(records: body + CallJournal.encode(.stop(audio: nil)), trackBytes: [:]).stop,
+                       .notKept)
+        XCTAssertEqual(String(decoding: CallJournal.encode(.stop(audio: nil)), as: UTF8.self), "{\"kind\":\"stop\"}\n")
+    }
+
+    /// The *Audio* choice the call began with comes back whatever the setting says now.
+    func testTheAudioChoiceTheCallBeganWith() {
+        for choice in NoteAudio.allCases {
+            var start = start
+            start.audio = choice
+            XCTAssertEqual(CallJournal.replay(records: CallJournal.encode(.start(start)), trackBytes: [:]).start?.audio, choice)
+        }
+        XCTAssertNil(CallJournal.replay(records: CallJournal.encode(.line(mine)), trackBytes: [:]).start)
+    }
+
+    /// A later version's record is passed over; something that is no record ends the reading,
+    /// since nothing after it can be trusted; nothing is read after the stop.
+    func testWhatIsNoRecordOfThisVersion() {
+        let first = encoded(Array(records.prefix(2)))
+        let rest = encoded([.line(theirs), .stop(audio: nil), .line(mine)])
+        let later = Data("{\"kind\":\"transcriptMerged\",\"lines\":[]}\n".utf8)
+        let passed = CallJournal.replay(records: first + later + rest, trackBytes: [:])
+        XCTAssertEqual(passed.lines, [mine, theirs])
+        XCTAssertEqual(passed.stop, .notKept)
+        XCTAssertEqual(passed.recordBytes, (first + later + rest).count - CallJournal.encode(.line(mine)).count)
+        for broken in ["not json\n", "{\"kind\":\"line\",\"line\":{\"nope\":1}}\n", "{}\n", "\n", "\0\0\0\0\n"] {
+            let replay = CallJournal.replay(records: first + Data(broken.utf8) + rest, trackBytes: [:])
+            XCTAssertEqual(replay.lines, [mine], broken)
+            XCTAssertEqual(replay.stop, .none, broken)
+            XCTAssertEqual(replay.recordBytes, first.count, broken)
+        }
+    }
+
+    /// A record is one line whatever its text holds: its strings carry their line feeds escaped.
+    func testARecordIsOneLine() {
+        let record = CallJournal.encode(.line(mine))
+        XCTAssertEqual(record.filter { $0 == 0x0A }.count, 1)
+        XCTAssertEqual(record.last, 0x0A)
+    }
+
+    /// The writer's journal on disk reads back as what was written, the stop included; once
+    /// the audio is deleted after the stop, the lines are still there.
+    func testTheWritersJournalReadsBack() throws {
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        let samples: [Int16] = (0..<480).map { Int16($0 * 64 - 15_000) }
+        try samples.withUnsafeBufferPointer { try writer.append($0, to: .microphone) }
+        try writer.appendSilence(40_000, to: .call)
+        for record in records.dropFirst().dropLast() { try writer.record(record) }
+        try writer.synchronize()
+        XCTAssertEqual(try CallJournal.replay(directory: directory).stop, .none)
+        try writer.stop(audio: nil)
+        writer.close()
+
+        var replay = try CallJournal.replay(directory: directory)
+        XCTAssertEqual(replay.start, start)
+        XCTAssertEqual(replay.lines, expected(records.count - 1).lines)
+        XCTAssertEqual(replay.stop, .notKept)
+        XCTAssertEqual(replay.samples, [.microphone: 480, .call: 40_000])
+        let silence = try Data(contentsOf: CallJournal.url(of: .call, in: directory))
+        XCTAssertEqual(silence.count, 80_000)
+        XCTAssertTrue(silence.allSatisfy { $0 == 0 })
+
+        for track in CallTrack.allCases { try FileManager.default.removeItem(at: CallJournal.url(of: track, in: directory)) }
+        replay = try CallJournal.replay(directory: directory)
+        XCTAssertEqual(replay.samples, [.microphone: 0, .call: 0])
+        XCTAssertEqual(replay.stop, .notKept)
+        XCTAssertEqual(replay.lines.count, 1)
+    }
+
+    /// A journal is never opened over another, and nothing is written after the stop.
+    func testTheWriterKeepsToItsOrder() throws {
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        XCTAssertThrowsError(try CallJournalWriter(directory: directory, start: start)) {
+            XCTAssertEqual($0 as? CallJournalError, .exists)
+        }
+        try writer.stop(audio: kept)
+        XCTAssertThrowsError(try writer.record(.line(mine))) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertThrowsError(try writer.appendSilence(1, to: .call)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertThrowsError(try writer.stop(audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertEqual(try CallJournal.replay(directory: directory).stop, .kept(kept))
+    }
+}

@@ -1,0 +1,368 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+// MARK: - The journal a call is recorded to
+
+/// What a recovery needs before it reads a line: the journal's first record.
+public struct CallJournalStart: Codable, Equatable, Sendable {
+    /// The journal's format. A version that meets one it does not know leaves it alone.
+    public static let currentFormat = 1
+
+    public var format: Int
+    /// The note's id: the journal and its note are the same call.
+    public var id: UUID
+    public var started: NoteDate
+    public var app: String
+    public var title: String?
+    /// The *Audio* choice the call began with, so that a recovery does what was chosen then
+    /// and not what a setting changed since says.
+    public var audio: NoteAudio
+    /// The note's path in the notes folder when the call began.
+    public var note: String?
+
+    public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, note: String? = nil,
+                format: Int = CallJournalStart.currentFormat) {
+        self.format = format
+        self.id = id
+        self.started = started
+        self.app = app
+        self.title = title
+        self.audio = audio
+        self.note = note
+    }
+}
+
+/// A moment marked in a recording, whatever the user then did about it.
+public struct CallMark: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        /// The call seemed to end: the countdown, the backstop, the meeting's scheduled end.
+        /// A countdown that runs out ends the recording here; one called off leaves the mark,
+        /// and the call can be trimmed at it afterwards.
+        case endSuspected
+        /// Another meeting began in the same recording.
+        case newCall
+    }
+
+    public var kind: Kind
+    /// Seconds into the recording (`CallTimeline.time(at:)`).
+    public var at: TimeInterval
+
+    public init(_ kind: Kind, at: TimeInterval) {
+        self.kind = kind
+        self.at = at
+    }
+}
+
+/// One record of a journal, in the order things happened.
+public enum CallJournalRecord: Equatable, Sendable {
+    case start(CallJournalStart)
+    /// A line as it is now: a line heard, or the whole of it again once something changed —
+    /// a person's correction, a translation arriving.
+    case line(CallLine)
+    case lineRemoved(UUID)
+    /// A name given to a speaker, nil taking it back; it names every line of theirs.
+    case speakerNamed(Int, String?)
+    case mark(CallMark)
+    /// The recording ended: nothing more is added to the tracks.
+    case ended(Date)
+    /// The stop, the journal's last record: written once the audio file has been read back
+    /// and moved to where it is kept — or, for a call that began with *Do not keep*, with no
+    /// file — and before the journal's audio is deleted.
+    case stop(audio: URL?)
+}
+
+/// What a journal held when it was read back.
+public struct CallJournalReplay: Equatable, Sendable {
+    /// How far a call got. Each case is a different recovery, and slice (b) acts on it.
+    public enum Stop: Equatable, Sendable {
+        /// No stop record: the call did not end, or its stop did not get as far as writing
+        /// one. Its audio is whole in the journal.
+        case none
+        /// It ended, and its audio was kept here. The journal's own audio is gone or owed a
+        /// delete; its lines are still here until the note is final.
+        case kept(URL)
+        /// It ended with no file, as a call that began with *Do not keep* does.
+        case notKept
+    }
+
+    public var start: CallJournalStart?
+    /// The lines in the order they were first heard, each as its last record left it.
+    public var lines: [CallLine] = []
+    public var speakerNames: [Int: String] = [:]
+    public var marks: [CallMark] = []
+    public var ended: Date?
+    public var stop: Stop = .none
+    /// The whole samples each track's file holds: half a sample, cut by a crash, is none.
+    public var samples: [CallTrack: Int] = [:]
+    /// The bytes of the records that were read; what follows is a torn record or nothing.
+    public var recordBytes = 0
+}
+
+/// A call's journal: a folder under Application Support, on the local disk and outside any
+/// synced folder, that holds the call while it is recorded (decision 31). Each track is a
+/// plain file of 16-bit, 16 kHz, mono samples, little-endian as every Mac writes them, and
+/// the records are one JSON object a line. Everything is appended, so any prefix of any of
+/// its files is the recording up to that moment: a crash costs at most the record or the
+/// sample being written (docs/decisions.md › A call is journaled as raw samples and lines).
+public enum CallJournal {
+    /// Samples a second, the rate every engine and diarizer in the app reads.
+    public static let sampleRate = 16_000
+
+    public static func url(of track: CallTrack, in directory: URL) -> URL {
+        directory.appendingPathComponent("\(track.rawValue).pcm", isDirectory: false)
+    }
+
+    public static func recordsURL(in directory: URL) -> URL {
+        directory.appendingPathComponent("journal.jsonl", isDirectory: false)
+    }
+
+    /// The journal in `directory` read back. A track's file that is gone holds no samples:
+    /// after a stop, that is where its audio went.
+    public static func replay(directory: URL) throws -> CallJournalReplay {
+        let records = try Data(contentsOf: recordsURL(in: directory))
+        var bytes: [CallTrack: Int] = [:]
+        for track in CallTrack.allCases {
+            let size = try? FileManager.default.attributesOfItem(atPath: url(of: track, in: directory).path)[.size]
+            bytes[track] = (size as? NSNumber)?.intValue ?? 0
+        }
+        return replay(records: records, trackBytes: bytes)
+    }
+
+    /// A journal read back from its records and the length of each track's file. A record
+    /// is whole once its line feed is written; the piece after the last one is the record a
+    /// crash cut, and is not read. A record of a kind this version does not know is passed
+    /// over; one that is not a record at all ends the reading there, since nothing after it
+    /// can be trusted. The stop is the last record, and nothing after it is read either.
+    public static func replay(records: Data, trackBytes: [CallTrack: Int]) -> CallJournalReplay {
+        var replay = CallJournalReplay()
+        for track in CallTrack.allCases { replay.samples[track] = (trackBytes[track] ?? 0) / 2 }
+        var offset = records.startIndex
+        reading: while let newline = records[offset...].firstIndex(of: 0x0A) {
+            let decoded = decode(records[offset..<newline])
+            if case .invalid = decoded { break }
+            offset = newline + 1
+            replay.recordBytes = offset - records.startIndex
+            guard case .record(let record) = decoded else { continue }
+            switch record {
+            case .start(let start):
+                if replay.start == nil { replay.start = start }
+            case .line(let line):
+                if let index = replay.lines.firstIndex(where: { $0.id == line.id }) {
+                    replay.lines[index] = line
+                } else {
+                    replay.lines.append(line)
+                }
+            case .lineRemoved(let id):
+                replay.lines.removeAll { $0.id == id }
+            case .speakerNamed(let speaker, let name):
+                replay.speakerNames[speaker] = name
+            case .mark(let mark):
+                replay.marks.append(mark)
+            case .ended(let date):
+                replay.ended = date
+            case .stop(let audio):
+                replay.stop = audio.map(CallJournalReplay.Stop.kept) ?? .notKept
+                break reading
+            }
+        }
+        return replay
+    }
+
+    // MARK: Records as bytes
+
+    enum Decoded {
+        case record(CallJournalRecord)
+        /// A record of a kind this version does not know: a later version's.
+        case unknown
+        case invalid
+    }
+
+    /// One record as its line: compact JSON, whose strings carry their line feeds escaped,
+    /// so the only raw line feed is the one that ends the record.
+    static func encode(_ record: CallJournalRecord) -> Data {
+        var data = try! encoder.encode(Envelope(record))
+        data.append(0x0A)
+        return data
+    }
+
+    static func decode(_ line: Data) -> Decoded {
+        guard let kind = try? decoder.decode(Kind.self, from: line) else { return .invalid }
+        guard let record = try? decoder.decode(Envelope.self, from: line).record else {
+            return Envelope.kinds.contains(kind.kind) ? .invalid : .unknown
+        }
+        return .record(record)
+    }
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+
+    private static let decoder = JSONDecoder()
+
+    private struct Kind: Decodable {
+        var kind: String
+    }
+
+    /// A record with its kind named beside it: `{"kind":"line","line":{…}}`.
+    private struct Envelope: Codable {
+        static let kinds: Set = ["start", "line", "lineRemoved", "speakerNamed", "mark", "ended", "stop"]
+
+        var record: CallJournalRecord
+
+        init(_ record: CallJournalRecord) { self.record = record }
+
+        enum Keys: String, CodingKey {
+            case kind, start, line, id, speaker, name, mark, at, audio
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            switch try container.decode(String.self, forKey: .kind) {
+            case "start": record = .start(try container.decode(CallJournalStart.self, forKey: .start))
+            case "line": record = .line(try container.decode(CallLine.self, forKey: .line))
+            case "lineRemoved": record = .lineRemoved(try container.decode(UUID.self, forKey: .id))
+            case "speakerNamed":
+                record = .speakerNamed(try container.decode(Int.self, forKey: .speaker),
+                                       try container.decodeIfPresent(String.self, forKey: .name))
+            case "mark": record = .mark(try container.decode(CallMark.self, forKey: .mark))
+            case "ended": record = .ended(try container.decode(Date.self, forKey: .at))
+            case "stop": record = .stop(audio: try container.decodeIfPresent(URL.self, forKey: .audio))
+            default: throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "unknown kind")
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: Keys.self)
+            switch record {
+            case .start(let start):
+                try container.encode("start", forKey: .kind)
+                try container.encode(start, forKey: .start)
+            case .line(let line):
+                try container.encode("line", forKey: .kind)
+                try container.encode(line, forKey: .line)
+            case .lineRemoved(let id):
+                try container.encode("lineRemoved", forKey: .kind)
+                try container.encode(id, forKey: .id)
+            case .speakerNamed(let speaker, let name):
+                try container.encode("speakerNamed", forKey: .kind)
+                try container.encode(speaker, forKey: .speaker)
+                try container.encodeIfPresent(name, forKey: .name)
+            case .mark(let mark):
+                try container.encode("mark", forKey: .kind)
+                try container.encode(mark, forKey: .mark)
+            case .ended(let date):
+                try container.encode("ended", forKey: .kind)
+                try container.encode(date, forKey: .at)
+            case .stop(let audio):
+                try container.encode("stop", forKey: .kind)
+                try container.encodeIfPresent(audio, forKey: .audio)
+            }
+        }
+    }
+}
+
+// MARK: - Writing a journal
+
+public enum CallJournalError: Error, Equatable {
+    /// The folder already holds a journal, which is another call's and is never written over.
+    case exists
+    /// The journal has its stop, and nothing is written after it.
+    case stopped
+}
+
+/// Appends a call to its journal: each track's samples to its own file, and the records to
+/// theirs, every write going straight to the file so that a crash of the app loses nothing
+/// written. One writer for one call; the two tracks may write from their own queues.
+public final class CallJournalWriter: @unchecked Sendable {
+    public let directory: URL
+    private let lock = NSLock()
+    private let records: FileHandle
+    private let tracks: [CallTrack: FileHandle]
+    private var stopped = false
+
+    /// Opens a journal in `directory`, made if it is not there, and writes its start.
+    public init(directory: URL, start: CallJournalStart) throws {
+        self.directory = directory
+        let files = FileManager.default
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard !files.fileExists(atPath: CallJournal.recordsURL(in: directory).path) else { throw CallJournalError.exists }
+        func open(_ url: URL) throws -> FileHandle {
+            guard files.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            return try FileHandle(forWritingTo: url)
+        }
+        records = try open(CallJournal.recordsURL(in: directory))
+        var tracks: [CallTrack: FileHandle] = [:]
+        for track in CallTrack.allCases { tracks[track] = try open(CallJournal.url(of: track, in: directory)) }
+        self.tracks = tracks
+        try records.write(contentsOf: CallJournal.encode(.start(start)))
+    }
+
+    deinit { close() }
+
+    /// Samples at the end of a track, on the recording's timeline (`CallTimeline`).
+    public func append(_ samples: UnsafeBufferPointer<Int16>, to track: CallTrack) throws {
+        guard !samples.isEmpty else { return }
+        try locked { try tracks[track]!.write(contentsOf: Data(buffer: samples)) }
+    }
+
+    /// Silence at the end of a track: a stretch with no buffers.
+    public func appendSilence(_ count: Int, to track: CallTrack) throws {
+        guard count > 0 else { return }
+        try locked {
+            let second = Data(count: CallJournal.sampleRate * 2)
+            var left = count * 2
+            while left > 0 {
+                try tracks[track]!.write(contentsOf: second.prefix(left))
+                left -= min(left, second.count)
+            }
+        }
+    }
+
+    /// A line, a change to one, a name, a mark or the end. The start and the stop have their
+    /// own places: the start is written when the journal opens, the stop by `stop(audio:)`.
+    public func record(_ record: CallJournalRecord) throws {
+        switch record {
+        case .start, .stop: preconditionFailure("The journal writes its own start and stop")
+        default: try locked { try records.write(contentsOf: CallJournal.encode(record)) }
+        }
+    }
+
+    /// The stop, the last record: written once the audio file is read back and where it is
+    /// kept (`audio`), or with none for *Do not keep*, and before the journal's audio is
+    /// deleted, so that the journal always holds the call's audio in one place or the other.
+    public func stop(audio: URL?) throws {
+        try locked {
+            try records.write(contentsOf: CallJournal.encode(.stop(audio: audio)))
+            try records.synchronize()
+            stopped = true
+        }
+    }
+
+    /// Asks the disk to hold what was written, before the Mac sleeps or a stop. Every write
+    /// already survives a crash of the app; this is for a crash of the Mac.
+    public func synchronize() throws {
+        try locked {
+            try records.synchronize()
+            for handle in tracks.values { try handle.synchronize() }
+        }
+    }
+
+    public func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? records.close()
+        for handle in tracks.values { try? handle.close() }
+        stopped = true
+    }
+
+    private func locked(_ body: () throws -> Void) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { throw CallJournalError.stopped }
+        try body()
+    }
+}
