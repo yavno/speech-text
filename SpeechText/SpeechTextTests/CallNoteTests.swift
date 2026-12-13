@@ -326,6 +326,15 @@ final class NoteLineTests: XCTestCase {
                                              words: NoteExample.english), ["Speaker 2", "Speaker 1"])
     }
 
+    /// A time that is no number, or past any clock, is no reason to stop writing the note.
+    func testATimeOutOfRangeIsStillALine() {
+        let odd = [TimeInterval.nan, -5, .infinity, 1e300].map {
+            CallLine(track: .call, speaker: 1, start: $0, end: $0, text: "x")
+        }
+        let lines = NoteLine.lines(odd, names: [:], choices: NoteChoices(style: .plain), words: NoteExample.english)
+        XCTAssertEqual(Set(lines.map(\.time)), [0, Int(Int32.max)])
+    }
+
     func testATranslationIsWrittenOnlyWhenChosen() {
         let off = NoteChoices(style: .obsidian, writesTranslation: false)
         let lines = NoteLine.lines(NoteExample.lines, names: NoteExample.names, choices: off, words: NoteExample.english)
@@ -470,6 +479,17 @@ final class NoteWriteTests: XCTestCase {
         let rerun = write(again, over: final, asked: true)
         XCTAssertTrue(rerun.contains("## To do\n<!-- speechtext:action-items -->\n\n- [x] … done by hand\n"))
         XCTAssertEqual(write(again, over: rerun, asked: true), rerun)
+    }
+
+    /// Text the user wrote into a section with no heading of its own is in that section: the
+    /// app's to replace while the note is not final, and kept once it is.
+    func testTextBetweenSectionsWithoutAHeadingIsTheSections() {
+        let edited = NoteExample.obsidian.replacingOccurrences(of: "- [ ] …\n", with: "- [ ] …\n\nMy own line.\n")
+        XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: edited), NoteExample.obsidian)
+        let final = edited.replacingOccurrences(of: "status: live", with: "status: final")
+        var again = NoteExample.note(style: .obsidian, status: .final)
+        again.sections = [.transcript: "[00:00:01] **Me:** Again."]
+        XCTAssertTrue(write(again, over: final, asked: true).contains("- [ ] …\n\nMy own line.\n\n## Questions"))
     }
 
     /// With its marker gone a section is no longer found: its text is the user's from then

@@ -60,6 +60,16 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.frame(at: t0 + 2), 32_000)
     }
 
+    /// A host time that is no number places nothing and moves nothing.
+    func testAHostTimeThatIsNoNumber() {
+        var timeline = CallTimeline(start: t0)
+        XCTAssertEqual(timeline.place(.call, hostTime: .nan, frameCount: buffer), [])
+        timeline.pause(at: .infinity)
+        XCTAssertFalse(timeline.isPaused)
+        XCTAssertEqual(timeline.frame(at: .nan), 0)
+        XCTAssertEqual(timeline.end(at: .nan), [.microphone: 0, .call: 0])
+    }
+
     /// A buffer from before the start keeps only what follows it.
     func testABufferFromBeforeTheStart() {
         var timeline = CallTimeline(start: t0)

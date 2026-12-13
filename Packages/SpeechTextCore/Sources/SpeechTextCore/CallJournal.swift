@@ -130,6 +130,21 @@ public enum CallJournal {
         return replay(records: records, trackBytes: bytes)
     }
 
+    /// The stop for a journal found at launch with none, written as a stop writes it once the
+    /// recovered audio is encoded, read back and moved (`audio`), or with no file for a call
+    /// that began with *Do not keep*. What the replay could not read — a record a crash cut,
+    /// and anything after a line that was no record — is cut away first: a stop appended to
+    /// half a record would be half of one line too, and never read.
+    public static func stop(_ directory: URL, audio: URL?) throws {
+        let replay = try replay(directory: directory)
+        guard replay.stop == .none else { throw CallJournalError.stopped }
+        let records = try FileHandle(forWritingTo: recordsURL(in: directory))
+        defer { try? records.close() }
+        try records.truncate(atOffset: UInt64(replay.recordBytes))
+        try records.write(contentsOf: encode(.stop(audio: audio)))
+        try records.synchronize()
+    }
+
     /// A journal read back from its records and the length of each track's file. A record
     /// is whole once its line feed is written; the piece after the last one is the record a
     /// crash cut, and is not read. A record of a kind this version does not know is passed
@@ -180,9 +195,10 @@ public enum CallJournal {
     }
 
     /// One record as its line: compact JSON, whose strings carry their line feeds escaped,
-    /// so the only raw line feed is the one that ends the record.
-    static func encode(_ record: CallJournalRecord) -> Data {
-        var data = try! encoder.encode(Envelope(record))
+    /// so the only raw line feed is the one that ends the record. A time that is no number
+    /// throws, and the record is not written.
+    static func encode(_ record: CallJournalRecord) throws -> Data {
+        var data = try encoder.encode(Envelope(record))
         data.append(0x0A)
         return data
     }
@@ -282,6 +298,8 @@ public final class CallJournalWriter: @unchecked Sendable {
     private let lock = NSLock()
     private let records: FileHandle
     private let tracks: [CallTrack: FileHandle]
+    /// Each file's length in whole records or samples, what a write cut short is cut back to.
+    private var lengths: [ObjectIdentifier: UInt64] = [:]
     private var stopped = false
 
     /// Opens a journal in `directory`, made if it is not there, and writes its start.
@@ -298,7 +316,7 @@ public final class CallJournalWriter: @unchecked Sendable {
         var tracks: [CallTrack: FileHandle] = [:]
         for track in CallTrack.allCases { tracks[track] = try open(CallJournal.url(of: track, in: directory)) }
         self.tracks = tracks
-        try records.write(contentsOf: CallJournal.encode(.start(start)))
+        try append(CallJournal.encode(.start(start)), to: records)
     }
 
     deinit { close() }
@@ -306,7 +324,7 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// Samples at the end of a track, on the recording's timeline (`CallTimeline`).
     public func append(_ samples: UnsafeBufferPointer<Int16>, to track: CallTrack) throws {
         guard !samples.isEmpty else { return }
-        try locked { try tracks[track]!.write(contentsOf: Data(buffer: samples)) }
+        try locked { try append(Data(buffer: samples), to: tracks[track]!) }
     }
 
     /// Silence at the end of a track: a stretch with no buffers.
@@ -316,7 +334,7 @@ public final class CallJournalWriter: @unchecked Sendable {
             let second = Data(count: CallJournal.sampleRate * 2)
             var left = count * 2
             while left > 0 {
-                try tracks[track]!.write(contentsOf: second.prefix(left))
+                try append(second.prefix(left), to: tracks[track]!)
                 left -= min(left, second.count)
             }
         }
@@ -327,7 +345,7 @@ public final class CallJournalWriter: @unchecked Sendable {
     public func record(_ record: CallJournalRecord) throws {
         switch record {
         case .start, .stop: preconditionFailure("The journal writes its own start and stop")
-        default: try locked { try records.write(contentsOf: CallJournal.encode(record)) }
+        default: try locked { try append(CallJournal.encode(record), to: records) }
         }
     }
 
@@ -336,7 +354,7 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// deleted, so that the journal always holds the call's audio in one place or the other.
     public func stop(audio: URL?) throws {
         try locked {
-            try records.write(contentsOf: CallJournal.encode(.stop(audio: audio)))
+            try append(CallJournal.encode(.stop(audio: audio)), to: records)
             try records.synchronize()
             stopped = true
         }
@@ -357,6 +375,20 @@ public final class CallJournalWriter: @unchecked Sendable {
         try? records.close()
         for handle in tracks.values { try? handle.close() }
         stopped = true
+    }
+
+    /// A write cut short — by a full disk — leaves half a record, after which every record
+    /// would be part of one line that is none, or half a sample, after which every sample
+    /// would be read a byte off. So the file is cut back to its last whole one.
+    private func append(_ data: some DataProtocol, to handle: FileHandle) throws {
+        let length = lengths[ObjectIdentifier(handle)] ?? 0
+        do {
+            try handle.write(contentsOf: data)
+            lengths[ObjectIdentifier(handle)] = length + UInt64(data.count)
+        } catch {
+            try? handle.truncate(atOffset: length)
+            throw error
+        }
     }
 
     private func locked(_ body: () throws -> Void) throws {

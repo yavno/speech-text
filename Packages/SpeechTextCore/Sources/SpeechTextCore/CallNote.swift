@@ -257,7 +257,7 @@ public struct NoteLine: Equatable, Sendable {
     public static func lines(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                              words: NoteWords) -> [NoteLine] {
         lines.sorted { $0.start < $1.start }.map { line in
-            NoteLine(time: max(0, Int(line.start)),
+            NoteLine(time: line.start.isFinite ? Int(min(max(line.start, 0), Double(Int32.max))) : 0,
                      speaker: NoteName.label(speaker: line.speaker, names: names, choices: choices, words: words),
                      text: line.text, translation: choices.writesTranslation ? line.translation : nil)
         }

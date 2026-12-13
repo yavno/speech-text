@@ -54,7 +54,8 @@ public struct CallTimeline: Equatable, Sendable {
     /// The recording's position at a host time, in samples: the time since the start, less
     /// every pause.
     public func frame(at hostTime: TimeInterval) -> Int {
-        Int((recordedSeconds(upTo: hostTime) * Double(CallJournal.sampleRate)).rounded())
+        guard hostTime.isFinite else { return 0 }
+        return Int((recordedSeconds(upTo: hostTime) * Double(CallJournal.sampleRate)).rounded())
     }
 
     /// Where a host time falls in the recording, in seconds — a mark's place.
@@ -69,12 +70,12 @@ public struct CallTimeline: Equatable, Sendable {
     }
 
     public mutating func pause(at hostTime: TimeInterval) {
-        guard pausedAt == nil, endedAt == nil else { return }
+        guard pausedAt == nil, endedAt == nil, hostTime.isFinite else { return }
         pausedAt = max(hostTime, pauses.last?.to ?? start)
     }
 
     public mutating func resume(at hostTime: TimeInterval) {
-        guard let from = pausedAt else { return }
+        guard let from = pausedAt, hostTime.isFinite else { return }
         pauses.append(Pause(from: from, to: max(hostTime, from)))
         pausedAt = nil
     }
@@ -83,7 +84,7 @@ public struct CallTimeline: Equatable, Sendable {
     /// was captured at `hostTime`. A part that falls in a pause, before the start or after
     /// the end is left out.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int) -> [TimelineWrite] {
-        guard frameCount > 0 else { return [] }
+        guard frameCount > 0, hostTime.isFinite else { return [] }
         let rate = Double(CallJournal.sampleRate)
         var end = written[track] ?? 0
         var writes: [TimelineWrite] = []
@@ -111,7 +112,7 @@ public struct CallTimeline: Equatable, Sendable {
     /// at the end's place, or where the longer one already ends.
     public mutating func end(at hostTime: TimeInterval) -> [CallTrack: Int] {
         guard endedAt == nil else { return [:] }
-        endedAt = max(pausedAt ?? hostTime, start)
+        endedAt = max(pausedAt ?? (hostTime.isFinite ? hostTime : start), start)
         let last = max(frame(at: endedAt!), written.values.max() ?? 0)
         var owed: [CallTrack: Int] = [:]
         for track in CallTrack.allCases {

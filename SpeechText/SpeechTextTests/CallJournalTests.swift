@@ -59,15 +59,15 @@ final class CallJournalTests: XCTestCase {
         return replay
     }
 
-    private func encoded(_ records: [CallJournalRecord]) -> Data {
-        records.reduce(into: Data()) { $0.append(CallJournal.encode($1)) }
+    private func encoded(_ records: [CallJournalRecord]) throws -> Data {
+        try records.reduce(into: Data()) { $0.append(try CallJournal.encode($1)) }
     }
 
-    func testEveryRecordReadsBackAsItWasWritten() {
-        let replay = CallJournal.replay(records: encoded(records), trackBytes: [:])
+    func testEveryRecordReadsBackAsItWasWritten() throws {
+        let replay = CallJournal.replay(records: try encoded(records), trackBytes: [:])
         var want = expected(records.count)
         want.samples = [.microphone: 0, .call: 0]
-        want.recordBytes = encoded(records).count
+        want.recordBytes = try encoded(records).count
         XCTAssertEqual(replay, want)
         XCTAssertEqual(replay.lines.map(\.text), ["Привіт, усім"])
         XCTAssertEqual(replay.speakerNames, [2: "Taras"])
@@ -76,10 +76,10 @@ final class CallJournalTests: XCTestCase {
 
     /// Cut at any byte, the records read back are exactly the whole ones before the cut: a
     /// record torn in the middle, its line feed missing, is not read at all.
-    func testACutAtEveryByteReadsBackTheWholeRecordsBeforeIt() {
-        let data = encoded(records)
+    func testACutAtEveryByteReadsBackTheWholeRecordsBeforeIt() throws {
+        let data = try encoded(records)
         var ends: [Int] = [0]
-        for record in records { ends.append(ends.last! + CallJournal.encode(record).count) }
+        for record in records { ends.append(ends.last! + (try CallJournal.encode(record)).count) }
         for cut in 0...data.count {
             let whole = ends.lastIndex { $0 <= cut }!
             var want = expected(whole)
@@ -107,9 +107,9 @@ final class CallJournalTests: XCTestCase {
 
     /// No stop record: the call did not end, or its stop was cut while it was written — the
     /// audio is still whole in the journal, and the call is recovered as one that did not end.
-    func testAStopCutWhileItWasWrittenIsNoStop() {
-        let data = encoded(records)
-        let stop = CallJournal.encode(.stop(audio: kept))
+    func testAStopCutWhileItWasWrittenIsNoStop() throws {
+        let data = try encoded(records)
+        let stop = try CallJournal.encode(.stop(audio: kept))
         for cut in (data.count - stop.count)..<data.count {
             let replay = CallJournal.replay(records: data.prefix(cut), trackBytes: [.microphone: 64, .call: 64])
             XCTAssertEqual(replay.stop, .none, "cut at \(cut)")
@@ -121,35 +121,35 @@ final class CallJournalTests: XCTestCase {
 
     /// The three ways a journal can stand at launch, each told apart.
     func testAStopWithAFileWithoutOneAndNone() throws {
-        let body = encoded(Array(records.dropLast()))
+        let body = try encoded(Array(records.dropLast()))
         XCTAssertEqual(CallJournal.replay(records: body, trackBytes: [:]).stop, .none)
-        XCTAssertEqual(CallJournal.replay(records: body + CallJournal.encode(.stop(audio: kept)), trackBytes: [:]).stop,
+        XCTAssertEqual(CallJournal.replay(records: body + (try CallJournal.encode(.stop(audio: kept))), trackBytes: [:]).stop,
                        .kept(kept))
-        XCTAssertEqual(CallJournal.replay(records: body + CallJournal.encode(.stop(audio: nil)), trackBytes: [:]).stop,
+        XCTAssertEqual(CallJournal.replay(records: body + (try CallJournal.encode(.stop(audio: nil))), trackBytes: [:]).stop,
                        .notKept)
-        XCTAssertEqual(String(decoding: CallJournal.encode(.stop(audio: nil)), as: UTF8.self), "{\"kind\":\"stop\"}\n")
+        XCTAssertEqual(String(decoding: try CallJournal.encode(.stop(audio: nil)), as: UTF8.self), "{\"kind\":\"stop\"}\n")
     }
 
     /// The *Audio* choice the call began with comes back whatever the setting says now.
-    func testTheAudioChoiceTheCallBeganWith() {
+    func testTheAudioChoiceTheCallBeganWith() throws {
         for choice in NoteAudio.allCases {
             var start = start
             start.audio = choice
-            XCTAssertEqual(CallJournal.replay(records: CallJournal.encode(.start(start)), trackBytes: [:]).start?.audio, choice)
+            XCTAssertEqual(CallJournal.replay(records: try CallJournal.encode(.start(start)), trackBytes: [:]).start?.audio, choice)
         }
-        XCTAssertNil(CallJournal.replay(records: CallJournal.encode(.line(mine)), trackBytes: [:]).start)
+        XCTAssertNil(CallJournal.replay(records: try CallJournal.encode(.line(mine)), trackBytes: [:]).start)
     }
 
     /// A later version's record is passed over; something that is no record ends the reading,
     /// since nothing after it can be trusted; nothing is read after the stop.
-    func testWhatIsNoRecordOfThisVersion() {
-        let first = encoded(Array(records.prefix(2)))
-        let rest = encoded([.line(theirs), .stop(audio: nil), .line(mine)])
+    func testWhatIsNoRecordOfThisVersion() throws {
+        let first = try encoded(Array(records.prefix(2)))
+        let rest = try encoded([.line(theirs), .stop(audio: nil), .line(mine)])
         let later = Data("{\"kind\":\"transcriptMerged\",\"lines\":[]}\n".utf8)
         let passed = CallJournal.replay(records: first + later + rest, trackBytes: [:])
         XCTAssertEqual(passed.lines, [mine, theirs])
         XCTAssertEqual(passed.stop, .notKept)
-        XCTAssertEqual(passed.recordBytes, (first + later + rest).count - CallJournal.encode(.line(mine)).count)
+        XCTAssertEqual(passed.recordBytes, (first + later + rest).count - (try CallJournal.encode(.line(mine))).count)
         for broken in ["not json\n", "{\"kind\":\"line\",\"line\":{\"nope\":1}}\n", "{}\n", "\n", "\0\0\0\0\n"] {
             let replay = CallJournal.replay(records: first + Data(broken.utf8) + rest, trackBytes: [:])
             XCTAssertEqual(replay.lines, [mine], broken)
@@ -159,10 +159,53 @@ final class CallJournalTests: XCTestCase {
     }
 
     /// A record is one line whatever its text holds: its strings carry their line feeds escaped.
-    func testARecordIsOneLine() {
-        let record = CallJournal.encode(.line(mine))
+    func testARecordIsOneLine() throws {
+        let record = try CallJournal.encode(.line(mine))
         XCTAssertEqual(record.filter { $0 == 0x0A }.count, 1)
         XCTAssertEqual(record.last, 0x0A)
+    }
+
+    /// A journal found at launch with no stop gets one, wherever a crash cut it — in the
+    /// middle of a record, of the stop itself, or after a line that is no record — and reads
+    /// back as the whole records before the cut and that stop. One already stopped is not
+    /// stopped again.
+    func testAJournalFoundAtLaunchIsStoppedWhereverItWasCut() throws {
+        let data = try encoded(records)
+        var ends: [Int] = [0]
+        for record in records { ends.append(ends.last! + (try CallJournal.encode(record)).count) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = CallJournal.recordsURL(in: directory)
+        for cut in 0..<data.count {
+            try data.prefix(cut).write(to: file)
+            let audio = cut % 2 == 0 ? kept : nil
+            try CallJournal.stop(directory, audio: audio)
+            let whole = ends.lastIndex { $0 <= cut }!
+            var want = expected(whole)
+            want.stop = audio.map { .kept($0) } ?? .notKept
+            want.samples = [.microphone: 0, .call: 0]
+            want.recordBytes = ends[whole] + (try CallJournal.encode(.stop(audio: audio))).count
+            XCTAssertEqual(try CallJournal.replay(directory: directory), want, "cut at \(cut)")
+        }
+        try (data.prefix(ends[3]) + Data("garbage\n".utf8) + data.suffix(from: ends[3])).write(to: file)
+        try CallJournal.stop(directory, audio: nil)
+        XCTAssertEqual(try CallJournal.replay(directory: directory).lines, [mine, theirs])
+        XCTAssertEqual(try CallJournal.replay(directory: directory).stop, .notKept)
+        try data.write(to: file)
+        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertEqual(try Data(contentsOf: file), data)
+    }
+
+    /// A time that is no number is refused when it is written, and the journal goes on.
+    func testATimeThatIsNoNumberIsNotWritten() throws {
+        var broken = mine
+        broken.start = .nan
+        XCTAssertThrowsError(try CallJournal.encode(.line(broken)))
+        XCTAssertThrowsError(try CallJournal.encode(.mark(CallMark(.endSuspected, at: .infinity))))
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        XCTAssertThrowsError(try writer.record(.line(broken)))
+        try writer.record(.line(theirs))
+        writer.close()
+        XCTAssertEqual(try CallJournal.replay(directory: directory).lines, [theirs])
     }
 
     /// The writer's journal on disk reads back as what was written, the stop included; once
