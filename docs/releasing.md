@@ -440,7 +440,8 @@ The item also names the oldest macOS it installs on, which `generate_appcast` re
 the app in the image (`LSMinimumSystemVersion`, written by Xcode from the deployment
 target). Sparkle does not offer the release to a Mac below it, which keeps the version it
 has. Checked on 2026-12-13 with Sparkle 2.10.0: from a local build whose app said 15.0,
-`generate_appcast` wrote `sparkle:minimumSystemVersion` 15.0.
+`generate_appcast` wrote `sparkle:minimumSystemVersion` 15.0. `make-appcast.sh` fails when
+the item it wrote names no minimum, or one other than that of the app in the image.
 
 A release taken back — unpublished or deleted — stops being offered: the `latest` URL
 answers with the release before it again. Copies that already updated stay where they
