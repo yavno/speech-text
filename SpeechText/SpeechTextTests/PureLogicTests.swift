@@ -492,7 +492,7 @@ final class OverlayPlacementTests: XCTestCase {
 
 final class GlassTransparencyTests: XCTestCase {
     /// Nobody who never moved the slider sees their overlay change: the default is the
-    /// material exactly as it was on macOS 14 and 15, and untinted `.regular` — the glass
+    /// material exactly as it was before macOS 26, and untinted `.regular` — the glass
     /// nearest it, measured — on 26.
     func testTheDefaultLooksAsTheSkinDidBefore() {
         XCTAssertEqual(GlassTransparency.default, .standard)

@@ -51,7 +51,7 @@ public enum GlassTransparency: String, CaseIterable, Sendable {
         }
     }
 
-    /// What the stop is on macOS 14 and 15, which have only the material: the material
+    /// What the stop is on macOS 15, which has only the material: the material
     /// thinned below the default, and the window's background laid over it above.
     public var material: MaterialFill {
         switch self {
@@ -84,7 +84,7 @@ public enum GlassFill: Equatable, Sendable {
     case clear(tint: Double)
 }
 
-/// The material as a stop draws it on macOS 14 and 15.
+/// The material as a stop draws it on macOS 15.
 public struct MaterialFill: Equatable, Sendable {
     /// The `.ultraThinMaterial`'s own opacity: 1 is the material as it is.
     public let materialOpacity: Double

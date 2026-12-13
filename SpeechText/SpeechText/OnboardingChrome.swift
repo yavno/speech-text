@@ -501,7 +501,8 @@ struct SetupPanel<Content: View>: View {
 /// A panel's scrolling content: centred while it fits, starting at its top once it does
 /// not. `.defaultScrollAnchor(.center)` centred the *offset* too, so a list taller than
 /// the panel (Groq's rows above its key block) opened scrolled half-way, its first row cut
-/// off; the variant that tells the two apart needs macOS 15.
+/// off. The variant that tells the two apart, `defaultScrollAnchor(_:for:)`, has not been
+/// tried here.
 struct SetupCenteredScroll<Content: View>: View {
     @ViewBuilder let content: Content
 

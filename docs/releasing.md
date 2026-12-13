@@ -265,6 +265,10 @@ unsigned image.
    when it is behind. Users are not blocked by a cask left behind — the app updates
    itself — but a new install from it starts on the older version.
 
+   The cask also states the oldest macOS, in `depends_on macos:`, and
+   `brew bump-cask-pr` leaves it alone: when a release raises the app's minimum, raise it
+   in the same pull request (`:sequoia` is macOS 15).
+
 ## A signed build without a tag
 
 The Release workflow can also be started by hand, which signs and notarizes a build of
@@ -428,6 +432,11 @@ so one is enough, and it means a release depends on nothing from the release bef
 no archive of old disk images, no re-signing. The consequence to know about is that the
 "what's new" text in the update window covers that version alone; the full history stays
 in `CHANGELOG.md`, which the window links to.
+
+The item also names the oldest macOS it installs on, which `generate_appcast` reads from
+the app in the image (`LSMinimumSystemVersion`, written by Xcode from the deployment
+target). Sparkle does not offer the release to a Mac below it, which keeps the version it
+has.
 
 A release taken back — unpublished or deleted — stops being offered: the `latest` URL
 answers with the release before it again. Copies that already updated stay where they
