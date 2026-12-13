@@ -66,23 +66,27 @@ public struct NotePlaces: Equatable, Sendable {
     // MARK: Names
 
     /// The name a pattern gives: `{date}` as 2026-11-25 and `{time}` as 14.02, both on the
-    /// clock the call was held by; `{app}`; and `{title}`, the calendar's, or the app's name
-    /// when the calendar named none. Characters a disk, Windows or Obsidian refuses become
-    /// spaces; a name with nothing left is the date and the time.
+    /// clock the call was held by; `{app}`; and `{title}`, the calendar's. Characters a disk,
+    /// Windows or Obsidian refuses become spaces. A title with nothing left — once cleaned, or
+    /// once cut to the length a disk takes — gives way to the app's name, and a name with
+    /// nothing left is the date and the time.
     static func name(pattern: String, started: NoteDate, app: String, title: String?) -> String {
         let local = started.local
         let date = String(format: "%04d-%02d-%02d", local.year ?? 0, local.month ?? 0, local.day ?? 0)
         let time = String(format: "%02d.%02d", local.hour ?? 0, local.minute ?? 0)
-        let app = cleaned(app)
-        let title = title.map(cleaned).flatMap { $0.isEmpty ? nil : $0 } ?? app
-        var name = pattern.replacingOccurrences(of: "{date}", with: date).replacingOccurrences(of: "{time}", with: time)
-            .replacingOccurrences(of: "{app}", with: app).replacingOccurrences(of: "{title}", with: title)
-        name = cleaned(name)
-        if name.isEmpty || reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") {
-            name = cleaned("\(date) \(time) \(name)")
+        func named(_ title: String) -> String {
+            var name = cleaned(pattern.replacingOccurrences(of: "{date}", with: date).replacingOccurrences(of: "{time}", with: time)
+                .replacingOccurrences(of: "{app}", with: cleaned(app)).replacingOccurrences(of: "{title}", with: title))
+            if reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") {
+                name = cleaned("\(date) \(time) \(name)")
+            }
+            while name.decomposedStringWithCanonicalMapping.utf8.count > maxNameBytes { name.removeLast() }
+            return trimmed(name)
         }
-        while name.decomposedStringWithCanonicalMapping.utf8.count > maxNameBytes { name.removeLast() }
-        return trimmed(name)
+        let title = title.map(cleaned) ?? ""
+        var name = named(title)
+        if title.isEmpty || name == named("") { name = named(cleaned(app)) }
+        return name.isEmpty ? "\(date) \(time)" : name
     }
 
     /// What a disk refuses (`/`, and `:` in the Finder), what Windows refuses on a synced

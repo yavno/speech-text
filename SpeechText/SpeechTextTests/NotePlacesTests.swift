@@ -65,6 +65,15 @@ final class NotePlacesTests: XCTestCase {
         XCTAssertEqual(places(titleOnly, title: "Console").name, "Console")
     }
 
+    /// A title the length limit cuts to nothing gives way as an empty one does.
+    func testATitleCutToNothingGivesWay() {
+        let marks = "a" + String(repeating: "\u{0327}", count: 200)
+        let titleOnly = NoteChoices(style: .obsidian, fileNamePattern: "{title}")
+        XCTAssertEqual(places(titleOnly, title: marks).name, "Zoom")
+        XCTAssertEqual(places(title: marks).name, "2026-11-25 14.02 Zoom")
+        XCTAssertEqual(places(titleOnly, app: marks, title: marks).note, "2026/11/2026-11-25 14.02.md")
+    }
+
     /// A long title is cut by the bytes a disk counts, decomposed as HFS+ stores them, at a
     /// whole character, with room left for " 2" and ".m4a".
     func testALongTitleIsCutByBytes() {
