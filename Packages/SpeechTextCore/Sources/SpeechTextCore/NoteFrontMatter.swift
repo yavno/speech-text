@@ -1,0 +1,429 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+// MARK: - A note's front matter
+
+/// A call note's front matter, read and written as the small part of YAML the note uses:
+/// flat keys whose values are strings, quoted or not, dates, and lists — inline, or one
+/// item a line as Obsidian's Properties write them once the user edits a list there. No
+/// YAML package: the note needs this much, and a dependency is not taken for it
+/// (docs/decisions.md › Front matter without a YAML package).
+///
+/// Every key keeps its own lines. A key the app does not write, a comment, a blank line, a
+/// value in a form this reader does not take (a nested map, a block of text) is kept as it
+/// was, byte for byte; the app replaces only a key it writes, and only when the value
+/// changed, so a list the user reflowed keeps its form while it says the same.
+public struct FrontMatter: Equatable, Sendable {
+    public enum Value: Equatable, Sendable {
+        case text(String)
+        case list([String])
+    }
+
+    /// How a value is written. Names are always quoted, as the note's example has them;
+    /// dates and numbers never are, so that a reader takes them for what they are.
+    public enum Quoting: Sendable {
+        case whenNeeded
+        case always
+        case never
+    }
+
+    /// A key and the lines it runs to (an indented line, a list item), or a line that is no
+    /// key — a comment, a blank line, something this reader does not take — kept as it was.
+    struct Item: Equatable, Sendable {
+        var key: String?
+        var raw: String
+    }
+
+    var items: [Item]
+
+    /// What lies between the opening `---` and the closing one.
+    init(raw: Substring) {
+        items = []
+        for line in physicalLines(raw) {
+            let content = lineContent(line)
+            if let last = items.indices.last, items[last].key != nil, Self.continues(content) {
+                items[last].raw += line
+            } else {
+                items.append(Item(key: Self.key(of: content), raw: String(line)))
+            }
+        }
+    }
+
+    public init() { items = [] }
+
+    public var keys: [String] { items.compactMap(\.key) }
+
+    var raw: String { items.map(\.raw).joined() }
+
+    /// A key's value, or nil when the key is absent or written in a form this reader does
+    /// not take.
+    public subscript(key: String) -> Value? {
+        items.first { $0.key == key }.flatMap { Self.value(of: $0.raw) }
+    }
+
+    public func text(_ key: String) -> String? {
+        if case .text(let text)? = self[key] { return text }
+        return nil
+    }
+
+    public func list(_ key: String) -> [String]? {
+        if case .list(let list)? = self[key] { return list }
+        return nil
+    }
+
+    /// Writes `value` under `key`: in the key's own place if it is there — left exactly as
+    /// it was when it already says the same — or else after the last of the keys `order`
+    /// puts before it, so a new note's keys come out in that order and a reordered note's
+    /// stay where the user put them.
+    mutating func set(_ key: String, _ value: Value, quoting: Quoting = .whenNeeded, order: [String], newline: String) {
+        let line = Self.line(key, value, quoting: quoting, newline: newline)
+        if let index = items.firstIndex(where: { $0.key == key }) {
+            if Self.value(of: items[index].raw) != value { items[index].raw = line }
+            return
+        }
+        let rank = order.firstIndex(of: key) ?? order.count
+        let before = Set(order.prefix(rank))
+        let after = Set(order.dropFirst(rank + 1))
+        if let last = items.lastIndex(where: { $0.key.map(before.contains) == true }) {
+            items.insert(Item(key: key, raw: line), at: last + 1)
+        } else if let first = items.firstIndex(where: { $0.key.map(after.contains) == true }) {
+            items.insert(Item(key: key, raw: line), at: first)
+        } else {
+            if let last = items.indices.last, !items[last].raw.hasLineEnd { items[last].raw += newline }
+            items.append(Item(key: key, raw: line))
+        }
+    }
+
+    // MARK: Reading
+
+    /// A line that belongs to the key above it: indented, or a list item, which YAML also
+    /// allows at the key's own column.
+    private static func continues(_ content: Substring) -> Bool {
+        guard let first = content.first else { return false }
+        return first == " " || first == "\t" || content == "-" || content.hasPrefix("- ")
+    }
+
+    /// The key a line opens, or nil for a comment, a blank line or a line that opens none.
+    private static func key(of content: Substring) -> String? {
+        keyColon(content).map { content[..<$0].trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The colon that ends a key: the first one followed by a space or the end of the line,
+    /// as in YAML, so a key may hold a colon of its own.
+    private static func keyColon(_ content: Substring) -> Substring.Index? {
+        guard let first = content.first, first != "#", first != " ", first != "\t", first != "-" else { return nil }
+        var index = content.startIndex
+        while index < content.endIndex {
+            let next = content.index(after: index)
+            if content[index] == ":", next == content.endIndex || content[next] == " " || content[next] == "\t" {
+                return index
+            }
+            index = next
+        }
+        return nil
+    }
+
+    private static func value(of raw: String) -> Value? {
+        let lines = physicalLines(Substring(raw)).map(lineContent)
+        guard let first = lines.first, let colon = keyColon(first) else { return nil }
+        let rest = first[first.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        let more = lines.dropFirst().filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        if rest.isEmpty {
+            if more.isEmpty { return .text("") }
+            var list: [String] = []
+            for line in more {
+                let item = line.drop { $0 == " " || $0 == "\t" }
+                guard item == "-" || item.hasPrefix("- ") else { return nil }
+                guard let value = scalar(item.dropFirst()) else { return nil }
+                list.append(value)
+            }
+            return .list(list)
+        }
+        guard more.isEmpty else { return nil }
+        if rest.hasPrefix("[") { return flowList(Substring(rest)).map(Value.list) }
+        return scalar(Substring(rest)).map(Value.text)
+    }
+
+    /// A scalar as YAML reads it: double-quoted with its escapes, single-quoted with `''`,
+    /// or plain up to a comment. Nil for what this reader does not take — an anchor, a tag,
+    /// a block of text, a map.
+    static func scalar(_ text: Substring) -> String? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard let first = text.first else { return "" }
+        if first == "\"" || first == "'" {
+            guard let (value, rest) = quoted(Substring(text)) else { return nil }
+            let tail = rest.trimmingCharacters(in: .whitespaces)
+            return tail.isEmpty || tail.hasPrefix("#") ? value : nil
+        }
+        if "[]{}|>&*!%@`".contains(first) { return nil }
+        var plain = Substring(text)
+        if let comment = plain.range(of: " #") { plain = plain[..<comment.lowerBound] }
+        return plain.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The quoted string at the start of `text`, and what follows its closing quote.
+    private static func quoted(_ text: Substring) -> (String, Substring)? {
+        let quote = text.first!
+        var value = ""
+        var index = text.index(after: text.startIndex)
+        while index < text.endIndex {
+            let character = text[index]
+            index = text.index(after: index)
+            if character == quote {
+                if quote == "'", index < text.endIndex, text[index] == "'" {
+                    value.append("'")
+                    index = text.index(after: index)
+                    continue
+                }
+                return (value, text[index...])
+            }
+            guard quote == "\"", character == "\\" else {
+                value.append(character)
+                continue
+            }
+            guard index < text.endIndex else { return nil }
+            let escape = text[index]
+            index = text.index(after: index)
+            switch escape {
+            case "n": value.append("\n")
+            case "t": value.append("\t")
+            case "r": value.append("\r")
+            case "0": value.append("\0")
+            case "N": value.append("\u{85}")
+            case "_": value.append("\u{A0}")
+            case "L": value.append("\u{2028}")
+            case "P": value.append("\u{2029}")
+            case "x", "u", "U":
+                let digits = escape == "x" ? 2 : escape == "u" ? 4 : 8
+                guard let end = text.index(index, offsetBy: digits, limitedBy: text.endIndex),
+                      let code = UInt32(text[index..<end], radix: 16), let scalar = Unicode.Scalar(code) else { return nil }
+                value.unicodeScalars.append(scalar)
+                index = end
+            default: value.append(escape)
+            }
+        }
+        return nil
+    }
+
+    /// `[a, "b, c", 'd']`, or nil for a list with a list or a map inside it.
+    private static func flowList(_ text: Substring) -> [String]? {
+        var body = text.dropFirst()
+        var items: [String] = []
+        while true {
+            body = body.drop { $0 == " " || $0 == "\t" }
+            guard let first = body.first else { return nil }
+            if first == "]" {
+                let tail = body.dropFirst().trimmingCharacters(in: .whitespaces)
+                return tail.isEmpty || tail.hasPrefix("#") ? items : nil
+            }
+            if first == "\"" || first == "'" {
+                guard let (value, rest) = quoted(body) else { return nil }
+                items.append(value)
+                body = rest.drop { $0 == " " || $0 == "\t" }
+            } else {
+                guard !"[{".contains(first) else { return nil }
+                let end = body.firstIndex { $0 == "," || $0 == "]" } ?? body.endIndex
+                guard let value = scalar(body[..<end]) else { return nil }
+                items.append(value)
+                body = body[end...]
+            }
+            if body.first == "," { body = body.dropFirst() } else if body.first != "]" { return nil }
+        }
+    }
+
+    // MARK: Writing
+
+    static func line(_ key: String, _ value: Value, quoting: Quoting, newline: String) -> String {
+        switch value {
+        case .text(let text):
+            return "\(key): \(scalarText(text, quoting: quoting, inList: false))\(newline)"
+        case .list(let list):
+            let items = list.map { scalarText($0, quoting: quoting, inList: true) }
+            return "\(key): [\(items.joined(separator: ", "))]\(newline)"
+        }
+    }
+
+    static func scalarText(_ text: String, quoting: Quoting, inList: Bool) -> String {
+        switch quoting {
+        case .never: text
+        case .always: doubleQuoted(text)
+        case .whenNeeded: needsQuotes(text, inList: inList) ? doubleQuoted(text) : text
+        }
+    }
+
+    /// Whether a plain scalar would be read as something else — a number, a date, true or
+    /// null, a list, a comment — or not read at all.
+    static func needsQuotes(_ text: String, inList: Bool) -> Bool {
+        guard let first = text.first, let last = text.last else { return true }
+        if first.isWhitespace || last.isWhitespace || last == ":" { return true }
+        if "-?:,[]{}#&*!|>'\"%@`".contains(first) { return true }
+        if text.contains(": ") || text.contains(" #") || text.contains(":\t") { return true }
+        if inList, text.contains(where: { ",[]{}".contains($0) }) { return true }
+        if text.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x85 || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
+            return true
+        }
+        let lower = text.lowercased()
+        if ["true", "false", "yes", "no", "on", "off", "y", "n", "null", "~", ".nan", ".inf", "-.inf", "+.inf"].contains(lower) {
+            return true
+        }
+        if Double(text) != nil || text.hasPrefix("0x") || text.hasPrefix("0o") { return true }
+        // A date or a time is read as one: "2026-11-25", "14:02".
+        if first.isNumber, text.allSatisfy({ $0.isNumber || "-:.TtZz+ ".contains($0) }) { return true }
+        return false
+    }
+
+    static func doubleQuoted(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\t": out += "\\t"
+            case "\r": out += "\\r"
+            case "\u{85}", "\u{2028}", "\u{2029}": out += String(format: "\\u%04X", scalar.value)
+            default:
+                if scalar.value < 0x20 || scalar.value == 0x7F {
+                    out += String(format: "\\x%02X", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out + "\""
+    }
+}
+
+// MARK: - A date with its offset
+
+/// A moment as a note writes it: `2026-11-25T14:02:17+02:00`, the time on the user's clock
+/// with the offset it had, so the note says when the call was where it was held and still
+/// names one instant. Whole seconds; the offset is the one at that instant, so a call that
+/// crosses a change of clocks keeps the offset it started with.
+public struct NoteDate: Hashable, Codable, Sendable {
+    public var date: Date
+    public var secondsFromGMT: Int
+
+    public init(date: Date, secondsFromGMT: Int) {
+        self.date = date
+        self.secondsFromGMT = secondsFromGMT
+    }
+
+    public init(_ date: Date, in timeZone: TimeZone) {
+        self.init(date: date, secondsFromGMT: timeZone.secondsFromGMT(for: date))
+    }
+
+    /// The calendar fields on the clock it was read from.
+    var local: DateComponents {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: secondsFromGMT) ?? TimeZone(identifier: "UTC")!
+        return calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+    }
+
+    public var text: String {
+        let local = local
+        let offset = abs(secondsFromGMT) / 60
+        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d%@%02d:%02d", local.year ?? 0, local.month ?? 0, local.day ?? 0,
+                      local.hour ?? 0, local.minute ?? 0, local.second ?? 0, secondsFromGMT < 0 ? "-" : "+",
+                      offset / 60, offset % 60)
+    }
+
+    /// Reads `2026-11-25T14:02:17+02:00`, with `Z` for no offset, a fraction of a second
+    /// and the offset without its colon also taken. Nil without an offset: a time with no
+    /// zone names no instant.
+    public init?(text: String) {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        let scalars = Array(text.unicodeScalars)
+        var index = 0
+        func number(_ digits: Int) -> Int? {
+            guard index + digits <= scalars.count else { return nil }
+            var value = 0
+            for scalar in scalars[index..<index + digits] {
+                guard let digit = Int(String(scalar)), ("0"..."9").contains(scalar) else { return nil }
+                value = value * 10 + digit
+            }
+            index += digits
+            return value
+        }
+        func skip(_ allowed: String) -> Bool {
+            guard index < scalars.count, allowed.unicodeScalars.contains(scalars[index]) else { return false }
+            index += 1
+            return true
+        }
+        guard let year = number(4), skip("-"), let month = number(2), skip("-"), let day = number(2), skip("Tt "),
+              let hour = number(2), skip(":"), let minute = number(2), skip(":"), let second = number(2) else { return nil }
+        if skip(".") { while index < scalars.count, ("0"..."9").contains(scalars[index]) { index += 1 } }
+        var offset = 0
+        if skip("Zz") {
+            offset = 0
+        } else {
+            guard index < scalars.count, scalars[index] == "+" || scalars[index] == "-" else { return nil }
+            let sign = scalars[index] == "-" ? -1 : 1
+            index += 1
+            guard let hours = number(2) else { return nil }
+            _ = skip(":")
+            guard let minutes = number(2), hours <= 18, minutes < 60 else { return nil }
+            offset = sign * (hours * 3600 + minutes * 60)
+        }
+        guard index == scalars.count, let zone = TimeZone(secondsFromGMT: offset) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let fields = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+        guard let date = calendar.date(from: fields) else { return nil }
+        self.init(date: date, secondsFromGMT: offset)
+        let read = local
+        guard read.year == year, read.month == month, read.day == day, read.hour == hour, read.minute == minute,
+              read.second == second else { return nil }
+    }
+}
+
+// MARK: - Lines, whatever ends them
+
+/// The text cut after every line feed, each piece keeping what ended it: "\n", "\r\n", or
+/// nothing for a last line with no newline. Cut on bytes, because in Swift "\r\n" is one
+/// `Character`: a split on "\n" would find no line at all in a note saved on Windows.
+func physicalLines(_ text: Substring) -> [Substring] {
+    var lines: [Substring] = []
+    var start = text.startIndex
+    var index = text.utf8.startIndex
+    while index < text.utf8.endIndex {
+        let byte = text.utf8[index]
+        text.utf8.formIndex(after: &index)
+        if byte == 0x0A {
+            lines.append(text[start..<index])
+            start = index
+        }
+    }
+    if start < text.endIndex { lines.append(text[start...]) }
+    return lines
+}
+
+/// A line without what ended it.
+func lineContent(_ line: Substring) -> Substring {
+    let bytes = line.utf8
+    guard let last = bytes.indices.last, bytes[last] == 0x0A else { return line }
+    var end = last
+    if end > bytes.startIndex, bytes[bytes.index(before: end)] == 0x0D { end = bytes.index(before: end) }
+    return line[line.startIndex..<end]
+}
+
+/// The line ending a text uses: Windows' when its first line ends that way, else "\n".
+func newlineOf(_ text: Substring) -> String {
+    guard let first = physicalLines(text).first, first.utf8.last == 0x0A else { return "\n" }
+    return lineContent(first).utf8.count + 2 == first.utf8.count ? "\r\n" : "\n"
+}
+
+func isBlank(_ line: Substring) -> Bool {
+    lineContent(line).allSatisfy { $0 == " " || $0 == "\t" }
+}
+
+extension String {
+    /// Ends with a line feed. `hasSuffix("\n")` does not see the one in "\r\n".
+    var hasLineEnd: Bool { utf8.last == 0x0A }
+}
+
+extension Substring {
+    var hasLineEnd: Bool { utf8.last == 0x0A }
+}

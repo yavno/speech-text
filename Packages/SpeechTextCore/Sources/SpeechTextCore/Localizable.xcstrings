@@ -1106,6 +1106,9 @@
         }
       }
     },
+    "Action items" : {
+      "comment" : "A call's note: the heading of the tasks agreed in the call. Written into the note file in the call's language."
+    },
     "All" : {
       "comment" : "A filter that shows everything: on History (all dictations) and on Usage (the whole period).",
       "localizations" : {
@@ -2394,6 +2397,9 @@
         }
       }
     },
+    "Me" : {
+      "comment" : "A call's note: how the user is named in the transcript when they gave no name of their own. One short word."
+    },
     "More" : {
       "comment" : "Settings › Appearance: a stop on the glass transparency slider.",
       "localizations" : {
@@ -2973,6 +2979,9 @@
         }
       }
     },
+    "Questions" : {
+      "comment" : "A call's note: the heading of the questions the user asked about the call, with their answers. Written into the note file in the call's language."
+    },
     "Record Window" : {
       "comment" : "The app's Record Window, a window to dictate into: a shortcut's name in Settings › Shortcuts and the overlay's menu. Use the same term everywhere it appears.",
       "localizations" : {
@@ -3228,6 +3237,9 @@
         }
       }
     },
+    "Speaker %lld" : {
+      "comment" : "A call's note: someone else in the call before anyone named them. %lld is their number, counting from 1."
+    },
     "Speech" : {
       "comment" : "Setup: the speech-engine step's name in the step bar.",
       "localizations" : {
@@ -3295,6 +3307,9 @@
           }
         }
       }
+    },
+    "Summary" : {
+      "comment" : "A call's note: the heading of its summary. Written into the note file in the call's language, not shown in the app."
     },
     "Switch" : {
       "comment" : "Notice button that switches to the newer model.",
@@ -3800,6 +3815,9 @@
           }
         }
       }
+    },
+    "Transcript" : {
+      "comment" : "A call's note: the heading of the call's transcript. Written into the note file in the call's language."
     },
     "Transcription failed." : {
       "comment" : "Home, History and Prompts: the text of a failed dictation with no error message.",
