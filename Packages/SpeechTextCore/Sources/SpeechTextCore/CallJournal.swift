@@ -96,8 +96,15 @@ public struct CallJournalReplay: Equatable, Sendable {
     public var stop: Stop = .none
     /// The whole samples each track's file holds: half a sample, cut by a crash, is none.
     public var samples: [CallTrack: Int] = [:]
-    /// The bytes of the records that were read; what follows is a torn record or nothing.
+    /// The bytes of the whole lines that were read; what follows is the record a crash cut,
+    /// or nothing.
     public var recordBytes = 0
+    /// The whole lines passed over because this version cannot read them: a later version's
+    /// kind of record or kind of value, or a line a disk spoiled.
+    public var unread = 0
+    /// The format of a journal a later version wrote. This one reads nothing of it and does
+    /// not stop it: the journal is left for the version that wrote it.
+    public var laterFormat: Int?
 }
 
 /// A call's journal: a folder under Application Support, on the local disk and outside any
@@ -132,11 +139,12 @@ public enum CallJournal {
 
     /// The stop for a journal found at launch with none, written as a stop writes it once the
     /// recovered audio is encoded, read back and moved (`audio`), or with no file for a call
-    /// that began with *Do not keep*. What the replay could not read — a record a crash cut,
-    /// and anything after a line that was no record — is cut away first: a stop appended to
-    /// half a record would be half of one line too, and never read.
+    /// that began with *Do not keep*. A record a crash cut — a last line with no line feed —
+    /// is cut away first, since a stop appended to it would be half of one line too, and
+    /// never read; every whole line stays, whether this version can read it or not.
     public static func stop(_ directory: URL, audio: URL?) throws {
         let replay = try replay(directory: directory)
+        if let format = replay.laterFormat { throw CallJournalError.laterFormat(format) }
         guard replay.stop == .none else { throw CallJournalError.stopped }
         let records = try FileHandle(forWritingTo: recordsURL(in: directory))
         defer { try? records.close() }
@@ -147,19 +155,28 @@ public enum CallJournal {
 
     /// A journal read back from its records and the length of each track's file. A record
     /// is whole once its line feed is written; the piece after the last one is the record a
-    /// crash cut, and is not read. A record of a kind this version does not know is passed
-    /// over; one that is not a record at all ends the reading there, since nothing after it
-    /// can be trusted. The stop is the last record, and nothing after it is read either.
+    /// crash cut, and is not read. A whole line this version cannot read — a later version's
+    /// kind of record or of value, a line a disk spoiled — is passed over, and the reading goes
+    /// on. The stop is the last record, and nothing after it is read. A journal a later format
+    /// began is not read at all.
     public static func replay(records: Data, trackBytes: [CallTrack: Int]) -> CallJournalReplay {
         var replay = CallJournalReplay()
         for track in CallTrack.allCases { replay.samples[track] = (trackBytes[track] ?? 0) / 2 }
         var offset = records.startIndex
         reading: while let newline = records[offset...].firstIndex(of: 0x0A) {
             let decoded = decode(records[offset..<newline])
-            if case .invalid = decoded { break }
             offset = newline + 1
             replay.recordBytes = offset - records.startIndex
-            guard case .record(let record) = decoded else { continue }
+            let record: CallJournalRecord
+            switch decoded {
+            case .record(let read): record = read
+            case .unreadable:
+                replay.unread += 1
+                continue
+            case .laterFormat(let format):
+                replay = CallJournalReplay(samples: replay.samples, recordBytes: replay.recordBytes, laterFormat: format)
+                break reading
+            }
             switch record {
             case .start(let start):
                 if replay.start == nil { replay.start = start }
@@ -189,9 +206,10 @@ public enum CallJournal {
 
     enum Decoded {
         case record(CallJournalRecord)
-        /// A record of a kind this version does not know: a later version's.
-        case unknown
-        case invalid
+        /// A line this version cannot read.
+        case unreadable
+        /// The start of a journal in a later format than this version writes.
+        case laterFormat(Int)
     }
 
     /// One record as its line: compact JSON, whose strings carry their line feeds escaped,
@@ -204,10 +222,11 @@ public enum CallJournal {
     }
 
     static func decode(_ line: Data) -> Decoded {
-        guard let kind = try? decoder.decode(Kind.self, from: line) else { return .invalid }
-        guard let record = try? decoder.decode(Envelope.self, from: line).record else {
-            return Envelope.kinds.contains(kind.kind) ? .invalid : .unknown
+        if let start = try? decoder.decode(StartFormat.self, from: line), start.kind == "start",
+           let format = start.start?.format, format > CallJournalStart.currentFormat {
+            return .laterFormat(format)
         }
+        guard let record = try? decoder.decode(Envelope.self, from: line).record else { return .unreadable }
         return .record(record)
     }
 
@@ -219,14 +238,18 @@ public enum CallJournal {
 
     private static let decoder = JSONDecoder()
 
-    private struct Kind: Decodable {
+    /// Only the format of a start, which is all a later format is sure to share with this one.
+    private struct StartFormat: Decodable {
+        struct Format: Decodable {
+            var format: Int
+        }
+
         var kind: String
+        var start: Format?
     }
 
     /// A record with its kind named beside it: `{"kind":"line","line":{…}}`.
     private struct Envelope: Codable {
-        static let kinds: Set = ["start", "line", "lineRemoved", "speakerNamed", "mark", "ended", "stop"]
-
         var record: CallJournalRecord
 
         init(_ record: CallJournalRecord) { self.record = record }
@@ -288,6 +311,8 @@ public enum CallJournalError: Error, Equatable {
     case exists
     /// The journal has its stop, and nothing is written after it.
     case stopped
+    /// A later version wrote the journal, in a format this one leaves alone.
+    case laterFormat(Int)
 }
 
 /// Appends a call to its journal: each track's samples to its own file, and the records to
