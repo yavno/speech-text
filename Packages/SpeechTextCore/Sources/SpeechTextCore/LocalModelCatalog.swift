@@ -94,8 +94,8 @@ public enum ParakeetVersion: Hashable, Sendable {
 /// The local models Settings and setup list and the recommendations may pick, in
 /// catalogue order. Only the offering: the catalogue itself — normalisation, pricing,
 /// History's names — keeps every entry.
-public func offeredLocalSTTModels() -> [LocalSTTModel] {
-    localSTTModels.filter { $0.lifecycle.isOffered }
+public func offeredLocalSTTModels(in catalog: [LocalSTTModel] = localSTTModels) -> [LocalSTTModel] {
+    catalog.filter { $0.lifecycle.isOffered }
 }
 
 private let gigabyte: UInt64 = 1_073_741_824

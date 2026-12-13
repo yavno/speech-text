@@ -326,6 +326,20 @@ final class LocalModelInstalledTests: XCTestCase {
     }
 }
 
+final class LocalModelOfferingTests: XCTestCase {
+
+    func testASupersededLocalModelIsStillOfferedAndADeprecatedOneIsNot() {
+        let base = localSTTModel(id: "parakeet-redux")!
+        func offered(_ lifecycle: ModelLifecycle) -> [String] {
+            var model = base
+            model.lifecycle = lifecycle
+            return offeredLocalSTTModels(in: [model]).map(\.id)
+        }
+        XCTAssertEqual(offered(.superseded(by: parakeetV3ModelID)), [base.id])
+        XCTAssertEqual(offered(.deprecated(.archived(replacement: parakeetV3ModelID))), [])
+    }
+}
+
 final class LocalSTTReasonTests: XCTestCase {
 
     func testReasonNamesTheCase() {
