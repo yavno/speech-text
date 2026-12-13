@@ -265,9 +265,12 @@ unsigned image.
    when it is behind. Users are not blocked by a cask left behind — the app updates
    itself — but a new install from it starts on the older version.
 
-   The cask also states the oldest macOS, in `depends_on macos:`, and
-   `brew bump-cask-pr` leaves it alone: when a release raises the app's minimum, raise it
-   in the same pull request (`:sequoia` is macOS 15).
+   The cask also states the oldest macOS, in `depends_on macos:` (`:sequoia` is macOS 15),
+   which moves with the first release that raises the app's minimum. `brew bump-cask-pr`
+   raises it itself unless given `--no-audit`: it runs `brew audit --online --fix` on the
+   cask, which rewrites the line to the app's minimum. A pull request written by hand
+   changes it too, or the tap's *Audit* check (`brew audit --online --strict`) fails. Read
+   in the source of Homebrew 7.0.16 on 2026-12-13, not run against such a release.
 
 ## A signed build without a tag
 
