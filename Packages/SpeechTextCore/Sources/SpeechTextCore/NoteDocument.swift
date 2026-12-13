@@ -37,7 +37,7 @@ public struct CallNote: Equatable, Sendable {
     public var engineFinal: String?
     /// The audio's link (`NotePlaces.audioLink`).
     public var audio: String?
-    /// What each section the app writes now holds under its marker.
+    /// What each section the app writes now holds between its markers.
     public var sections: [NoteSection: String]
 
     public init(id: UUID, status: NoteStatus, app: String? = nil, title: String? = nil, started: NoteDate? = nil,
@@ -151,7 +151,7 @@ public enum NoteWriteRefusal: Error, Equatable {
 /// correction made in any editor is then the same as one made in the call window.
 public struct NoteReading: Sendable {
     public let frontMatter: FrontMatter
-    /// What each section the note has holds under its marker, blank lines at its ends left out.
+    /// What each section the note has holds between its markers, blank lines at its ends left out.
     public let sections: [NoteSection: String]
 
     public init(_ text: String) {
@@ -193,7 +193,8 @@ public struct NoteReading: Sendable {
 public enum NoteEdit {
     /// `block` added at the end of a section — a question and its answer, to Questions —
     /// with nothing already there rewritten. A section the note lacks is added in its place,
-    /// under a heading in `words`' language; one switched off is refused.
+    /// under a heading in `words`' language; one switched off is refused. Orphan markers are
+    /// left empty, as in any write.
     public static func appending(_ block: String, to section: NoteSection, in text: String, words: NoteWords,
                                  choices: NoteChoices) throws -> String {
         guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
@@ -204,15 +205,20 @@ public enum NoteEdit {
             return note.joined(matter: matter,
                                body: body.written([section: block], headings: words, words: words, newline: note.newline))
         }
-        let last = (found.marker + 1..<found.end).last { !isBlank(body.lines[$0]) } ?? found.marker
-        var out = body.lines[...last].joined()
-        if !out.hasLineEnd { out += note.newline }
-        out += note.newline + NoteBody.lines(of: NoteBody.safe(block), newline: note.newline)
-        if last + 1 < body.lines.count, !isBlank(body.lines[last + 1]) { out += note.newline }
-        return note.joined(matter: matter, body: out + body.lines[(last + 1)...].joined())
+        let stray = body.stray
+        let last = ((found.open + 1)..<found.close).last { !isBlank(body.lines[$0]) } ?? found.open
+        var out = ""
+        for index in body.lines.indices where !((last + 1)..<found.close).contains(index) {
+            let line = body.lines[index]
+            out += stray.contains(index) ? line[lineContent(line).endIndex...] : line
+            if index == last {
+                out += note.newline + NoteBody.lines(of: NoteBody.escapingMarkers(block), newline: note.newline) + note.newline
+            }
+        }
+        return note.joined(matter: matter, body: out)
     }
 
-    /// A section made again: what is under its marker replaced — ticked boxes and hand
+    /// A section made again: what is between its markers replaced — ticked boxes and hand
     /// corrections included, which the app says first — and its heading kept as it is. One
     /// switched off is refused.
     public static func replacing(_ section: NoteSection, with content: String, in text: String, words: NoteWords,
@@ -246,7 +252,7 @@ public enum NoteEdit {
             return note.joined(matter: matter, body: String(note.body))
         }
         var lines = body.lines.map(String.init)
-        for index in transcript.marker + 1..<transcript.end {
+        for index in transcript.open + 1..<transcript.close {
             let line = body.lines[index]
             guard let label = NoteLine.labelRange(in: lineContent(line)),
                   NoteLine(lineContent(line)).map({ NoteName.name(of: $0.speaker) }) == old else { continue }
@@ -313,157 +319,175 @@ struct NoteText {
     }
 }
 
-/// A note's body, with the app's sections found in it. A section begins at its heading — the
-/// line above its marker, blank lines between allowed — and runs to the next heading of its
-/// level or above, or the next marker. Text the user wants kept between two sections goes
-/// under a heading of its own; text without one, inside a section, is the app's while the
-/// note is not final.
+/// A note's body, with the app's sections found in it by their markers. A section is what
+/// lies between `<!-- speechtext:summary -->` and `<!-- /speechtext:summary -->`, with the
+/// heading line directly above the opening marker; everything else in the body is the user's.
+/// No Markdown is read to find them — no heading, fence or underline decides anything — and a
+/// marker counts when it is alone on its line, wherever that is.
+///
+/// A pair is an opening marker whose very next marker, among those of the sections this
+/// version knows, is its own closing one; the first such pair of a section is the section.
+/// Every other marker of a section — an opening with no closing, a closing with no opening,
+/// one of two openings, the markers of a second pair, a marker caught between another
+/// section's two — is an orphan. The text around an orphan is the user's. Any write of the
+/// body leaves every orphan's line empty, whatever its section: the lines around it keep their
+/// neighbours, so no line of the user's becomes the heading above an opening marker, and the
+/// markers left are pairs only, so no two strays can make a new pair around the user's text.
 struct NoteBody {
+    struct Marker: Equatable {
+        let section: NoteSection
+        let closes: Bool
+    }
+
     struct Located {
         let section: NoteSection
+        /// The heading line directly above the opening marker, when there is one.
         let heading: Int?
-        let marker: Int
-        /// The line after the section: a heading, a marker, or the body's end.
-        let end: Int
-        var start: Int { heading ?? marker }
+        let open: Int
+        let close: Int
+        var start: Int { heading ?? open }
     }
 
     let lines: [Substring]
-    /// The sections, in the order they stand. A marker repeated further down, or one this
-    /// version does not know, is left as it is and only ends the section above it.
+    /// The sections, in the order they stand.
     let located: [Located]
+    /// The lines of every marker that belongs to no pair, by section.
+    let orphans: [NoteSection: [Int]]
+
+    /// The lines a write leaves empty: every orphan, of every section.
+    var stray: Set<Int> { Set(orphans.values.joined()) }
 
     init(_ body: Substring) {
-        lines = physicalLines(body)
-        var headingLevel: [Int: Int] = [:]
-        var markers: [Int: String] = [:]
-        var fence: (character: Character, count: Int)?
-        for (index, line) in lines.enumerated() {
-            let content = lineContent(line)
-            let indent = content.prefix { $0 == " " }.count
-            let stripped = indent <= 3 ? content.dropFirst(indent) : ""
-            let run = stripped.prefix { $0 == "`" || $0 == "~" }
-            if let open = fence {
-                if run.count >= open.count, run.allSatisfy({ $0 == open.character }),
-                   stripped.dropFirst(run.count).allSatisfy(\.isWhitespace) {
-                    fence = nil
-                }
-                continue
-            }
-            if run.count >= 3, let character = run.first, run.allSatisfy({ $0 == character }) {
-                fence = (character, run.count)
-                continue
-            }
-            let hashes = stripped.prefix { $0 == "#" }.count
-            if (1...6).contains(hashes), stripped.dropFirst(hashes).first.map({ $0 == " " || $0 == "\t" }) ?? true {
-                headingLevel[index] = hashes
-            }
-            if let marker = Self.marker(content) { markers[index] = marker }
-        }
+        let lines = physicalLines(body)
+        self.lines = lines
+        let markers = lines.indices.compactMap { index in Self.marker(lineContent(lines[index])).map { (index, $0) } }
         var located: [Located] = []
-        var previousEnd = 0
-        for marker in markers.keys.sorted() {
-            guard let section = NoteSection(rawValue: markers[marker]!),
-                  !located.contains(where: { $0.section == section }), marker >= previousEnd else { continue }
-            var above = marker - 1
-            while above >= previousEnd, isBlank(lines[above]) { above -= 1 }
-            let heading = above >= previousEnd && headingLevel[above] != nil ? above : nil
-            let level = heading.flatMap { headingLevel[$0] } ?? 2
-            var end = marker + 1
-            while end < lines.count, markers[end] == nil, (headingLevel[end] ?? 7) > level { end += 1 }
-            located.append(Located(section: section, heading: heading, marker: marker, end: end))
-            previousEnd = end
+        var orphans: [NoteSection: [Int]] = [:]
+        var next = 0
+        while next < markers.count {
+            let (index, marker) = markers[next]
+            if !marker.closes, next + 1 < markers.count, markers[next + 1].1 == Marker(section: marker.section, closes: true),
+               !located.contains(where: { $0.section == marker.section }) {
+                let heading = index > 0 && Self.isHeading(lineContent(lines[index - 1])) ? index - 1 : nil
+                located.append(Located(section: marker.section, heading: heading, open: index, close: markers[next + 1].0))
+                next += 2
+            } else {
+                orphans[marker.section, default: []].append(index)
+                next += 1
+            }
         }
         self.located = located
+        self.orphans = orphans
     }
 
-    /// The id in a marker line, `<!-- speechtext:summary -->`.
-    static func marker(_ content: Substring) -> String? {
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("<!--"), trimmed.hasSuffix("-->") else { return nil }
-        let inner = trimmed.dropFirst(4).dropLast(3).trimmingCharacters(in: .whitespaces)
+    /// The marker a line is, alone on it but for spaces: `<!-- speechtext:summary -->` opens,
+    /// `<!-- /speechtext:summary -->` closes. A section this version does not know is no
+    /// section, and its markers are text.
+    static func marker(_ content: Substring) -> Marker? {
+        markerShape(content).flatMap { id, closes in NoteSection(rawValue: id).map { Marker(section: $0, closes: closes) } }
+    }
+
+    /// The id and the side of a marker-shaped line, whatever the id.
+    private static func markerShape(_ content: Substring) -> (id: String, closes: Bool)? {
+        let trimmed = content.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        guard trimmed.hasPrefix("<!--"), trimmed.hasSuffix("-->"), trimmed.count >= 7 else { return nil }
+        var inner = Substring(trimmed.dropFirst(4).dropLast(3).trimmingCharacters(in: CharacterSet(charactersIn: " \t")))
+        let closes = inner.hasPrefix("/")
+        if closes { inner = inner.dropFirst() }
         guard inner.hasPrefix("speechtext:") else { return nil }
         let id = inner.dropFirst("speechtext:".count)
-        return id.isEmpty || id.contains(where: \.isWhitespace) ? nil : String(id)
+        return id.isEmpty || id.contains(where: \.isWhitespace) ? nil : (String(id), closes)
     }
 
-    /// What a section holds under its marker, blank lines at its ends left out, with "\n" for
-    /// every line ending.
+    /// A heading line as the app writes one, `## Summary`: one to six `#` at the start, then a
+    /// space or nothing.
+    private static func isHeading(_ content: Substring) -> Bool {
+        let hashes = content.prefix { $0 == "#" }.count
+        return (1...6).contains(hashes) && (content.dropFirst(hashes).first.map { $0 == " " || $0 == "\t" } ?? true)
+    }
+
+    /// What a section holds between its markers, blank lines at its ends left out, with "\n"
+    /// for every line ending.
     func content(of section: Located) -> String {
-        let inside = lines[(section.marker + 1)..<section.end].map(lineContent)
+        let inside = lines[(section.open + 1)..<section.close].map(lineContent)
         guard let first = inside.firstIndex(where: { !$0.allSatisfy(\.isWhitespace) }),
               let last = inside.lastIndex(where: { !$0.allSatisfy(\.isWhitespace) }) else { return "" }
         return inside[first...last].joined(separator: "\n")
     }
 
-    /// The body with each section in `contents` written anew and the rest as it stands. A
-    /// section the body lacks goes after the nearest one before it in the note's order, or
-    /// before the nearest one after it, or at the end. With `headings`, every section written
-    /// gets its heading in their language; without, one keeps the heading it has.
+    /// The body with each section in `contents` written anew, every orphan's line left empty,
+    /// and every other line as it stands. A section the body has no pair for goes after the pair
+    /// of the nearest section before it in the note's order, or else before the pair of the
+    /// nearest one after it, or else at the end. With `headings`, every section written gets
+    /// its heading in their language; without, one keeps the heading it has, or has none.
     func written(_ contents: [NoteSection: String], headings: NoteWords?, words: NoteWords, newline: String) -> String {
         let order = NoteSection.allCases
         var before: [Int: [NoteSection]] = [:], after: [Int: [NoteSection]] = [:], atEnd: [NoteSection] = []
         for section in order where contents[section] != nil && !located.contains(where: { $0.section == section }) {
             let rank = order.firstIndex(of: section)!
-            if let anchor = located.last(where: { order.firstIndex(of: $0.section)! < rank }) {
-                after[anchor.marker, default: []].append(section)
-            } else if let anchor = located.first(where: { order.firstIndex(of: $0.section)! > rank }) {
-                before[anchor.marker, default: []].append(section)
+            if let anchor = located.filter({ order.firstIndex(of: $0.section)! < rank })
+                .max(by: { order.firstIndex(of: $0.section)! < order.firstIndex(of: $1.section)! }) {
+                after[anchor.close, default: []].append(section)
+            } else if let anchor = located.filter({ order.firstIndex(of: $0.section)! > rank })
+                .min(by: { order.firstIndex(of: $0.section)! < order.firstIndex(of: $1.section)! }) {
+                before[anchor.start, default: []].append(section)
             } else {
                 atEnd.append(section)
             }
         }
+        let stray = stray
 
-        enum Block {
-            case kept(String)
-            case written(String, inserted: Bool)
+        enum Piece {
+            case user(Substring)
+            case section(String, new: Bool)
         }
-        var blocks: [Block] = []
+        var pieces: [Piece] = []
         func write(_ section: NoteSection, over found: Located?) {
-            let heading: String
-            if headings == nil, let line = found?.heading {
-                heading = String(lines[line]) + (lines[line].hasLineEnd ? "" : newline)
-            } else {
-                heading = "## " + oneLine((headings ?? words).heading(section)) + newline
+            var text = ""
+            if let headings {
+                text = "## " + oneLine(headings.heading(section)) + newline
+            } else if let line = found?.heading {
+                text = lineContent(lines[line]) + newline
+            } else if found == nil {
+                text = "## " + oneLine(words.heading(section)) + newline
             }
-            var text = heading + section.marker + newline
-            let content = Self.safe(contents[section] ?? "")
-            if !content.isEmpty { text += newline + Self.lines(of: content, newline: newline) }
-            blocks.append(.written(text, inserted: found == nil))
+            text += section.marker + newline
+            let content = Self.escapingMarkers(contents[section] ?? "")
+            if !content.isEmpty { text += newline + Self.lines(of: content, newline: newline) + newline }
+            pieces.append(.section(text + section.closingMarker + newline, new: found == nil))
         }
-        var next = 0
-        for found in located {
-            blocks.append(.kept(lines[next..<found.start].joined()))
-            for section in before[found.marker] ?? [] { write(section, over: nil) }
-            if contents[found.section] != nil {
-                write(found.section, over: found)
+        var index = 0
+        while index < lines.count {
+            if let found = located.first(where: { $0.start == index }) {
+                for section in before[found.start] ?? [] { write(section, over: nil) }
+                if contents[found.section] != nil {
+                    write(found.section, over: found)
+                } else {
+                    pieces.append(.section(lines[found.start...found.close].joined(), new: false))
+                }
+                for section in after[found.close] ?? [] { write(section, over: nil) }
+                index = found.close + 1
             } else {
-                blocks.append(.kept(lines[found.start..<found.end].joined()))
+                pieces.append(.user(stray.contains(index) ? lines[index][lineContent(lines[index]).endIndex...] : lines[index]))
+                index += 1
             }
-            for section in after[found.marker] ?? [] { write(section, over: nil) }
-            next = found.end
         }
-        blocks.append(.kept(lines[next...].joined()))
         for section in atEnd { write(section, over: nil) }
 
+        // The user's lines go out as they came. A section that follows them starts on a line
+        // of its own; two sections side by side, one of them new, get a blank line between.
         var out = ""
-        var previousWritten = false
-        for block in blocks {
-            switch block {
-            case .kept(let text):
-                guard !text.isEmpty else { continue }
-                if previousWritten { out += newline }
+        var last: (isSection: Bool, new: Bool)?
+        for piece in pieces {
+            switch piece {
+            case .user(let line):
+                out += line
+                last = (false, false)
+            case .section(let text, let new):
+                if !out.isEmpty, !out.hasLineEnd { out += newline }
+                if let last, last.isSection, last.new || new { out += newline }
                 out += text
-                previousWritten = false
-            case .written(let text, let inserted):
-                if !out.isEmpty {
-                    if !out.hasLineEnd { out += newline }
-                    if previousWritten || (inserted && !(physicalLines(Substring(out)).last.map(isBlank) ?? true)) {
-                        out += newline
-                    }
-                }
-                out += text
-                previousWritten = true
+                last = (true, new)
             }
         }
         return out
@@ -474,35 +498,12 @@ struct NoteBody {
         physicalLines(Substring(text)).map { lineContent($0) + newline }.joined()
     }
 
-    /// A section's content made safer to find again: a heading of the section's level or
-    /// above that starts its line is moved one below it, a line that would read as a marker
-    /// is escaped, and a code fence left open is closed.
-    static func safe(_ content: String) -> String {
-        var out: [String] = []
-        var fence: (character: Character, count: Int)?
-        for line in physicalLines(Substring(content.trimmingCharacters(in: .newlines))).map(lineContent) {
-            let run = line.prefix { $0 == "`" || $0 == "~" }
-            if let open = fence {
-                if run.count >= open.count, run.allSatisfy({ $0 == open.character }) { fence = nil }
-                out.append(String(line))
-                continue
-            }
-            if run.count >= 3, let character = run.first, run.allSatisfy({ $0 == character }) {
-                fence = (character, run.count)
-                out.append(String(line))
-                continue
-            }
-            let hashes = line.prefix { $0 == "#" }.count
-            if (1...2).contains(hashes), line.dropFirst(hashes).first.map({ $0 == " " || $0 == "\t" }) ?? true {
-                out.append("###" + line.dropFirst(hashes))
-            } else if marker(line) != nil {
-                out.append("\\" + line)
-            } else {
-                out.append(String(line))
-            }
-        }
-        if let open = fence { out.append(String(repeating: open.character, count: open.count)) }
-        return out.joined(separator: "\n")
+    /// What the app writes into a section, its blank lines at the ends left out and every
+    /// line that has a marker's shape — whatever section it names — escaped with a backslash,
+    /// so that nothing in a summary a model wrote can open or close a section.
+    static func escapingMarkers(_ content: String) -> String {
+        physicalLines(Substring(content.trimmingCharacters(in: .newlines))).map(lineContent)
+            .map { markerShape($0) == nil ? String($0) : "\\" + $0 }.joined(separator: "\n")
     }
 }
 

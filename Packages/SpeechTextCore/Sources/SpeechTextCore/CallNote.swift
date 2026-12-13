@@ -33,9 +33,10 @@ public enum NoteAudio: String, CaseIterable, Codable, Sendable {
     case doNotKeep
 }
 
-/// A section the app writes into a note. Each is found by the marker on the line under its
-/// heading, which never changes language, so the heading above it is free to be in the
-/// call's language (decision 23).
+/// A section the app writes into a note. Each lies between a pair of markers that never
+/// change language, the opening one on the line under its heading, so the heading is free to
+/// be in the call's language (decision 23) and what the app owns ends where its own closing
+/// marker says.
 public enum NoteSection: String, CaseIterable, Sendable {
     case summary
     case actionItems = "action-items"
@@ -43,6 +44,7 @@ public enum NoteSection: String, CaseIterable, Sendable {
     case transcript
 
     public var marker: String { "<!-- speechtext:\(rawValue) -->" }
+    public var closingMarker: String { "<!-- /speechtext:\(rawValue) -->" }
 }
 
 /// Where a note is in its life (decision 22). While it is `recording` or `live` the call's
