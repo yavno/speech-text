@@ -162,6 +162,11 @@ public enum CallJournal {
     public static func replay(records: Data, trackBytes: [CallTrack: Int]) -> CallJournalReplay {
         var replay = CallJournalReplay()
         for track in CallTrack.allCases { replay.samples[track] = (trackBytes[track] ?? 0) / 2 }
+        // Lines by id, in the order first heard: a record is found in one step, not by a
+        // search through every line before it, which for an hour's call grew with its square.
+        var order: [UUID?] = []
+        var place: [UUID: Int] = [:]
+        var latest: [UUID: CallLine] = [:]
         var offset = records.startIndex
         reading: while let newline = records[offset...].firstIndex(of: 0x0A) {
             let decoded = decode(records[offset..<newline])
@@ -175,19 +180,21 @@ public enum CallJournal {
                 continue
             case .laterFormat(let format):
                 replay = CallJournalReplay(samples: replay.samples, recordBytes: replay.recordBytes, laterFormat: format)
+                (order, place, latest) = ([], [:], [:])
                 break reading
             }
             switch record {
             case .start(let start):
                 if replay.start == nil { replay.start = start }
             case .line(let line):
-                if let index = replay.lines.firstIndex(where: { $0.id == line.id }) {
-                    replay.lines[index] = line
-                } else {
-                    replay.lines.append(line)
+                if place[line.id] == nil {
+                    place[line.id] = order.count
+                    order.append(line.id)
                 }
+                latest[line.id] = line
             case .lineRemoved(let id):
-                replay.lines.removeAll { $0.id == id }
+                if let index = place.removeValue(forKey: id) { order[index] = nil }
+                latest[id] = nil
             case .speakerNamed(let speaker, let name):
                 replay.speakerNames[speaker] = name
             case .mark(let mark):
@@ -199,6 +206,7 @@ public enum CallJournal {
                 break reading
             }
         }
+        replay.lines = order.compactMap { $0.flatMap { latest[$0] } }
         return replay
     }
 
@@ -222,12 +230,16 @@ public enum CallJournal {
     }
 
     static func decode(_ line: Data) -> Decoded {
+        if let record = try? decoder.decode(Envelope.self, from: line).record {
+            if case .start(let start) = record, start.format > CallJournalStart.currentFormat { return .laterFormat(start.format) }
+            return .record(record)
+        }
+        // A later format's start may not have this one's shape; its format number it has.
         if let start = try? decoder.decode(StartFormat.self, from: line), start.kind == "start",
            let format = start.start?.format, format > CallJournalStart.currentFormat {
             return .laterFormat(format)
         }
-        guard let record = try? decoder.decode(Envelope.self, from: line).record else { return .unreadable }
-        return .record(record)
+        return .unreadable
     }
 
     private static let encoder: JSONEncoder = {

@@ -178,6 +178,32 @@ final class CallJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: CallJournal.recordsURL(in: directory)), data)
     }
 
+    /// A replay takes time in step with its records, not with their square: ten thousand lines,
+    /// each changed once, some removed and one heard again, read back in order in well under
+    /// the time a search through every line before each record took (1.6 s for 3,000 lines).
+    func testAReplayGrowsWithItsRecordsNotTheirSquare() throws {
+        var data = try encoded([.start(start)])
+        var lines: [CallLine] = []
+        for index in 0..<10_000 {
+            let line = CallLine(track: index % 2 == 0 ? .microphone : .call, speaker: index % 3, start: Double(index),
+                                end: Double(index) + 1, text: "line \(index)")
+            lines.append(line)
+            data.append(try CallJournal.encode(.line(line)))
+        }
+        for index in stride(from: lines.count - 1, through: 0, by: -1) {
+            lines[index].text += ", changed"
+            data.append(try CallJournal.encode(.line(lines[index])))
+        }
+        for index in [0, 5_000, 9_999] { data.append(try CallJournal.encode(.lineRemoved(lines[index].id))) }
+        data.append(try CallJournal.encode(.line(lines[5_000])))
+        let started = Date()
+        let replay = CallJournal.replay(records: data, trackBytes: [:])
+        let took = Date().timeIntervalSince(started)
+        print("CallJournalTests: replayed \(data.count) bytes of records in \(took) s")
+        XCTAssertEqual(replay.lines, Array(lines[1..<5_000]) + Array(lines[5_001..<9_999]) + [lines[5_000]])
+        XCTAssertLessThan(took, 10)
+    }
+
     /// A record is one line whatever its text holds: its strings carry their line feeds escaped.
     func testARecordIsOneLine() throws {
         let record = try CallJournal.encode(.line(mine))
