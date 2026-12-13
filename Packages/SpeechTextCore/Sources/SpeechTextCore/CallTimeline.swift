@@ -32,16 +32,13 @@ public struct CallTimeline: Equatable, Sendable {
     /// a first guess: the drift between the tap and the microphone is measured in stage 0.
     static let tolerance = CallJournal.sampleRate / 100
 
-    /// How far, in seconds, a buffer may land ahead of where either track has reached, or
-    /// behind where its own track ends, and still be believed. A time further off than that
-    /// is a clock read wrong, not a gap: the buffer is written straight on, so that one bad
-    /// time costs no audio after it. A real gap on one track is measured against the other,
-    /// which goes on being written meanwhile (the microphone delivers all the time; a call app
-    /// that plays nothing delivers nothing), so it is never that far ahead; only a stretch
-    /// with neither track would be, and the spec rebuilds a stalled capture after 3 s. 60 s,
-    /// far beyond a device change or a rebuild, is a first guess; stage 0 logs every buffer's
-    /// time and is where it is measured.
-    static let largestJump: TimeInterval = 60
+    /// How far past where either track has reached the end of the recording may fall and
+    /// still be believed. The end's time is the app's own, read at the stop, but past every
+    /// buffer it means both tracks delivered nothing for that long — no buffers at all, which
+    /// is not a quiet call: the microphone delivers all the time, and the spec rebuilds a
+    /// capture that stalls for 3 s. Ten minutes is the spec's backstop for a call with both
+    /// tracks quiet, taken as a first guess for one with both tracks gone.
+    static let latestEnd: TimeInterval = 10 * 60
 
     /// The furthest a time is counted in samples, so that no host time, however wrong, traps
     /// on the way: 68 years.
@@ -59,6 +56,8 @@ public struct CallTimeline: Equatable, Sendable {
     private var endedAt: TimeInterval?
     /// How many samples each track's file holds.
     public private(set) var written: [CallTrack: Int] = [:]
+    /// Where a track's next buffer would land if the jump its last buffer made were true.
+    private var jumps: [CallTrack: Int] = [:]
 
     public init(start: TimeInterval) {
         self.start = start
@@ -102,18 +101,28 @@ public struct CallTimeline: Equatable, Sendable {
 
     /// What to write to `track`'s file for a buffer of `frameCount` samples whose first one
     /// was captured at `hostTime`. A part that falls in a pause, before the start or after
-    /// the end is left out. A time further off than `largestJump` is not believed, and the
-    /// buffer is written straight on.
+    /// the end is left out.
+    ///
+    /// A buffer that lands further from where its track ends than `tolerance` has jumped, and
+    /// a jump is not believed on its own word: the buffer is written straight on, and the jump
+    /// is remembered. If the next buffer lands where the jump said it would, the jump was true
+    /// — a stretch with no buffers, or one covered twice — and the next buffer is placed by it:
+    /// the silence goes in before it, or what was covered is left out of it. If the next
+    /// buffer carries on from where the track ends, the jump was a clock read wrong, and is
+    /// forgotten. So one wrong time costs neither the audio after it nor the silence after it;
+    /// a true gap puts its first buffer one buffer early, ahead of its silence.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int) -> [TimelineWrite] {
-        guard frameCount > 0, hostTime.isFinite else { return [] }
+        guard frameCount > 0, hostTime.isFinite, endedAt == nil else { return [] }
         let rate = Double(CallJournal.sampleRate)
         var end = written[track] ?? 0
-        let jump = Self.frames(Self.largestJump), at = frame(at: hostTime)
-        if at > max(end, written.values.max() ?? 0) + jump || at < end - jump || hostTime < start - Self.largestJump {
-            guard pausedAt == nil, endedAt == nil else { return [] }
+        let claimed = hostTime < start ? Self.frames(hostTime - start) : frame(at: hostTime)
+        if abs(claimed - end) > Self.tolerance, jumps[track].map({ abs(claimed - $0) > Self.tolerance }) ?? true {
+            guard pausedAt == nil else { return [] }
+            jumps[track] = claimed + frameCount
             written[track] = end + frameCount
             return [.frames(0..<frameCount)]
         }
+        jumps[track] = nil
         var writes: [TimelineWrite] = []
         for span in recordedSpans() {
             let from = max(span.from, hostTime), to = min(span.to, hostTime + Double(frameCount) / rate)
@@ -137,12 +146,12 @@ public struct CallTimeline: Equatable, Sendable {
 
     /// Ends the recording. Returns the silence each track is owed so that both end at once:
     /// at the end's place, or where the longer one already ends. An end further than
-    /// `largestJump` past where either track reached is not believed: they end there.
+    /// `latestEnd` past where either track reached is not believed: they end there.
     public mutating func end(at hostTime: TimeInterval) -> [CallTrack: Int] {
         guard endedAt == nil else { return [:] }
         endedAt = max(pausedAt ?? (hostTime.isFinite ? hostTime : start), start)
         let reached = written.values.max() ?? 0, at = frame(at: endedAt!)
-        let last = at > reached + Self.frames(Self.largestJump) ? reached : max(at, reached)
+        let last = at > reached + Self.frames(Self.latestEnd) ? reached : max(at, reached)
         var owed: [CallTrack: Int] = [:]
         for track in CallTrack.allCases {
             owed[track] = last - (written[track] ?? 0)
