@@ -1415,6 +1415,23 @@ final class SelectionEditTests: XCTestCase {
                        "У файлі `.env` додано `API_TOKEN`.\n\nДокументація: https://docs.example.com/introduction")
     }
 
+    /// Slack's composer shows a link typed without a scheme as typed, and its ⌘X copies it
+    /// with one (2026-12-14: a 424-character read against a 453-character cut, three links).
+    /// Its AX offsets also ended three characters short of its value there, so the read
+    /// lost its last ones: a confirmed selection's shift.
+    func testACutOfLinksWithTheirSchemeMatchesTheirText() {
+        let read = "Переглянь обидві версії:\nexample.com/page?variant=v1\nexample.com/page?variant=v2"
+        let cut = "Переглянь обидві версії:\n\nhttps://example.com/page?variant=v1\nhttps://example.com/page?variant=v2"
+        XCTAssertTrue(SelectionEdit.cutMatches(cut, selection: read))
+        XCTAssertTrue(SelectionEdit.cutMatches(cut, selection: String(read.dropLast(3)), selectionConfirmed: true))
+        XCTAssertFalse(SelectionEdit.cutMatches(cut, selection: String(read.dropLast(3))))
+        XCTAssertTrue(SelectionEdit.cutMatches("see HTTP://example.com", selection: "see example.com"))
+        // The rest of the address still has to be the same.
+        XCTAssertFalse(SelectionEdit.cutMatches("https://example.org/page", selection: "example.com/page"))
+        // The rewrite starts from what was cut, the full addresses.
+        XCTAssertEqual(SelectionEdit.cutSource(cut), cut)
+    }
+
     /// Chromium's AX value keeps a space that ends a paragraph and its offsets skip it, so
     /// the words read are the selection shifted by one (T3 Code, 2026-10-06: 128 read,
     /// 129 cut). A selection the field confirmed just before the ⌘X is the user's own, and

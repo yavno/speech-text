@@ -288,7 +288,10 @@ public enum SelectionEdit {
     /// a Tier A selection is recorded trimmed to its words. Markup and whitespace aside
     /// too: an editor that renders Markdown (T3 Code's composer) reports the rendered text
     /// through AX — no backticks, one newline between paragraphs — while its ⌘X copies the
-    /// source, and the two are the same selection.
+    /// source, and the two are the same selection. A link's scheme aside as well: Slack's
+    /// composer shows a link typed without one as typed (`example.com/page`) while its ⌘X
+    /// copies the address it made of it (`https://example.com/page`) — three such links
+    /// made a select-all edit stop at "Couldn't confirm the selection" (2026-12-14).
     ///
     /// `selectionConfirmed` is a Tier A cut whose range the field itself confirmed as its
     /// selection just before the ⌘X: the cut is then the user's selection by construction,
@@ -335,7 +338,8 @@ public enum SelectionEdit {
     private static let markupCharacters = CharacterSet(charactersIn: "`*_~#>")
 
     private static func markupInsensitive(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter {
+        let text = text.replacingOccurrences(of: "https?://", with: "", options: [.regularExpression, .caseInsensitive])
+        return String(String.UnicodeScalarView(text.unicodeScalars.filter {
             !markupCharacters.contains($0) && !CharacterSet.whitespacesAndNewlines.contains($0)
         }))
     }
