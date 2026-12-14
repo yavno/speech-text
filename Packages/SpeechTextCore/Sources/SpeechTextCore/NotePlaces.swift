@@ -27,6 +27,9 @@ public struct NotePlaces: Equatable, Sendable {
     /// The audio, when it is kept in the notes folder; nil when it is deleted once the note is
     /// final, or not kept at all, since then it never goes there.
     public var audio: String?
+    /// The audio's path from the note's own folder — what a Markdown link to it says — made
+    /// from the same name as the file.
+    public var audioFromNote: String?
 
     public var note: String { Self.join(folder, name + ".md") }
 
@@ -45,16 +48,17 @@ public struct NotePlaces: Equatable, Sendable {
         var count = 1
         repeat {
             name = candidate
-            audio = Self.audio(choices.audio, folder: folder, name: candidate)
+            audioFromNote = Self.audio(choices.audio, name: candidate)
+            audio = audioFromNote.map { Self.join(folder, $0) }
             count += 1
             candidate = "\(base) \(count)"
         } while isTaken(note) || audio.map(isTaken) == true
     }
 
-    private static func audio(_ choice: NoteAudio, folder: String, name: String) -> String? {
+    private static func audio(_ choice: NoteAudio, name: String) -> String? {
         switch choice {
-        case .besideNote: join(folder, name + ".m4a")
-        case .attachmentsFolder: join(folder, attachmentsFolder, name + ".m4a")
+        case .besideNote: name + ".m4a"
+        case .attachmentsFolder: join(attachmentsFolder, name + ".m4a")
         case .deleteWhenFinal, .doNotKeep: nil
         }
     }
@@ -80,8 +84,7 @@ public struct NotePlaces: Equatable, Sendable {
             if reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") {
                 name = cleaned("\(date) \(time) \(name)")
             }
-            while name.decomposedStringWithCanonicalMapping.utf8.count > maxNameBytes { name.removeLast() }
-            return trimmed(name)
+            return trimmed(cut(name))
         }
         let title = title.map(cleaned) ?? ""
         var name = named(title)
@@ -114,13 +117,34 @@ public struct NotePlaces: Equatable, Sendable {
     /// mark at the start would cling to whatever stands before the name — the `/` of its
     /// folder, the `[[` of a link — so it goes too.
     private static func trimmed(_ name: String) -> String {
-        var scalars = Array(name.unicodeScalars)
-        let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
-        while let first = scalars.first, first == " " || first == "." || marks.contains(first.properties.generalCategory) {
-            scalars.removeFirst()
+        let scalars = Array(name.unicodeScalars)
+        var start = scalars.startIndex
+        while start < scalars.endIndex, scalars[start] == " " || scalars[start] == "." || joinsSlash(scalars[start]) { start += 1 }
+        var end = scalars.endIndex
+        while end > start, scalars[end - 1] == " " || scalars[end - 1] == "." { end -= 1 }
+        return String(String.UnicodeScalarView(scalars[start..<end]))
+    }
+
+    /// Whether a scalar would make one character with a `/` before it — a combining mark, an
+    /// emoji modifier, a joiner — as Swift's own grapheme rules say.
+    private static func joinsSlash(_ scalar: Unicode.Scalar) -> Bool {
+        var pair = String.UnicodeScalarView()
+        pair.append("/")
+        pair.append(scalar)
+        return String(pair).count == 1
+    }
+
+    /// The longest start of a name whose decomposed form fits `maxNameBytes`, cut at a whole
+    /// character, each character's size counted once.
+    private static func cut(_ name: String) -> String {
+        var bytes = 0
+        var kept = ""
+        for character in name {
+            bytes += String(character).decomposedStringWithCanonicalMapping.utf8.count
+            guard bytes <= maxNameBytes else { break }
+            kept.append(character)
         }
-        while let last = scalars.last, last == " " || last == "." { scalars.removeLast() }
-        return String(String.UnicodeScalarView(scalars))
+        return kept
     }
 
     // MARK: The audio's link
@@ -136,7 +160,7 @@ public struct NotePlaces: Equatable, Sendable {
     public func audioLink(style: NoteStyle) -> AudioLink? {
         guard let audio else { return nil }
         let file = name + ".m4a"
-        let relative = folder.isEmpty ? audio : String(audio.dropFirst(folder.count + 1))
+        let relative = audioFromNote ?? audio
         switch style {
         case .obsidian:
             // Obsidian finds a file by its name wherever it is in the vault.

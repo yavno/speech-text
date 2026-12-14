@@ -163,6 +163,44 @@ final class NotePlacesTests: XCTestCase {
         XCTAssertNil(places(NoteChoices(style: .obsidian, audio: .doNotKeep)).audioLink(style: .obsidian))
     }
 
+    /// The audio's file and its link come from one value, whatever the name begins with:
+    /// a skin tone, a mark or a joiner at the start would cling to the `/` before it, so it
+    /// is not kept, and the path and the link name the same file.
+    func testTheAudiosFileAndLinkAreOneName() {
+        let titleOnly = { (layout: NoteLayout, audio: NoteAudio) in
+            NoteChoices(style: .markdown, layout: layout, fileNamePattern: "{title}", audio: audio)
+        }
+        let tone = places(titleOnly(.byYear, .besideNote), title: "\u{1F3FB}hi")
+        XCTAssertEqual(tone.name, "hi")
+        XCTAssertEqual(tone.audio, "2026/hi.m4a")
+        XCTAssertEqual(tone.audioLink(style: .markdown), NotePlaces.AudioLink(frontMatter: "hi.m4a", body: "[hi.m4a](hi.m4a)"))
+        for title in ["\u{1F3FB}hi", "\u{0301}é", "\u{200D}x", "\u{FE0F}y", "\u{093F}z", ". \u{0327}w"] {
+            for layout in NoteLayout.allCases {
+                for audio in [NoteAudio.besideNote, .attachmentsFolder] {
+                    let place = places(titleOnly(layout, audio), title: title)
+                    XCTAssertEqual(("/" + place.name).count, place.name.count + 1, title)
+                    let fromNote = place.audioFromNote
+                    XCTAssertEqual(fromNote.map { $0.hasSuffix(place.name + ".m4a") }, true, title)
+                    XCTAssertEqual(place.audio, [place.folder, fromNote ?? ""].filter { !$0.isEmpty }.joined(separator: "/"), title)
+                    for style in NoteStyle.allCases where style != .obsidian {
+                        XCTAssertEqual(place.audioLink(style: style)?.frontMatter, fromNote, title)
+                    }
+                    XCTAssertEqual(place.audioLink(style: .obsidian)?.frontMatter, "[[\(place.name).m4a]]", title)
+                }
+            }
+        }
+    }
+
+    /// A name costs time in proportion to the title: a title of a hundred thousand marks,
+    /// dots or letters is named in one pass, not one pass a character.
+    func testALongTitleIsNamedInOnePass() {
+        let titleOnly = NoteChoices(style: .obsidian, fileNamePattern: "{title}")
+        XCTAssertEqual(places(titleOnly, title: String(repeating: "\u{0301}", count: 100_000) + "Plan").name, "Plan")
+        XCTAssertEqual(places(titleOnly, title: String(repeating: ". ", count: 100_000) + "Plan").name, "Plan")
+        XCTAssertEqual(places(titleOnly, title: "Plan" + String(repeating: " .", count: 100_000)).name, "Plan")
+        XCTAssertEqual(places(titleOnly, title: String(repeating: "я", count: 100_000)).name, String(repeating: "я", count: 120))
+    }
+
     /// Obsidian when the folder or one above it holds `.obsidian/`, Markdown otherwise.
     func testTheDefaultStyleFollowsAVault() {
         let vault = URL(fileURLWithPath: "/Users/someone/Vault")
