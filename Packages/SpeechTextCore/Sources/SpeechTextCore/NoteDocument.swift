@@ -110,12 +110,12 @@ public struct CallNote: Equatable, Sendable {
         set("engine_final", engineFinal.map(FrontMatter.Value.text))
         set("audio", audio.map(FrontMatter.Value.text))
         set("status", .text(status.rawValue))
-        // The user's tags are theirs: the app only sees that `call` is among them.
-        switch matter["tags"] {
-        case .list(let tags) where !tags.contains("call"): set("tags", .list(tags + ["call"]))
-        case .text(let tag) where tag != "call": set("tags", .list((tag.isEmpty ? [] : [tag]) + ["call"]))
-        case nil: set("tags", .list(["call"]))
-        default: break
+        // The user's tags are theirs: the app adds `call` to a list it reads, gives a note
+        // with none — no key, nothing, or null — `[call]`, and leaves any other value as it is.
+        if !matter.keys.contains("tags") || matter.holdsNothing("tags") {
+            set("tags", .list(["call"]))
+        } else if case .list(let tags)? = matter["tags"], !tags.contains("call") {
+            set("tags", .list(tags + ["call"]))
         }
 
         let body = NoteBody(text.body).written(sections.filter { choices.sections.contains($0.key) },
@@ -314,7 +314,7 @@ struct NoteText {
     /// a note has it, holding nothing a note's front matter cannot hold, its `schema` there and
     /// exactly this version's, its id the call's.
     func callMatter(for id: UUID) throws -> FrontMatter {
-        guard let matter = frontMatter?.matter, matter.isCertain(owning: CallNote.keys) else {
+        guard let matter = frontMatter?.matter, matter.isCertain(owning: CallNote.keys, leaving: ["tags"]) else {
             throw NoteWriteRefusal.notACallNote
         }
         let schema = matter.text("schema"), found = matter.text("id").flatMap(UUID.init(uuidString:))

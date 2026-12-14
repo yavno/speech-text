@@ -66,16 +66,28 @@ public struct FrontMatter: Equatable, Sendable {
 
     /// Whether this is front matter beyond doubt: every line a key, a line a key runs on to,
     /// or a blank one; no key of `owned` twice, and each that is there readable, so that
-    /// writing it loses nothing. A heading, a comment, a marker or a sentence is none of these
+    /// writing it loses nothing — but for those in `left`, which a write leaves as they are
+    /// when it cannot read them. A heading, a comment, a marker or a sentence is none of these
     /// — which is what a deleted closing `---` leaves between the opening one and a later rule
     /// in the note's body, a rule that would otherwise be taken for the front matter's end.
     /// A key of the user's may be there twice: it is theirs, and only kept.
-    func isCertain(owning owned: [String]) -> Bool {
+    func isCertain(owning owned: [String], leaving left: Set<String> = []) -> Bool {
         guard items.allSatisfy({ $0.key != nil || isBlank(Substring($0.raw)) }) else { return false }
         return owned.allSatisfy { key in
             let count = keys.lazy.filter { $0 == key }.count
-            return count == 0 || (count == 1 && self[key] != nil)
+            return count == 0 || (count == 1 && (left.contains(key) || self[key] != nil))
         }
+    }
+
+    /// Whether `key` holds YAML's null or nothing: no value, only a comment, an empty string,
+    /// or `null`, `Null`, `NULL` or `~` unquoted — a quoted `"null"` is the word.
+    func holdsNothing(_ key: String) -> Bool {
+        guard let raw = items.first(where: { $0.key == key })?.raw, case .text(let text)? = Self.value(of: raw),
+              let line = physicalLines(Substring(raw)).first,
+              let (_, after) = Self.keyAndValue(Self.scalars(lineContent(line))) else { return false }
+        let written = Self.trimmed(after)
+        guard let first = written.first, first != "#", !text.isEmpty else { return true }
+        return first != "\"" && first != "'" && ["null", "Null", "NULL", "~"].contains(text)
     }
 
     var raw: String { items.map(\.raw).joined() }
@@ -169,7 +181,9 @@ public struct FrontMatter: Equatable, Sendable {
     private static func value(of raw: String) -> Value? {
         let lines = physicalLines(Substring(raw)).map { scalars(lineContent($0)) }
         guard let first = lines.first, let (_, after) = keyAndValue(first) else { return nil }
-        let rest = trimmed(after)
+        var rest = trimmed(after)
+        // A comment where the value would be leaves no value, as YAML reads it.
+        if rest.first == "#" { rest = rest[rest.endIndex...] }
         let more = lines.dropFirst().filter { !trimmed($0).isEmpty }
         if rest.isEmpty {
             if more.isEmpty { return .text("") }
@@ -309,20 +323,35 @@ public struct FrontMatter: Equatable, Sendable {
         if first.properties.isWhitespace || last.properties.isWhitespace || last == ":" || joins(first) { return true }
         if "-?:,[]{}#&*!|>'\"%@`".unicodeScalars.contains(first) { return true }
         for (a, b) in zip(scalars, scalars.dropFirst()) where (a == ":" && isSpace(b)) || (isSpace(a) && b == "#") { return true }
-        if inList, scalars.contains(where: { ",[]{}".unicodeScalars.contains($0) }) { return true }
-        if scalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
-            || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
+        // In a list in brackets a YAML 1.1 reader also ends a word at `:` and `?`.
+        if inList, scalars.contains(where: { ",[]{}:?".unicodeScalars.contains($0) }) { return true }
+        if scalars.contains(where: { !isPrintable($0) || $0.properties.generalCategory == .control
+            || $0.properties.generalCategory == .format || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
             return true
         }
         let lower = text.lowercased()
-        if ["true", "false", "yes", "no", "on", "off", "y", "n", "null", "~", ".nan", ".inf", "-.inf", "+.inf"].contains(lower) {
+        let words = ["true", "false", "yes", "no", "on", "off", "y", "n", "null", "~", ".nan", ".inf", "-.inf", "+.inf", "=", "<<"]
+        if words.contains(lower) || Double(text) != nil { return true }
+        // What YAML 1.1 reads as a number, a date or a time: "1_000", "0b101", "0x1F", "017",
+        // "1:20", "2026-11-25", "14:02". A value that only looks like one is quoted as well,
+        // which changes nothing it says.
+        let unsigned = "+-".unicodeScalars.contains(first) ? scalars.dropFirst() : scalars[...]
+        let numberLike = "0123456789abcdefABCDEFxXoO_:.+-TtZz ".unicodeScalars
+        if let lead = unsigned.first, ("0"..."9").contains(lead) || lead == ".",
+           unsigned.allSatisfy({ numberLike.contains($0) }) {
             return true
         }
-        if Double(text) != nil || text.hasPrefix("0x") || text.hasPrefix("0o") { return true }
-        // A date or a time is read as one: "2026-11-25", "14:02".
-        let dateLike = "0123456789-:.TtZz+ ".unicodeScalars
-        if ("0"..."9").contains(first), scalars.allSatisfy({ dateLike.contains($0) }) { return true }
         return false
+    }
+
+    /// Whether YAML lets a scalar stand in a file at all (YAML 1.2, 5.1, `c-printable`): a
+    /// strict reader refuses the whole front matter over one that is not, such as a C1 control
+    /// or U+FFFE, so each is written escaped inside double quotes.
+    static func isPrintable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09, 0x0A, 0x0D, 0x20...0x7E, 0x85, 0xA0...0xD7FF, 0xE000...0xFFFD, 0x10000...0x10FFFF: true
+        default: false
+        }
     }
 
     /// A scalar that joins the one before it into one character.
@@ -343,10 +372,12 @@ public struct FrontMatter: Equatable, Sendable {
             case "\r": out += "\\r"
             case "\u{85}", "\u{2028}", "\u{2029}", "\u{FEFF}": out += String(format: "\\u%04X", scalar.value)
             default:
-                if scalar.value < 0x20 || scalar.value == 0x7F {
+                if isPrintable(scalar) {
+                    out.unicodeScalars.append(scalar)
+                } else if scalar.value <= 0xFF {
                     out += String(format: "\\x%02X", scalar.value)
                 } else {
-                    out.unicodeScalars.append(scalar)
+                    out += String(format: "\\u%04X", scalar.value)
                 }
             }
         }

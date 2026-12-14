@@ -189,14 +189,20 @@ final class NoteFrontMatterTests: XCTestCase {
     func testQuotesWhatWouldReadAsSomethingElse() {
         for text in ["", " lead", "trail ", "true", "No", "null", "~", "1.5", "42", "2026-11-25", "14:02", "a: b", "#tag",
                      "x #y", "[x]", "{x}", "- x", "'q'", "\"q\"", "*ref", "&anchor", "!tag", "|", ">", "@at", "`tick`",
-                     "line\nbreak", "end:"] {
+                     "line\nbreak", "end:", "1_000", "0b101", "0o17", "017", "+1", ".5", "1e3", "1:20", "=", "<<", "a\u{92}b",
+                     "\u{FFFE}", "x\u{FFFF}"] {
             XCTAssertTrue(FrontMatter.needsQuotes(text, inList: false), text)
         }
-        for text in ["Weekly sync", "Zoom", "groq/whisper-large-v3-turbo", "uk", "Оксана", "call", "Speaker 2", "it's"] {
+        for text in ["Weekly sync", "Zoom", "groq/whisper-large-v3-turbo", "uk", "Оксана", "call", "Speaker 2", "it's",
+                     "2026 planning", "a=b"] {
             XCTAssertFalse(FrontMatter.needsQuotes(text, inList: false), text)
         }
         XCTAssertTrue(FrontMatter.needsQuotes("a, b", inList: true))
         XCTAssertFalse(FrontMatter.needsQuotes("a, b", inList: false))
+        for text in ["a?b", "a:b", ".?/>"] {
+            XCTAssertTrue(FrontMatter.needsQuotes(text, inList: true), text)
+            XCTAssertFalse(FrontMatter.needsQuotes(text, inList: false), text)
+        }
     }
 
     func testAnyTextReadsBackAsItWasWritten() {
@@ -238,6 +244,24 @@ final class NoteFrontMatterTests: XCTestCase {
         XCTAssertEqual(block.text("Meeting: owner"), "Oksana")
         XCTAssertTrue(block.isCertain(owning: CallNote.keys))
         XCTAssertFalse(matter("\"Meeting: goal\"x: ship\n").isCertain(owning: CallNote.keys))
+    }
+
+    /// A character a strict YAML reader refuses in a file — a C0 or C1 control, U+FFFE,
+    /// U+FFFF — is written escaped, so the front matter holds only what YAML allows, and reads
+    /// back as it was.
+    func testWhatAStrictReaderRefusesIsWrittenEscaped() {
+        var refused = (0x00...0x1F).map { $0 } + [0x7F] + (0x80...0x9F).map { $0 } + [0xFFFE, 0xFFFF]
+        refused.removeAll { [0x09, 0x0A, 0x0D, 0x85].contains($0) }
+        for value in refused {
+            let text = "a" + String(Unicode.Scalar(UInt32(value))!) + "b"
+            for line in [FrontMatter.line("title", .text(text), quoting: .whenNeeded, newline: "\n"),
+                         FrontMatter.line("participants", .list([text, "c"]), quoting: .always, newline: "\n")] {
+                XCTAssertTrue(line.unicodeScalars.allSatisfy(NoteFrontMatterRandomTests.allowedInYAML), String(value, radix: 16))
+            }
+            XCTAssertEqual(matter(FrontMatter.line("title", .text(text), quoting: .whenNeeded, newline: "\n")).text("title"), text)
+        }
+        XCTAssertEqual(FrontMatter.line("k", .text("a\u{92}b"), quoting: .whenNeeded, newline: "\n"), "k: \"a\\x92b\"\n")
+        XCTAssertEqual(FrontMatter.line("k", .text("\u{FFFE}"), quoting: .whenNeeded, newline: "\n"), "k: \"\\uFFFE\"\n")
     }
 
     /// Obsidian's Properties write a list one item a line once the user edits it there.
@@ -310,12 +334,23 @@ final class NoteFrontMatterRandomTests: XCTestCase {
             + "\u{FE0E}\u{FE0F}\u{E0100}"
             + "\u{1F3FB}\u{1F3FF}\u{1F469}\u{1F44D}\u{1F1FA}\u{1F1E6}\u{2764}"
             + "\u{A0}\u{2003}\u{3000}"
-            + "яéهجلسه中𝒜\u{E000}\u{FFFD}\u{FFFF}"
+            + "яéهجلسه中𝒜\u{E000}\u{FFFD}\u{FFFE}\u{FFFF}"
+            + "\u{80}\u{92}\u{9F}"
         return Array(text.unicodeScalars)
     }()
 
     private static let words = ["true", "No", "null", "~", "1.5", "42", "0x1F", "2026-11-25", "14:02", "- x", "a: b", "x #y",
-                                "[[Oksana]]", "live", "call", "<!-- speechtext:summary -->", "---", "..."]
+                                "[[Oksana]]", "live", "call", "<!-- speechtext:summary -->", "---", "...", "=", "<<", "0b101",
+                                "1_000", "1:20", "017", "y", "Off", ".NaN"]
+
+    /// What YAML lets stand in a file (YAML 1.2, 5.1, `c-printable`), written out here rather
+    /// than asked of the writer: a strict reader refuses the whole front matter over one
+    /// character outside it.
+    static func allowedInYAML(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return value == 0x09 || value == 0x0A || value == 0x0D || (0x20...0x7E).contains(value) || value == 0x85
+            || (0xA0...0xD7FF).contains(value) || (0xE000...0xFFFD).contains(value) || (0x10000...0x10FFFF).contains(value)
+    }
 
     private func text(_ random: inout Seeded) -> String {
         if random.below(8) == 0 { return Self.words[random.below(Self.words.count)] }
@@ -356,6 +391,9 @@ final class NoteFrontMatterRandomTests: XCTestCase {
                 let first = call(&random)
                 let written = try first.written(over: nil, words: words, choices: choices)
                 assertReadsBack(first, from: written, context)
+                // A strict reader takes the front matter: nothing in it that YAML refuses.
+                let frontMatter = written.components(separatedBy: "\n---\n").first ?? written
+                XCTAssertTrue(frontMatter.unicodeScalars.allSatisfy(Self.allowedInYAML), context)
                 XCTAssertEqual(try first.written(over: written, words: words, choices: choices), written, context)
                 let second = call(&random)
                 let again = try second.written(over: written, words: words, choices: choices)
@@ -1052,6 +1090,25 @@ final class NoteWriteTests: XCTestCase {
         let written = try call.written(over: nil, words: NoteExample.english, choices: NoteChoices(style: .obsidian))
         XCTAssertEqual(NoteReading(written).sections[.summary], "Text")
         XCTAssertLessThan(written.utf8.count, 1_000)
+    }
+
+    /// The user's tags: `call` is added to a list the app reads; a note with no tags, or with
+    /// nothing, null or only a comment there, gets `[call]`; any other value is left exactly as
+    /// it is, `call` not forced into it — a quoted "null" is a tag, and a form the app cannot
+    /// read does not stop the note being written.
+    func testTheUsersTagsWhenTheyAreNoList() {
+        let call = NoteExample.note(style: .obsidian)
+        for nothing in ["tags:", "tags: null", "tags: ~", "tags: NULL", "tags: \"\"", "tags: # mine", "tags: ''"] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: nothing)
+            XCTAssertEqual(write(call, over: file), NoteExample.obsidian, nothing)
+        }
+        for other in ["tags: work, urgent", "tags: work", "tags: call", "tags: \"null\"", "tags: {a: 1}", "tags: |\n  work\n  urgent",
+                      "tags: [work, [nested]]"] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: other)
+            XCTAssertEqual(write(call, over: file), file, other)
+        }
+        let twice = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: "tags: work\ntags: [x]")
+        XCTAssertEqual(refusal(call, over: twice), .notACallNote)
     }
 
     /// A list one item a line with a blank line inside it is replaced whole, and comes out
