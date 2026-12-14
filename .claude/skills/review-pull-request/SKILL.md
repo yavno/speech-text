@@ -48,7 +48,8 @@ gh api --paginate "repos/yavno/speech-text/pulls/<N>/reviews" --jq '.[] | select
      name;
    - a rule from `AGENTS.md` or an entry in `docs/decisions.md` broken, quoted exactly;
    - a doc the change makes untrue (`AGENTS.md` › Documentation: the code wins, the doc
-     is fixed in the same pull request);
+     is fixed in the same pull request); for a rule in `AGENTS.md` itself, the finding is
+     that the pull request does not name it, since the maintainer rewrites that file;
    - for `.github/workflows/`: a job a pull request can start that holds a secret or
      runs on the self-hosted Mac, or `permissions` wider than the job needs.
 

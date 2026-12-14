@@ -181,7 +181,9 @@ walks it), and update that guide in any PR that changes the provider abstraction
   exists.
 - **Rewrite, do not append.** When a decision changes, replace its text; a paragraph
   that grows a "but now…" every release reads as history, and history is in git.
-- **The code wins.** Where a doc and the code disagree, fix the doc in the same PR.
+- **The code wins.** Where a doc and the code disagree, fix the doc in the same PR. This
+  file is the exception: name the rule that no longer holds in the PR, and the maintainer
+  rewrites it.
 - A change to the provider abstractions updates docs/adding-a-provider.md; a settings-key
   change updates [docs/settings-keys.md](docs/settings-keys.md). CHANGELOG.md is written
   after the merge (Pull requests, above).
