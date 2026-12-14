@@ -1092,20 +1092,27 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertLessThan(written.utf8.count, 1_000)
     }
 
-    /// The user's tags: `call` is added to a list the app reads; a note with no tags, or with
-    /// nothing, null or only a comment there, gets `[call]`; any other value is left exactly as
-    /// it is, `call` not forced into it — a quoted "null" is a tag, and a form the app cannot
-    /// read does not stop the note being written.
+    /// The user's tags: `call` is added to a list of plain text items; a note with no tags, or
+    /// with nothing or an unquoted null there, gets `[call]`; any other value is left exactly as
+    /// it is, `call` not forced into it — a quoted "null" is a tag, a comment is what a person
+    /// means as one, a list holding a map or a null is not plain text, and a form the app
+    /// cannot read does not stop the note being written.
     func testTheUsersTagsWhenTheyAreNoList() {
         let call = NoteExample.note(style: .obsidian)
-        for nothing in ["tags:", "tags: null", "tags: ~", "tags: NULL", "tags: \"\"", "tags: # mine", "tags: ''"] {
+        for nothing in ["tags:", "tags: null", "tags: ~", "tags: NULL", "tags: \"\"", "tags: ''"] {
             let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: nothing)
             XCTAssertEqual(write(call, over: file), NoteExample.obsidian, nothing)
         }
         for other in ["tags: work, urgent", "tags: work", "tags: call", "tags: \"null\"", "tags: {a: 1}", "tags: |\n  work\n  urgent",
-                      "tags: [work, [nested]]"] {
+                      "tags: [work, [nested]]", "tags: #work", "tags: # mine", "tags:\n  - a: 1", "tags: [null]", "tags: [work, ~]",
+                      "tags:\n  - work\n  -", "tags: [2026-11-25]"] {
             let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: other)
             XCTAssertEqual(write(call, over: file), file, other)
+        }
+        for (plain, written) in [("tags: [work, \"a: 1\", 'null']", "tags: [work, \"a: 1\", \"null\", call]"),
+                                 ("tags:\n  - work # mine\n  - \"x\"", "tags: [work, x, call]")] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: plain)
+            XCTAssertEqual(write(call, over: file), NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: written), plain)
         }
         let twice = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: "tags: work\ntags: [x]")
         XCTAssertEqual(refusal(call, over: twice), .notACallNote)

@@ -110,11 +110,12 @@ public struct CallNote: Equatable, Sendable {
         set("engine_final", engineFinal.map(FrontMatter.Value.text))
         set("audio", audio.map(FrontMatter.Value.text))
         set("status", .text(status.rawValue))
-        // The user's tags are theirs: the app adds `call` to a list it reads, gives a note
-        // with none — no key, nothing, or null — `[call]`, and leaves any other value as it is.
+        // The user's tags are theirs: the app adds `call` to a list of plain text items, gives
+        // a note with none — no key, nothing, or an unquoted null — `[call]`, and leaves any
+        // other value exactly as it is.
         if !matter.keys.contains("tags") || matter.holdsNothing("tags") {
             set("tags", .list(["call"]))
-        } else if case .list(let tags)? = matter["tags"], !tags.contains("call") {
+        } else if let tags = matter.textList("tags"), !tags.contains("call") {
             set("tags", .list(tags + ["call"]))
         }
 

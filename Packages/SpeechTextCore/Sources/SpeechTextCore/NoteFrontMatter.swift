@@ -79,15 +79,26 @@ public struct FrontMatter: Equatable, Sendable {
         }
     }
 
-    /// Whether `key` holds YAML's null or nothing: no value, only a comment, an empty string,
-    /// or `null`, `Null`, `NULL` or `~` unquoted — a quoted `"null"` is the word.
+    /// Whether `key` holds nothing: no value, an empty string, or `null`, `Null`, `NULL` or `~`
+    /// unquoted — a quoted `"null"` is the word, and a value that is only a comment is not
+    /// nothing, since a person who writes `tags: #work` means a tag.
     func holdsNothing(_ key: String) -> Bool {
         guard let raw = items.first(where: { $0.key == key })?.raw, case .text(let text)? = Self.value(of: raw),
               let line = physicalLines(Substring(raw)).first,
               let (_, after) = Self.keyAndValue(Self.scalars(lineContent(line))) else { return false }
         let written = Self.trimmed(after)
-        guard let first = written.first, first != "#", !text.isEmpty else { return true }
-        return first != "\"" && first != "'" && ["null", "Null", "NULL", "~"].contains(text)
+        guard let first = written.first else { return true }
+        if first == "#" { return false }
+        if first == "\"" || first == "'" { return text.isEmpty }
+        return ["null", "Null", "NULL", "~"].contains(text)
+    }
+
+    /// The list under `key` when every item in it is text: quoted, or plain and read by YAML as
+    /// text — not null, a number, a map or anything else. Nil otherwise.
+    func textList(_ key: String) -> [String]? {
+        guard case .list(let list)? = items.first(where: { $0.key == key }).flatMap({ Self.value(of: $0.raw, textOnly: true) })
+        else { return nil }
+        return list
     }
 
     var raw: String { items.map(\.raw).joined() }
@@ -178,7 +189,7 @@ public struct FrontMatter: Equatable, Sendable {
         return nil
     }
 
-    private static func value(of raw: String) -> Value? {
+    private static func value(of raw: String, textOnly: Bool = false) -> Value? {
         let lines = physicalLines(Substring(raw)).map { scalars(lineContent($0)) }
         guard let first = lines.first, let (_, after) = keyAndValue(first) else { return nil }
         var rest = trimmed(after)
@@ -192,13 +203,19 @@ public struct FrontMatter: Equatable, Sendable {
                 let item = line.drop(while: isSpace)
                 guard item.first == "-", item.count == 1 || isSpace(item[item.startIndex + 1]) else { return nil }
                 guard let value = scalar(item.dropFirst()) else { return nil }
+                if textOnly, !isQuoted(item.dropFirst()), needsQuotes(value, inList: false) { return nil }
                 list.append(value)
             }
             return .list(list)
         }
         guard more.isEmpty else { return nil }
-        if rest.first == "[" { return flowList(rest).map(Value.list) }
+        if rest.first == "[" { return flowList(rest, textOnly: textOnly).map(Value.list) }
         return scalar(rest).map(Value.text)
+    }
+
+    private static func isQuoted(_ text: Scalars) -> Bool {
+        let first = trimmed(text).first
+        return first == "\"" || first == "'"
     }
 
     /// A scalar as YAML reads it: double-quoted with its escapes, single-quoted with `''`,
@@ -269,7 +286,7 @@ public struct FrontMatter: Equatable, Sendable {
     }
 
     /// `[a, "b, c", 'd']`, or nil for a list with a list or a map inside it.
-    private static func flowList(_ text: Scalars) -> [String]? {
+    private static func flowList(_ text: Scalars, textOnly: Bool = false) -> [String]? {
         var body = text.dropFirst()
         var items: [String] = []
         while true {
@@ -287,6 +304,7 @@ public struct FrontMatter: Equatable, Sendable {
                 guard first != "[", first != "{" else { return nil }
                 let end = body.firstIndex { $0 == "," || $0 == "]" } ?? body.endIndex
                 guard let value = scalar(body[..<end]) else { return nil }
+                if textOnly, needsQuotes(value, inList: true) { return nil }
                 items.append(value)
                 body = body[end...]
             }
