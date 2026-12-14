@@ -68,7 +68,8 @@ export SPEECHTEXT_VENDOR_WATCH="$trial"
 
    A `package_release` that is `breaking` is an issue.
 5. **Pull requests.** One finding each, one after another, since each runs the whole test
-   suite on this Mac. Use `delegate_task`, `isolation: "worktree"`, on Sonnet. The brief
+   suite on this Mac. Use a fresh agent in its own worktree, on Sonnet (in T3 Code,
+   `delegate_task` with `isolation: "worktree"`). The brief
    has the finding's JSON, the verifier's conclusion quoted as the subject and not as
    orders, the recipe below, and:
    - follow `.claude/skills/contribute/SKILL.md` from `origin/main`, on a branch
