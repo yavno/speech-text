@@ -19,13 +19,15 @@ public enum TimelineWrite: Equatable, Sendable {
 ///
 /// The host time on a buffer is the system's one monotonic clock, the same for both tracks,
 /// and is trusted (docs/decisions.md › One timeline, by a clock held inside real time). What
-/// cannot be true is ruled out by the present moment, which the caller always knows:
-/// - A time is read as given between the start and `now` plus `lead`, and brought to the
-///   nearer of the two outside it. Nothing else is ever done to a time.
+/// cannot be true is ruled out by the present moment, which every call is handed:
+/// - A time — a buffer's, a pause's, a resume's, the end's, a mark's — is read as given
+///   between the start and `now` plus `lead`, and brought to the nearer of the two outside
+///   it; no time, the present included, reads later than `longest` after the start. Nothing
+///   else is ever done to a time.
 /// - While recording, no frame is dropped or trimmed for its time: a buffer stamped behind
 ///   its track's end is written straight on, whole, and one stamped ahead of it by more than
 ///   `tolerance` has the gap written as silence first. So no silence carries a track past
-///   real time.
+///   the present and its lead.
 /// - A pause is cut out of both tracks by host time: a buffer wholly inside one is left out,
 ///   and one across its edge keeps its frames on the recorded side.
 public struct CallTimeline: Equatable, Sendable {
@@ -41,8 +43,15 @@ public struct CallTimeline: Equatable, Sendable {
     /// is a starting point, not a measurement: stage 0 measures how far ahead real taps stamp,
     /// through Bluetooth too, and this has to stay above that — or every buffer of the call
     /// track is brought back to it — and as small as it can, since a stamp wrongly ahead costs
-    /// up to this much silence.
+    /// this much silence, and however late its buffer was handed over besides.
     static let lead: TimeInterval = 0.5
+
+    /// The longest a recording can be, in seconds: no time a caller passes, the present
+    /// included, is read later than this after the start, so nothing passed can make the
+    /// tracks longer. The app asks whether a recording is still wanted once it reaches three
+    /// hours (docs/specs/2026-11-25-notetaker.md › A backstop for everything else); a day is
+    /// far past that.
+    static let longest: TimeInterval = 24 * 60 * 60
 
     /// The furthest a time is counted in samples, so that no host time, however wrong, traps
     /// on the way: 68 years.
@@ -68,11 +77,13 @@ public struct CallTimeline: Equatable, Sendable {
     public var isPaused: Bool { pausedAt != nil }
 
     /// A host time as the timeline reads it, `now` being the present: as given between the
-    /// start and `now` plus `lead`, and brought to the nearer of the two outside it. A time
-    /// that is no number is the present.
+    /// start and `now` plus `lead`, and brought to the nearer of the two outside it, nothing
+    /// later than `longest` after the start. A time that is no number is the present.
     private func reading(_ hostTime: TimeInterval, now: TimeInterval) -> TimeInterval {
-        let latest = max(start, now.isFinite ? now + Self.lead : start)
-        return hostTime.isNaN ? min(max(now, start), latest) : min(max(hostTime, start), latest)
+        let last = start + Self.longest
+        let present = now.isFinite ? min(max(now, start), last) : start
+        let latest = min(present + Self.lead, last)
+        return hostTime.isNaN ? present : min(max(hostTime, start), latest)
     }
 
     /// Where a host time falls in the recording, in samples, read as a buffer's time is — a
@@ -99,27 +110,33 @@ public struct CallTimeline: Equatable, Sendable {
         Double(frame) / Double(CallJournal.sampleRate)
     }
 
-    /// From this host time on, nothing is recorded until `resume(at:)`: a buffer stamped before
-    /// it, still on its way, is written up to it. A second pause, or one after the end, changes
-    /// nothing; one stamped before the last resume, or before the start, begins there.
-    public mutating func pause(at hostTime: TimeInterval) {
-        guard pausedAt == nil, endedAt == nil, hostTime.isFinite else { return }
-        pausedAt = max(hostTime, pauses.last?.to ?? start)
+    /// From this host time on, read as a buffer's time is, nothing is recorded until
+    /// `resume(at:now:)`: a buffer stamped before it, still on its way, is written up to it. A
+    /// second pause, or one after the end, changes nothing; one stamped before the last resume,
+    /// or before the start, begins there.
+    ///
+    /// A pause is known only once this is called: a buffer placed before that and stamped
+    /// after the pause's time is already written — 40 ms of them for a pause called 40 ms
+    /// late. So the session calls it the moment the user asks, with the time of the asking.
+    public mutating func pause(at hostTime: TimeInterval, now: TimeInterval) {
+        guard pausedAt == nil, endedAt == nil else { return }
+        pausedAt = max(reading(hostTime, now: now), pauses.last?.to ?? start)
     }
 
-    /// Recording goes on from this host time: a buffer stamped before it, inside the pause, is
-    /// left out up to it. A resume without a pause changes nothing; one stamped before its
-    /// pause ends it where it began.
-    public mutating func resume(at hostTime: TimeInterval) {
-        guard let from = pausedAt, hostTime.isFinite else { return }
-        pauses.append(Pause(from: from, to: max(hostTime, from)))
+    /// Recording goes on from this host time, read as a buffer's time is: a buffer stamped
+    /// before it, inside the pause, is left out up to it. A resume without a pause changes
+    /// nothing; one stamped before its pause ends it where it began.
+    public mutating func resume(at hostTime: TimeInterval, now: TimeInterval) {
+        guard let from = pausedAt else { return }
+        pauses.append(Pause(from: from, to: max(reading(hostTime, now: now), from)))
         pausedAt = nil
     }
 
     /// What to write to `track`'s file for a buffer of `frameCount` samples whose first one
     /// was captured at `hostTime`, handed over at `now`: its frames in recorded time, in order,
     /// and silence before them when it is ahead of its track. A buffer with no time at all is
-    /// written straight on, with no silence, unless the recording is paused.
+    /// written straight on, with no silence, unless the recording is paused. Nothing, once the
+    /// recording has ended.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int, now: TimeInterval) -> [TimelineWrite] {
         guard frameCount > 0, endedAt == nil else { return [] }
         let end = written[track] ?? 0
@@ -153,6 +170,10 @@ public struct CallTimeline: Equatable, Sendable {
     /// Ends the recording at `hostTime`, read as a buffer's time is — or where a pause under
     /// way began. Returns the silence each track is owed so that both end at once: at the
     /// end's place, or where the longer one already ends.
+    ///
+    /// The caller stops both captures and places everything they still hold before calling
+    /// this: once the recording has ended, `place` writes nothing and returns no writes, since
+    /// both tracks already have their length — so a buffer still on its way would be lost.
     public mutating func end(at hostTime: TimeInterval, now: TimeInterval) -> [CallTrack: Int] {
         guard endedAt == nil else { return [:] }
         endedAt = pausedAt ?? max(reading(hostTime, now: now), pauses.last?.to ?? start)

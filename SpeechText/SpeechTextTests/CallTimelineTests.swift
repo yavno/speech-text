@@ -71,7 +71,8 @@ final class CallTimelineTests: XCTestCase {
     }
 
     /// The same half second delivered twice is written twice, and the track runs half a second
-    /// ahead of the clock until its next gap, which comes out that much shorter.
+    /// ahead of the clock until its gaps take that back: here its next, longer than that, comes
+    /// out that much shorter.
     func testTheSameHalfSecondTwiceIsKeptAndMendsAtTheNextGap() {
         var timeline = CallTimeline(start: t0)
         for index in Array(0..<25) + Array(0..<50) {
@@ -102,9 +103,10 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.frame(at: t0 + 1.3, now: t0 + 1), 20_800)
     }
 
-    /// One time an hour ahead is brought to the present and its lead: its silence is at most
-    /// that, the buffers after it go straight on, and the track is back in step at its next gap.
-    func testOneTimeAnHourAheadCostsAtMostTheLead() {
+    /// One time an hour ahead is brought to the present and its lead: its silence is the lead
+    /// and the 20 ms its buffer was late, the buffers after it go straight on, and the track is
+    /// back in step at its next gap, longer than that.
+    func testOneTimeAnHourAheadCostsTheLeadAndItsLateness() {
         var timeline = CallTimeline(start: t0)
         for index in 0..<10 {
             for track in CallTrack.allCases { _ = deliver(&timeline, track, t0 + Double(index) * 0.02) }
@@ -151,9 +153,8 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(deliver(&timeline, .call, -.infinity, now: t0 + 1), [.frames(0..<buffer)])
         XCTAssertEqual(deliver(&timeline, .call, .infinity, now: t0 + 1), [.silence(23_360), .frames(0..<buffer)])
         XCTAssertEqual(timeline.frame(at: .nan, now: t0 + 1), 16_000)
-        timeline.pause(at: .infinity)
-        XCTAssertFalse(timeline.isPaused)
-        timeline.pause(at: t0 + 1.6)
+        timeline.pause(at: .infinity, now: t0 + 1.1)
+        XCTAssertTrue(timeline.isPaused)
         XCTAssertEqual(deliver(&timeline, .call, .nan, now: t0 + 2), [])
         XCTAssertEqual(timeline.end(at: .nan, now: .nan), [.microphone: 25_600, .call: 1_280])
     }
@@ -220,11 +221,11 @@ final class CallTimelineTests: XCTestCase {
     func testAPauseIsCutOutOfBothTracks() {
         var timeline = CallTimeline(start: t0)
         XCTAssertEqual(deliver(&timeline, .microphone, t0, 32_000), [.frames(0..<32_000)])
-        timeline.pause(at: t0 + 2)
+        timeline.pause(at: t0 + 2, now: t0 + 2)
         XCTAssertTrue(timeline.isPaused)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3), [])
         XCTAssertEqual(deliver(&timeline, .call, t0 + 4), [])
-        timeline.resume(at: t0 + 5)
+        timeline.resume(at: t0 + 5, now: t0 + 5)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5), [.frames(0..<buffer)])
         XCTAssertEqual(deliver(&timeline, .call, t0 + 5.5), [.silence(40_000), .frames(0..<buffer)])
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3, now: t0 + 6), [])
@@ -239,26 +240,26 @@ final class CallTimelineTests: XCTestCase {
     /// start, and a resume stamped before its pause ends it where it began.
     func testWhatAPauseOrAResumeOutOfTurnDoes() {
         var timeline = CallTimeline(start: t0)
-        timeline.resume(at: t0 + 1)
+        timeline.resume(at: t0 + 1, now: t0 + 1)
         XCTAssertFalse(timeline.isPaused)
         _ = deliver(&timeline, .microphone, t0, 32_000)
-        timeline.pause(at: t0 + 2)
-        timeline.pause(at: t0 + 3)
-        timeline.resume(at: t0 + 4)
+        timeline.pause(at: t0 + 2, now: t0 + 2)
+        timeline.pause(at: t0 + 3, now: t0 + 3)
+        timeline.resume(at: t0 + 4, now: t0 + 4)
         XCTAssertEqual(timeline.frame(at: t0 + 5, now: t0 + 5), 48_000)
-        timeline.pause(at: t0 + 1)
-        timeline.resume(at: t0 + 6)
+        timeline.pause(at: t0 + 1, now: t0 + 5.5)
+        timeline.resume(at: t0 + 6, now: t0 + 6)
         XCTAssertEqual(timeline.frame(at: t0 + 7, now: t0 + 7), 48_000)
-        timeline.pause(at: t0 + 8)
-        timeline.resume(at: t0 + 7)
+        timeline.pause(at: t0 + 8, now: t0 + 8)
+        timeline.resume(at: t0 + 7, now: t0 + 8.5)
         XCTAssertEqual(timeline.frame(at: t0 + 9, now: t0 + 9), 80_000)
 
         var early = CallTimeline(start: t0)
-        early.pause(at: t0 - 5)
-        early.resume(at: t0 + 1)
+        early.pause(at: t0 - 5, now: t0 + 0.5)
+        early.resume(at: t0 + 1, now: t0 + 1)
         XCTAssertEqual(early.frame(at: t0 + 2, now: t0 + 2), 16_000)
         _ = early.end(at: t0 + 3, now: t0 + 3)
-        early.pause(at: t0 + 4)
+        early.pause(at: t0 + 4, now: t0 + 4)
         XCTAssertFalse(early.isPaused)
     }
 
@@ -269,12 +270,12 @@ final class CallTimelineTests: XCTestCase {
     func testABufferOnItsWayAroundAPauseAndAResume() {
         var timeline = CallTimeline(start: t0)
         _ = deliver(&timeline, .microphone, t0, 31_680)
-        timeline.pause(at: t0 + 2)
+        timeline.pause(at: t0 + 2, now: t0 + 2)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.98, now: t0 + 2.01), [.frames(0..<buffer)])
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.99, now: t0 + 2.02), [.frames(0..<160)])
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 2), [])
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3600, now: t0 + 3), [])
-        timeline.resume(at: t0 + 5)
+        timeline.resume(at: t0 + 5, now: t0 + 5)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.98, now: t0 + 5.01), [])
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.99, now: t0 + 5.02), [.frames(160..<buffer)])
         XCTAssertEqual(timeline.written[.microphone], 32_320)
@@ -284,14 +285,14 @@ final class CallTimelineTests: XCTestCase {
     func testABufferAcrossAPauseKeepsItsRecordedPart() {
         var timeline = CallTimeline(start: t0)
         _ = deliver(&timeline, .microphone, t0, 31_840)
-        timeline.pause(at: t0 + 2)
+        timeline.pause(at: t0 + 2, now: t0 + 2)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.99, 640, now: t0 + 2.1), [.frames(0..<160)])
-        timeline.resume(at: t0 + 5)
+        timeline.resume(at: t0 + 5, now: t0 + 5)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.99, 640), [.frames(160..<640)])
         XCTAssertEqual(timeline.written[.microphone], 32_480)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5.03, 640), [.frames(0..<640)])
-        timeline.pause(at: t0 + 5.08)
-        timeline.resume(at: t0 + 5.09)
+        timeline.pause(at: t0 + 5.08, now: t0 + 5.08)
+        timeline.resume(at: t0 + 5.09, now: t0 + 5.09)
         XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5.07, 640), [.frames(0..<160), .frames(320..<640)])
         XCTAssertEqual(timeline.written[.microphone], 33_600)
     }
@@ -301,10 +302,10 @@ final class CallTimelineTests: XCTestCase {
     func testAPauseAfterAStallLosesNothingAndTheNextIsHonoured() {
         var timeline = CallTimeline(start: t0)
         _ = run(&timeline, [.microphone], 0, 1)
-        timeline.pause(at: t0 + 12)
-        timeline.resume(at: t0 + 612)
+        timeline.pause(at: t0 + 12, now: t0 + 12)
+        timeline.resume(at: t0 + 612, now: t0 + 612)
         XCTAssertEqual(run(&timeline, [.microphone], 612, 672), 0)
-        timeline.pause(at: t0 + 672)
+        timeline.pause(at: t0 + 672, now: t0 + 672)
         let before = timeline.written[.microphone]
         XCTAssertEqual(run(&timeline, [.microphone], 672, 678), 300)
         XCTAssertEqual(timeline.written[.microphone], before)
@@ -316,8 +317,8 @@ final class CallTimelineTests: XCTestCase {
         var timeline = CallTimeline(start: t0)
         _ = run(&timeline, [.microphone], 0, 1)
         _ = deliver(&timeline, .microphone, t0 - 29, now: t0 + 1.02)
-        timeline.pause(at: t0 + 1.02)
-        timeline.resume(at: t0 + 601.02)
+        timeline.pause(at: t0 + 1.02, now: t0 + 1.02)
+        timeline.resume(at: t0 + 601.02, now: t0 + 601.02)
         XCTAssertEqual(run(&timeline, [.microphone], 601.02, 661.02), 0)
     }
 
@@ -337,7 +338,7 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(long.end(at: t0 + 2, now: t0 + 3), [.microphone: 48_000, .call: 0])
 
         var paused = CallTimeline(start: t0)
-        paused.pause(at: t0 + 2)
+        paused.pause(at: t0 + 2, now: t0 + 2)
         XCTAssertEqual(paused.end(at: t0 + 10, now: t0 + 10), [.microphone: 32_000, .call: 32_000])
 
         var ahead = CallTimeline(start: t0)
@@ -348,13 +349,124 @@ final class CallTimelineTests: XCTestCase {
     /// A mark placed by host time is read as a buffer's time is.
     func testAMarkIsReadAsABuffersTimeIs() {
         var timeline = CallTimeline(start: t0)
-        timeline.pause(at: t0 + 10)
-        timeline.resume(at: t0 + 20)
+        timeline.pause(at: t0 + 10, now: t0 + 10)
+        timeline.resume(at: t0 + 20, now: t0 + 20)
         XCTAssertEqual(timeline.time(at: t0 + 5, now: t0 + 30), 5)
         XCTAssertEqual(timeline.time(at: t0 + 15, now: t0 + 30), 10)
         XCTAssertEqual(timeline.time(at: t0 + 25, now: t0 + 30), 15)
         XCTAssertEqual(timeline.time(at: t0 + 3600, now: t0 + 30), 20.5)
         XCTAssertEqual(timeline.time(at: t0 - 3600, now: t0 + 30), 0)
+    }
+
+    /// The numbers, written out: a gap of 11 ms is silence and one of 9 ms is not; a time
+    /// 0.4 s ahead of the present is taken as given and one 0.6 s ahead is brought back to
+    /// 0.5 s; no time reads later than a day after the start.
+    func testTheNumbersAsDecided() {
+        var eleven = CallTimeline(start: t0)
+        _ = deliver(&eleven, .microphone, t0)
+        XCTAssertEqual(deliver(&eleven, .microphone, t0 + 0.031), [.silence(176), .frames(0..<buffer)])
+        var nine = CallTimeline(start: t0)
+        _ = deliver(&nine, .microphone, t0)
+        XCTAssertEqual(deliver(&nine, .microphone, t0 + 0.029), [.frames(0..<buffer)])
+
+        var near = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&near, .call, t0 + 1.4, now: t0 + 1), [.silence(22_400), .frames(0..<buffer)])
+        var far = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&far, .call, t0 + 1.6, now: t0 + 1), [.silence(24_000), .frames(0..<buffer)])
+
+        var day = CallTimeline(start: t0)
+        _ = deliver(&day, .microphone, t0, 16_000)
+        XCTAssertEqual(day.frame(at: 1e15, now: 1e15), 86_400 * 16_000)
+        XCTAssertEqual(day.end(at: 1e15, now: 1e15), [.microphone: 86_400 * 16_000 - 16_000, .call: 86_400 * 16_000])
+    }
+
+    /// A pause and a resume are read as a buffer's time is: one stamped an hour ahead is
+    /// brought to the present and its lead, so it owes no hour of silence and drops no hour
+    /// of buffers; one with no time is the present.
+    func testAPauseOrAResumeIsReadAsABuffersTimeIs() {
+        var pause = CallTimeline(start: t0)
+        _ = deliver(&pause, .microphone, t0, 16_000)
+        pause.pause(at: t0 + 3600, now: t0 + 1)
+        XCTAssertEqual(pause.end(at: t0 + 1, now: t0 + 1), [.microphone: 8_000, .call: 24_000])
+
+        var resume = CallTimeline(start: t0)
+        _ = deliver(&resume, .microphone, t0, 16_000)
+        resume.pause(at: t0 + 1, now: t0 + 1)
+        resume.resume(at: t0 + 3600, now: t0 + 2)
+        XCTAssertEqual(deliver(&resume, .microphone, t0 + 10), [.silence(120_000), .frames(0..<buffer)])
+
+        var present = CallTimeline(start: t0)
+        present.pause(at: .nan, now: t0 + 2)
+        present.resume(at: .nan, now: t0 + 3)
+        XCTAssertEqual(present.time(at: t0 + 4, now: t0 + 4), 3)
+    }
+
+    /// The caller places everything its captures hold before it ends the recording: a buffer
+    /// handed over after the end is not written.
+    func testABufferAfterTheEndIsNotWritten() {
+        var timeline = CallTimeline(start: t0)
+        _ = deliver(&timeline, .microphone, t0)
+        _ = timeline.end(at: t0 + 0.04, now: t0 + 0.04)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 0.02, now: t0 + 0.05), [])
+        XCTAssertEqual(timeline.written, [.microphone: 640, .call: 640])
+    }
+
+    /// A pause is known only once it is called: what was placed before that, stamped after
+    /// the pause's time, stays written, and the track is ahead by it until its gaps take it back.
+    func testAPauseCalledLateKeepsWhatWasAlreadyWritten() {
+        var timeline = CallTimeline(start: t0)
+        for index in 0..<52 { _ = deliver(&timeline, .microphone, t0 + Double(index) * 0.02) }
+        timeline.pause(at: t0 + 1, now: t0 + 1.04)
+        XCTAssertEqual(timeline.written[.microphone], 16_640)
+        timeline.resume(at: t0 + 2, now: t0 + 2)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 2), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], 16_960)
+        XCTAssertEqual(timeline.frame(at: t0 + 2.02, now: t0 + 2.02), 16_320)
+    }
+
+    /// A stamp wrongly ahead costs the lead and however late its buffer was handed over: a
+    /// buffer captured 10 s in and handed over 3 s late puts 3.52 s of silence before it.
+    func testAWrongStampOnALateBufferCostsTheLeadAndItsLateness() {
+        var timeline = CallTimeline(start: t0)
+        _ = deliver(&timeline, .microphone, t0, 160_000)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3600, now: t0 + 13.02), [.silence(56_320), .frames(0..<buffer)])
+    }
+
+    /// A stamp wrongly ahead, brought into a pause under way, leaves out a buffer captured
+    /// before the pause.
+    func testAWrongStampBroughtIntoAPauseLeavesOutABufferCapturedBeforeIt() {
+        var timeline = CallTimeline(start: t0)
+        _ = deliver(&timeline, .microphone, t0, 16_000)
+        timeline.pause(at: t0 + 1.02, now: t0 + 1.02)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3600, now: t0 + 1.03), [])
+        XCTAssertEqual(timeline.written[.microphone], 16_000)
+    }
+
+    /// A gap shorter than the lead a track has is not silence: it takes back that much of the
+    /// lead. Once its gaps add up to the lead, the next is silence for what is left of it.
+    func testAGapShorterThanATracksLeadShortensIt() {
+        var timeline = CallTimeline(start: t0)
+        for index in Array(0..<25) + Array(0..<50) { _ = deliver(&timeline, .microphone, t0 + Double(index) * 0.02, now: t0 + 1) }
+        XCTAssertEqual(timeline.written[.microphone], 24_000)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.2), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], 24_320)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.62), [.silence(1_600), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], timeline.frame(at: t0 + 1.64, now: t0 + 1.64))
+    }
+
+    /// Two devices that drift apart by 100 ppm over two hours with no gap: one running fast
+    /// ends 0.72 s ahead of the clock; one running slow is held to it by about 71 silences of
+    /// about the tolerance, spliced into its audio.
+    func testTwoHoursOfDrift() {
+        var fast = CallTimeline(start: t0), slow = CallTimeline(start: t0)
+        var spliced: [Int] = []
+        for index in 0..<360_000 {
+            _ = deliver(&fast, .microphone, t0 + Double(index) * 0.019_998)
+            for case .silence(let count) in deliver(&slow, .microphone, t0 + Double(index) * 0.020_002) { spliced.append(count) }
+        }
+        XCTAssertEqual(fast.written[.microphone]! - fast.frame(at: t0 + 360_000 * 0.019_998, now: t0 + 7_200), 11_520, accuracy: 1)
+        XCTAssertEqual(spliced.count, 71)
+        XCTAssertTrue(spliced.allSatisfy { (161...162).contains($0) }, "\(Set(spliced))")
     }
 
     /// A line's time is its place in the recording, where `[00:12:41]` is in the audio.
@@ -529,8 +641,8 @@ final class CallTimelineRandomTests: XCTestCase {
             var lastNow = t0
             for event in events {
                 guard case .deliver(let delivery) = event else {
-                    if case .pause(let at) = event { timeline.pause(at: at) }
-                    if case .resume(let at) = event { timeline.resume(at: at) }
+                    if case .pause(let at) = event { timeline.pause(at: at, now: at) }
+                    if case .resume(let at) = event { timeline.resume(at: at, now: at) }
                     continue
                 }
                 let track = delivery.track, time = delivery.time, now = delivery.now
