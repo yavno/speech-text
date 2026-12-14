@@ -12,11 +12,29 @@ final class CallTimelineTests: XCTestCase {
     private let t0: TimeInterval = 86_400.25
     private let buffer = 320
 
+    /// A buffer of `frameCount` samples captured at `hostTime` and handed over the moment its
+    /// last sample is in, unless `now` says otherwise.
+    private func deliver(_ timeline: inout CallTimeline, _ track: CallTrack, _ hostTime: TimeInterval, _ frameCount: Int? = nil,
+                         now: TimeInterval? = nil) -> [TimelineWrite] {
+        let count = frameCount ?? buffer
+        return timeline.place(track, hostTime: hostTime, frameCount: count,
+                              now: now ?? hostTime + Double(count) / Double(CallJournal.sampleRate))
+    }
+
+    /// 20 ms buffers from `from` to `to` seconds after `t0` on each of `tracks`, each handed
+    /// over as it ends; returns how many were written nowhere.
+    private func run(_ timeline: inout CallTimeline, _ tracks: [CallTrack], _ from: Double, _ to: Double) -> Int {
+        var dropped = 0
+        for index in 0..<Int(((to - from) * 50).rounded()) {
+            for track in tracks where deliver(&timeline, track, t0 + from + Double(index) * 0.02).isEmpty { dropped += 1 }
+        }
+        return dropped
+    }
+
     func testBuffersInOrderFollowOneAnother() {
         var timeline = CallTimeline(start: t0)
         for index in 0..<50 {
-            XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + Double(index) * 0.02, frameCount: buffer),
-                           [.frames(0..<buffer)])
+            XCTAssertEqual(deliver(&timeline, .microphone, t0 + Double(index) * 0.02), [.frames(0..<buffer)])
         }
         XCTAssertEqual(timeline.written[.microphone], 50 * buffer)
         XCTAssertNil(timeline.written[.call])
@@ -25,324 +43,318 @@ final class CallTimelineTests: XCTestCase {
     /// A host time a little off where the track ends is the device's clock, not a gap.
     func testAHostTimeALittleOffIsWrittenStraightOn() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.call, hostTime: t0, frameCount: buffer)
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 0.0205, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 0.0395, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 0.06 + 0.0099, frameCount: buffer), [.frames(0..<buffer)])
+        _ = deliver(&timeline, .call, t0)
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 0.0205), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 0.0395), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 0.06 + 0.0099), [.frames(0..<buffer)])
         XCTAssertEqual(timeline.written[.call], 4 * buffer)
     }
 
-    /// A stretch with no buffers — a call app that played nothing — is silence, put in with
-    /// the first buffer after it.
+    /// A stretch with no buffers is silence, put in with the first buffer after it.
     func testAGapIsSilence() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.call, hostTime: t0, frameCount: buffer)
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 1, frameCount: buffer), [.silence(16_000 - buffer), .frames(0..<buffer)])
+        _ = deliver(&timeline, .call, t0)
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 1), [.silence(16_000 - buffer), .frames(0..<buffer)])
         XCTAssertEqual(timeline.written[.call], 16_000 + buffer)
-        XCTAssertEqual(timeline.written[.call], timeline.frame(at: t0 + 1.02))
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 1.02, frameCount: 0), [])
+        XCTAssertEqual(timeline.written[.call], timeline.frame(at: t0 + 1.02, now: t0 + 1.02))
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 1.02, 0), [])
     }
 
     /// A buffer stamped behind where its track has reached goes straight on, whole: no frame
     /// is trimmed for its time.
     func testABufferBehindItsTrackGoesStraightOnWhole() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.microphone, hostTime: t0, frameCount: buffer)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.005, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.025, frameCount: buffer), [.frames(0..<buffer)])
+        _ = deliver(&timeline, .microphone, t0)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 0.005), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 0.025), [.frames(0..<buffer)])
         XCTAssertEqual(timeline.written[.microphone], 3 * buffer)
     }
 
     /// The same half second delivered twice is written twice, and the track runs half a second
-    /// ahead of the clock until its next real gap, which comes out that much shorter.
+    /// ahead of the clock until its next gap, which comes out that much shorter.
     func testTheSameHalfSecondTwiceIsKeptAndMendsAtTheNextGap() {
         var timeline = CallTimeline(start: t0)
         for index in Array(0..<25) + Array(0..<50) {
-            XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + Double(index) * 0.02, frameCount: buffer), [.frames(0..<buffer)])
+            XCTAssertEqual(deliver(&timeline, .microphone, t0 + Double(index) * 0.02, now: t0 + 1), [.frames(0..<buffer)])
         }
-        for index in 0..<150 { _ = timeline.place(.call, hostTime: t0 + Double(index) * 0.02, frameCount: buffer) }
+        for index in 0..<150 { _ = deliver(&timeline, .call, t0 + Double(index) * 0.02) }
         XCTAssertEqual(timeline.written, [.microphone: 24_000, .call: 48_000])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3, frameCount: buffer), [.silence(24_000), .frames(0..<buffer)])
-        XCTAssertEqual(timeline.written[.microphone], timeline.frame(at: t0 + 3.02))
-        XCTAssertEqual(timeline.end(at: t0 + 3.02), [.microphone: 0, .call: 320])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3), [.silence(24_000), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], timeline.frame(at: t0 + 3.02, now: t0 + 3.02))
+        XCTAssertEqual(timeline.end(at: t0 + 3.02, now: t0 + 3.02), [.microphone: 0, .call: 320])
     }
 
     /// Both tracks are placed on one clock: the same moment is the same sample in both.
     func testBothTracksShareOneOrigin() {
         var timeline = CallTimeline(start: t0)
         for track in CallTrack.allCases {
-            XCTAssertEqual(timeline.place(track, hostTime: t0 + 2, frameCount: buffer), [.silence(32_000), .frames(0..<buffer)])
-            XCTAssertEqual(timeline.place(track, hostTime: t0 + 2.02, frameCount: buffer), [.frames(0..<buffer)])
+            XCTAssertEqual(deliver(&timeline, track, t0 + 2), [.silence(32_000), .frames(0..<buffer)])
+            XCTAssertEqual(deliver(&timeline, track, t0 + 2.02), [.frames(0..<buffer)])
         }
         XCTAssertEqual(timeline.written, [.microphone: 32_640, .call: 32_640])
-        XCTAssertEqual(timeline.frame(at: t0 + 2.04), 32_640)
+        XCTAssertEqual(timeline.frame(at: t0 + 2.04, now: t0 + 2.04), 32_640)
     }
 
-    /// A buffer with no time at all is not believed: written straight on while the recording
-    /// runs, left out while it is paused, and the clock left where it was.
-    func testAHostTimeThatIsNoNumber() {
+    /// An output buffer stamped ahead of the present by its device's latency is taken as given.
+    func testATimeALittleAheadOfThePresentIsTakenAsGiven() {
         var timeline = CallTimeline(start: t0)
-        XCTAssertEqual(timeline.place(.call, hostTime: .nan, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: .infinity, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.offset, 0)
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 0.04, frameCount: buffer), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 1.3, now: t0 + 1), [.silence(20_800), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.frame(at: t0 + 1.3, now: t0 + 1), 20_800)
+    }
+
+    /// One time an hour ahead is brought to the present and its lead: its silence is at most
+    /// that, the buffers after it go straight on, and the track is back in step at its next gap.
+    func testOneTimeAnHourAheadCostsAtMostTheLead() {
+        var timeline = CallTimeline(start: t0)
+        for index in 0..<10 {
+            for track in CallTrack.allCases { _ = deliver(&timeline, track, t0 + Double(index) * 0.02) }
+        }
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 0.2 + 3600, now: t0 + 0.22), [.silence(8_320), .frames(0..<buffer)])
+        for index in 11..<20 {
+            XCTAssertEqual(deliver(&timeline, .microphone, t0 + Double(index) * 0.02), [.frames(0..<buffer)])
+        }
+        for index in 10..<20 { XCTAssertEqual(deliver(&timeline, .call, t0 + Double(index) * 0.02), [.frames(0..<buffer)]) }
+        XCTAssertEqual(timeline.written, [.microphone: 14_720, .call: 6_400])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.4), [.silence(7_680), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], timeline.frame(at: t0 + 1.42, now: t0 + 1.42))
+    }
+
+    /// Two times in a row a billion seconds ahead cost no more than one: the second follows
+    /// the first, and nothing is lost.
+    func testTwoTimesInARowFarAheadCostNoMoreThanOne() {
+        var timeline = CallTimeline(start: t0)
+        for index in 0..<10 { _ = deliver(&timeline, .microphone, t0 + Double(index) * 0.02) }
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1e9, now: t0 + 0.22), [.silence(8_320), .frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1e9 + 0.02, now: t0 + 0.24), [.frames(0..<buffer)])
+        for index in 12..<20 { XCTAssertEqual(deliver(&timeline, .microphone, t0 + Double(index) * 0.02), [.frames(0..<buffer)]) }
+        XCTAssertEqual(timeline.written[.microphone], 14_720)
+    }
+
+    /// A time before the start is brought to it: the buffer is written from there, whole, and
+    /// nothing is placed before the start.
+    func testATimeBeforeTheStartIsBroughtToIt() {
+        var timeline = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&timeline, .call, t0 - 0.01), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 - 3600, now: t0 + 0.03), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, -1e18, now: t0 + 0.05), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 0.06), [.frames(0..<buffer)])
+        XCTAssertEqual(timeline.written[.call], 4 * buffer)
+        XCTAssertEqual(timeline.frame(at: t0 - 5, now: t0 + 1), 0)
+    }
+
+    /// A time that is no number has no place: its buffer is written straight on while the
+    /// recording runs and left out while it is paused; a mark with none is the present. An
+    /// infinite time is brought to the nearer edge.
+    func testATimeThatIsNoNumberOrInfinite() {
+        var timeline = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&timeline, .call, .nan, now: t0 + 1), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, -.infinity, now: t0 + 1), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, .infinity, now: t0 + 1), [.silence(23_360), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.frame(at: .nan, now: t0 + 1), 16_000)
         timeline.pause(at: .infinity)
         XCTAssertFalse(timeline.isPaused)
-        timeline.pause(at: t0 + 0.06)
-        XCTAssertEqual(timeline.place(.call, hostTime: .nan, frameCount: buffer), [])
-        XCTAssertEqual(timeline.frame(at: .nan), 0)
-        XCTAssertEqual(timeline.end(at: .nan), [.microphone: 960, .call: 0])
+        timeline.pause(at: t0 + 1.6)
+        XCTAssertEqual(deliver(&timeline, .call, .nan, now: t0 + 2), [])
+        XCTAssertEqual(timeline.end(at: .nan, now: .nan), [.microphone: 25_600, .call: 1_280])
     }
 
-    /// One time an hour ahead is not believed: its buffer goes straight on and moves the
-    /// clock, the next buffer's good time is not believed either and moves it back, and a real
-    /// gap after them is silence. No frame is lost and no silence is written for them.
-    func testOneTimeAnHourAheadCostsNothing() {
-        var timeline = CallTimeline(start: t0)
-        for index in 0..<10 {
-            for track in CallTrack.allCases { _ = timeline.place(track, hostTime: t0 + Double(index) * 0.02, frameCount: buffer) }
-        }
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 0.2 + 3600, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.offset, 3600, accuracy: 1e-6)
-        for index in 10..<20 {
-            XCTAssertEqual(timeline.place(.call, hostTime: t0 + Double(index) * 0.02, frameCount: buffer), [.frames(0..<buffer)])
-            if index > 10 {
-                XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + Double(index) * 0.02, frameCount: buffer), [.frames(0..<buffer)])
-            }
-        }
-        XCTAssertEqual(timeline.offset, 0, accuracy: 1e-6)
-        XCTAssertEqual(timeline.written, [.microphone: 20 * buffer, .call: 20 * buffer])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 1.4, frameCount: buffer), [.silence(16_000), .frames(0..<buffer)])
-        XCTAssertEqual(timeline.written[.microphone], timeline.frame(at: t0 + 1.42))
-    }
-
-    /// Two times in a row a billion seconds ahead on one track: the first moves the clock, the
-    /// second then reads as following it, and the other track's next good time moves it back.
-    /// No frame is lost, no silence is written, and the next real gap is silence.
-    func testTwoTimesInARowFarAheadCostNothing() {
-        var timeline = CallTimeline(start: t0)
-        for index in 0..<10 {
-            for track in CallTrack.allCases { _ = timeline.place(track, hostTime: t0 + Double(index) * 0.02, frameCount: buffer) }
-        }
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 1e9, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 1e9 + 0.02, frameCount: buffer), [.frames(0..<buffer)])
-        for index in 10..<20 {
-            XCTAssertEqual(timeline.place(.call, hostTime: t0 + Double(index) * 0.02, frameCount: buffer), [.frames(0..<buffer)])
-            if index > 11 {
-                XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + Double(index) * 0.02, frameCount: buffer), [.frames(0..<buffer)])
-            }
-        }
-        XCTAssertEqual(timeline.written, [.microphone: 20 * buffer, .call: 20 * buffer])
-        XCTAssertEqual(timeline.time(at: t0 + 0.3), 0.3)
-        for index in 20..<70 { _ = timeline.place(.microphone, hostTime: t0 + Double(index) * 0.02, frameCount: buffer) }
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 1.4, frameCount: buffer), [.silence(16_000), .frames(0..<buffer)])
-        XCTAssertEqual(timeline.end(at: t0 + 1.42), [.microphone: buffer, .call: 0])
-    }
-
-    /// A wrong time on a track that has been quiet for longer than the bound reads as where
-    /// the other track is, not where the quiet began: the other track's next good time moves
-    /// the clock back, and the quiet is filled by the quiet track's next good buffer.
-    func testAWrongTimeAfterAQuietLeavesTheQuietToBeFilled() {
-        let second = CallJournal.sampleRate
-        var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.call, hostTime: t0, frameCount: second)
-        for at in 0..<300 { _ = timeline.place(.microphone, hostTime: t0 + Double(at), frameCount: second) }
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 1e9, frameCount: second), [.frames(0..<second)])
-        XCTAssertEqual(timeline.frame(at: t0 + 1e9), 300 * second)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 300, frameCount: second), [.frames(0..<second)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 301, frameCount: second), [.silence(299 * second), .frames(0..<second)])
-        XCTAssertEqual(timeline.time(at: t0 + 150), 150)
-        XCTAssertEqual(timeline.end(at: t0 + 302), [.microphone: second, .call: 0])
-    }
-
-    /// Times past any clock, either way, trap nothing, and each reads, once placed, as where
-    /// its buffer went.
-    func testATimePastAnyClockTrapsNothing() {
-        var timeline = CallTimeline(start: t0)
-        XCTAssertEqual(timeline.place(.call, hostTime: 1e18, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.frame(at: 1e18), 0)
-        XCTAssertEqual(timeline.place(.call, hostTime: -1e18, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.frame(at: -1e18), buffer)
-        XCTAssertEqual(timeline.frame(at: 1e18), Int(Int32.max) * 16_000)
-        var ending = CallTimeline(start: t0)
-        _ = ending.place(.microphone, hostTime: t0, frameCount: 16_000)
-        XCTAssertEqual(ending.end(at: 1e18), [.microphone: 0, .call: 16_000])
-    }
-
-    /// A stall of both tracks within the bound is silence on each, before the first buffer as
-    /// after it: each track's first buffer after it lies within the bound of where they reached.
-    func testAShortStallOfBothTracksIsSilence() {
+    /// A stall of both tracks is silence on each, however long, before the first buffer as
+    /// after it.
+    func testAStallOfBothTracksIsSilence() {
         let second = CallJournal.sampleRate
         var before = CallTimeline(start: t0)
-        XCTAssertEqual(before.place(.microphone, hostTime: t0 + 3, frameCount: second), [.silence(3 * second), .frames(0..<second)])
-        XCTAssertEqual(before.place(.call, hostTime: t0 + 3, frameCount: second), [.silence(3 * second), .frames(0..<second)])
+        XCTAssertEqual(deliver(&before, .microphone, t0 + 65, second), [.silence(65 * second), .frames(0..<second)])
+        XCTAssertEqual(deliver(&before, .call, t0 + 65, second), [.silence(65 * second), .frames(0..<second)])
 
         var middle = CallTimeline(start: t0)
         for at in 0..<2 {
-            for track in CallTrack.allCases { _ = middle.place(track, hostTime: t0 + Double(at), frameCount: second) }
+            for track in CallTrack.allCases { _ = deliver(&middle, track, t0 + Double(at), second) }
         }
         for track in CallTrack.allCases {
-            XCTAssertEqual(middle.place(track, hostTime: t0 + 9, frameCount: second), [.silence(7 * second), .frames(0..<second)])
+            XCTAssertEqual(deliver(&middle, track, t0 + 62, second), [.silence(60 * second), .frames(0..<second)])
         }
-        XCTAssertEqual(middle.written, [.microphone: 10 * second, .call: 10 * second])
+        XCTAssertEqual(middle.written, [.microphone: 63 * second, .call: 63 * second])
     }
 
-    /// A stall of both tracks longer than the bound costs its silence once: the first buffer
-    /// after it moves the clock, and the timeline goes on in step — a quiet of minutes on the
-    /// call track later is silence, a mark placed after the stall reads where its audio is,
-    /// and both tracks end at one length.
-    func testALongStallOfBothTracksCostsItsSilenceOnce() {
+    /// After a stall of both tracks of a minute, a quiet of minutes on the call track is
+    /// silence, a mark lands where its audio is, and both tracks end at one length.
+    func testAQuietAfterAStallIsSilenceAndTheTracksEndTogether() {
         let second = CallJournal.sampleRate
-        var before = CallTimeline(start: t0)
-        for at in 65..<70 {
-            for track in CallTrack.allCases {
-                XCTAssertEqual(before.place(track, hostTime: t0 + Double(at), frameCount: second), [.frames(0..<second)])
-            }
+        var timeline = CallTimeline(start: t0)
+        func each(_ track: CallTrack, _ seconds: Range<Int>) {
+            for at in seconds { _ = deliver(&timeline, track, t0 + Double(at), second) }
         }
-        XCTAssertEqual(before.time(at: t0 + 67.5), 2.5)
-        XCTAssertEqual(before.end(at: t0 + 70), [.microphone: 0, .call: 0])
-        XCTAssertEqual(before.written, [.microphone: 5 * second, .call: 5 * second])
-
-        var middle = CallTimeline(start: t0)
-        func deliver(_ track: CallTrack, _ seconds: Range<Int>) {
-            for at in seconds { _ = middle.place(track, hostTime: t0 + Double(at), frameCount: second) }
-        }
-        deliver(.microphone, 0..<2)
-        deliver(.call, 0..<2)
-        XCTAssertEqual(middle.place(.microphone, hostTime: t0 + 62, frameCount: second), [.frames(0..<second)])
-        XCTAssertEqual(middle.place(.call, hostTime: t0 + 62, frameCount: second), [.frames(0..<second)])
-        deliver(.microphone, 63..<400)
-        deliver(.call, 63..<100)
-        XCTAssertEqual(middle.written, [.microphone: 340 * second, .call: 40 * second])
-        XCTAssertEqual(middle.place(.call, hostTime: t0 + 400, frameCount: second), [.silence(300 * second), .frames(0..<second)])
-        XCTAssertEqual(middle.time(at: t0 + 200), 140)
-        XCTAssertEqual(middle.frame(at: t0 + 401), 341 * second)
-        XCTAssertEqual(middle.end(at: t0 + 401), [.microphone: second, .call: 0])
-        XCTAssertEqual(middle.written, [.microphone: 341 * second, .call: 341 * second])
+        each(.microphone, 0..<2)
+        each(.call, 0..<2)
+        each(.microphone, 62..<400)
+        each(.call, 62..<100)
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 400, second), [.silence(300 * second), .frames(0..<second)])
+        XCTAssertEqual(timeline.time(at: t0 + 200, now: t0 + 401), 200)
+        XCTAssertEqual(timeline.end(at: t0 + 401, now: t0 + 401), [.microphone: second, .call: 0])
+        XCTAssertEqual(timeline.written, [.microphone: 401 * second, .call: 401 * second])
     }
 
-    /// Minutes with nothing on the call track while the microphone runs are a quiet, not a
-    /// clock read wrong: the microphone vouches for the time, and the quiet is silence at once.
+    /// A quiet on the call track, then a stall of both with the call's buffer first: the
+    /// tracks are in step after it (the verifier's case).
+    func testAStallAfterAShortQuietKeepsTheTracksInStep() {
+        var timeline = CallTimeline(start: t0)
+        _ = run(&timeline, [.microphone, .call], 0, 10)
+        _ = run(&timeline, [.microphone], 10, 16)
+        _ = run(&timeline, [.call, .microphone], 31, 90)
+        XCTAssertEqual(timeline.written, [.microphone: 90 * 16_000, .call: 90 * 16_000])
+    }
+
+    /// Minutes with nothing on the call track while the microphone runs are silence.
     func testAQuietOfMinutesOnTheCallTrackIsSilence() {
         let second = CallJournal.sampleRate
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.call, hostTime: t0, frameCount: buffer)
-        for at in 0..<1_200 { _ = timeline.place(.microphone, hostTime: t0 + Double(at), frameCount: second) }
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 1_200, frameCount: buffer),
-                       [.silence(1_200 * second - buffer), .frames(0..<buffer)])
-        XCTAssertEqual(timeline.end(at: t0 + 1_200.02), [.microphone: buffer, .call: 0])
-    }
-
-    /// A buffer across the start keeps only what follows it, and one whose believed time is
-    /// before it is left out; one stamped before it by more than the bound is not believed,
-    /// and is written while the recording runs.
-    func testABufferFromBeforeTheStart() {
-        var timeline = CallTimeline(start: t0)
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 - 0.01, frameCount: buffer), [.frames(160..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 - 1, frameCount: buffer), [])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 - 3600, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 0.03, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.written[.call], 160 + 2 * buffer)
-        XCTAssertEqual(timeline.frame(at: t0 - 5), 0)
-        XCTAssertEqual(timeline.frame(at: t0 + 0.05), 800)
+        _ = deliver(&timeline, .call, t0)
+        for at in 0..<1_200 { _ = deliver(&timeline, .microphone, t0 + Double(at), second) }
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 1_200), [.silence(1_200 * second - buffer), .frames(0..<buffer)])
+        XCTAssertEqual(timeline.end(at: t0 + 1_200.02, now: t0 + 1_200.02), [.microphone: buffer, .call: 0])
     }
 
     /// A pause the user makes is cut out of both tracks: what comes after it follows what came
-    /// before, on the track that was speaking and the one that was quiet. A buffer whose
-    /// believed time is inside it is left out; one stamped inside it long after, by more than
-    /// the bound, is not believed, and is written.
+    /// before, on the track that was speaking and the one that was quiet, and a buffer stamped
+    /// inside it is left out whenever it arrives.
     func testAPauseIsCutOutOfBothTracks() {
         var timeline = CallTimeline(start: t0)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0, frameCount: 32_000), [.frames(0..<32_000)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0, 32_000), [.frames(0..<32_000)])
         timeline.pause(at: t0 + 2)
         XCTAssertTrue(timeline.isPaused)
-        timeline.pause(at: t0 + 3)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3, frameCount: buffer), [])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 4, frameCount: buffer), [])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3), [])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 4), [])
         timeline.resume(at: t0 + 5)
-        timeline.resume(at: t0 + 6)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 5, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 5.5, frameCount: buffer), [.silence(40_000), .frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3, frameCount: buffer), [])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 5.5), [.silence(40_000), .frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3, now: t0 + 6), [])
         XCTAssertEqual(timeline.written, [.microphone: 32_320, .call: 40_320])
-        XCTAssertEqual(timeline.frame(at: t0 + 6), 48_000)
-        XCTAssertEqual(timeline.time(at: t0 + 3.5), 2)
-        XCTAssertEqual(timeline.time(at: t0 + 6.5), 3.5)
+        XCTAssertEqual(timeline.frame(at: t0 + 6, now: t0 + 6), 48_000)
+        XCTAssertEqual(timeline.time(at: t0 + 3.5, now: t0 + 6), 2)
+        XCTAssertEqual(timeline.time(at: t0 + 6.5, now: t0 + 6.5), 3.5)
+    }
 
-        let second = CallJournal.sampleRate
-        for at in 6..<60 {
-            for track in CallTrack.allCases { _ = timeline.place(track, hostTime: t0 + Double(at), frameCount: second) }
-        }
-        let before = timeline.written
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.written[.microphone], before[.microphone]! + buffer)
+    /// A second pause changes nothing, nor does a resume without a pause or a pause after the
+    /// end; a pause stamped before the last resume begins at it, one before the start at the
+    /// start, and a resume stamped before its pause ends it where it began.
+    func testWhatAPauseOrAResumeOutOfTurnDoes() {
+        var timeline = CallTimeline(start: t0)
+        timeline.resume(at: t0 + 1)
+        XCTAssertFalse(timeline.isPaused)
+        _ = deliver(&timeline, .microphone, t0, 32_000)
+        timeline.pause(at: t0 + 2)
+        timeline.pause(at: t0 + 3)
+        timeline.resume(at: t0 + 4)
+        XCTAssertEqual(timeline.frame(at: t0 + 5, now: t0 + 5), 48_000)
+        timeline.pause(at: t0 + 1)
+        timeline.resume(at: t0 + 6)
+        XCTAssertEqual(timeline.frame(at: t0 + 7, now: t0 + 7), 48_000)
+        timeline.pause(at: t0 + 8)
+        timeline.resume(at: t0 + 7)
+        XCTAssertEqual(timeline.frame(at: t0 + 9, now: t0 + 9), 80_000)
+
+        var early = CallTimeline(start: t0)
+        early.pause(at: t0 - 5)
+        early.resume(at: t0 + 1)
+        XCTAssertEqual(early.frame(at: t0 + 2, now: t0 + 2), 16_000)
+        _ = early.end(at: t0 + 3, now: t0 + 3)
+        early.pause(at: t0 + 4)
+        XCTAssertFalse(early.isPaused)
     }
 
     /// A buffer on its way when the user pauses or resumes is placed by its own time, not by
-    /// when it arrives: stamped before the pause, written; inside it, left out, before the
-    /// resume or after it; across either edge, its recorded part. While paused, every later
-    /// time reads as the pause's own place, so an hour ahead is left out with them. One whose
-    /// time is not believed goes by the order of the calls: left out while paused, written
-    /// once resumed.
+    /// when it arrives: stamped before the pause, written up to it; inside it, left out, before
+    /// the resume or after it; across the resume, its recorded part. A time wrongly ahead
+    /// while paused is brought to the present and lands in the pause: left out.
     func testABufferOnItsWayAroundAPauseAndAResume() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.microphone, hostTime: t0, frameCount: 31_680)
+        _ = deliver(&timeline, .microphone, t0, 31_680)
         timeline.pause(at: t0 + 2)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 1.98, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 2, frameCount: buffer), [])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3600, frameCount: buffer), [])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 - 3600, frameCount: buffer), [])
-        XCTAssertEqual(timeline.offset, 0)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.98, now: t0 + 2.01), [.frames(0..<buffer)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.99, now: t0 + 2.02), [.frames(0..<160)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 2), [])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 3600, now: t0 + 3), [])
         timeline.resume(at: t0 + 5)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 4.98, frameCount: buffer), [])
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 4.99, frameCount: buffer), [.frames(160..<buffer)])
-        XCTAssertEqual(timeline.written[.microphone], 32_160)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 3600, frameCount: buffer), [.frames(0..<buffer)])
-        XCTAssertEqual(timeline.written[.microphone], 32_480)
-        XCTAssertEqual(timeline.frame(at: t0 + 3600), 32_160)
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.98, now: t0 + 5.01), [])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.99, now: t0 + 5.02), [.frames(160..<buffer)])
+        XCTAssertEqual(timeline.written[.microphone], 32_320)
     }
 
     /// A buffer across the pause's start or its end keeps only its recorded part.
     func testABufferAcrossAPauseKeepsItsRecordedPart() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.microphone, hostTime: t0, frameCount: 31_840)
+        _ = deliver(&timeline, .microphone, t0, 31_840)
         timeline.pause(at: t0 + 2)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 1.99, frameCount: 640), [.frames(0..<160)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 1.99, 640, now: t0 + 2.1), [.frames(0..<160)])
         timeline.resume(at: t0 + 5)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 4.99, frameCount: 640), [.frames(160..<640)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 4.99, 640), [.frames(160..<640)])
         XCTAssertEqual(timeline.written[.microphone], 32_480)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 5.03, frameCount: 640), [.frames(0..<640)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5.03, 640), [.frames(0..<640)])
         timeline.pause(at: t0 + 5.08)
         timeline.resume(at: t0 + 5.09)
-        XCTAssertEqual(timeline.place(.microphone, hostTime: t0 + 5.07, frameCount: 640), [.frames(0..<160), .frames(320..<640)])
+        XCTAssertEqual(deliver(&timeline, .microphone, t0 + 5.07, 640), [.frames(0..<160), .frames(320..<640)])
         XCTAssertEqual(timeline.written[.microphone], 33_600)
     }
 
-    /// The end pads both tracks to one length: where the end falls, or where the longer ends.
-    /// An end past the bound of where either reached is not believed, and the tracks end there.
+    /// A pause after a stall loses nothing after the resume, and the next pause is honoured
+    /// (the verifier's cases).
+    func testAPauseAfterAStallLosesNothingAndTheNextIsHonoured() {
+        var timeline = CallTimeline(start: t0)
+        _ = run(&timeline, [.microphone], 0, 1)
+        timeline.pause(at: t0 + 12)
+        timeline.resume(at: t0 + 612)
+        XCTAssertEqual(run(&timeline, [.microphone], 612, 672), 0)
+        timeline.pause(at: t0 + 672)
+        let before = timeline.written[.microphone]
+        XCTAssertEqual(run(&timeline, [.microphone], 672, 678), 300)
+        XCTAssertEqual(timeline.written[.microphone], before)
+        XCTAssertEqual(before, 72 * 16_000)
+    }
+
+    /// A wrong time before a pause loses nothing after the resume (the verifier's case).
+    func testAPauseAfterAWrongTimeLosesNothing() {
+        var timeline = CallTimeline(start: t0)
+        _ = run(&timeline, [.microphone], 0, 1)
+        _ = deliver(&timeline, .microphone, t0 - 29, now: t0 + 1.02)
+        timeline.pause(at: t0 + 1.02)
+        timeline.resume(at: t0 + 601.02)
+        XCTAssertEqual(run(&timeline, [.microphone], 601.02, 661.02), 0)
+    }
+
+    /// The end pads both tracks to one length: where the end falls, read as a buffer's time
+    /// is, or where the longer ends; a pause under way ends the recording where it began.
     func testTheEndGivesBothTracksOneLength() {
         var timeline = CallTimeline(start: t0)
-        _ = timeline.place(.microphone, hostTime: t0, frameCount: 32_480)
-        _ = timeline.place(.call, hostTime: t0, frameCount: 16_000)
-        XCTAssertEqual(timeline.end(at: t0 + 2.5), [.microphone: 7_520, .call: 24_000])
+        _ = deliver(&timeline, .microphone, t0, 32_480)
+        _ = deliver(&timeline, .call, t0, 16_000)
+        XCTAssertEqual(timeline.end(at: t0 + 2.5, now: t0 + 2.5), [.microphone: 7_520, .call: 24_000])
         XCTAssertEqual(timeline.written, [.microphone: 40_000, .call: 40_000])
-        XCTAssertEqual(timeline.place(.call, hostTime: t0 + 2.6, frameCount: buffer), [])
-        XCTAssertEqual(timeline.end(at: t0 + 3), [:])
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 2.6), [])
+        XCTAssertEqual(timeline.end(at: t0 + 3, now: t0 + 3), [:])
 
         var long = CallTimeline(start: t0)
-        _ = long.place(.call, hostTime: t0, frameCount: 48_000)
-        XCTAssertEqual(long.end(at: t0 + 2), [.microphone: 48_000, .call: 0])
+        _ = deliver(&long, .call, t0, 48_000)
+        XCTAssertEqual(long.end(at: t0 + 2, now: t0 + 3), [.microphone: 48_000, .call: 0])
 
         var paused = CallTimeline(start: t0)
         paused.pause(at: t0 + 2)
-        XCTAssertEqual(paused.end(at: t0 + 10), [.microphone: 32_000, .call: 32_000])
+        XCTAssertEqual(paused.end(at: t0 + 10, now: t0 + 10), [.microphone: 32_000, .call: 32_000])
 
-        var atTheBound = CallTimeline(start: t0)
-        _ = atTheBound.place(.microphone, hostTime: t0, frameCount: 16_000)
-        XCTAssertEqual(atTheBound.end(at: t0 + 11), [.microphone: 160_000, .call: 176_000])
-        var pastIt = CallTimeline(start: t0)
-        _ = pastIt.place(.microphone, hostTime: t0, frameCount: 16_000)
-        XCTAssertEqual(pastIt.end(at: t0 + 11.01), [.microphone: 0, .call: 16_000])
+        var ahead = CallTimeline(start: t0)
+        _ = deliver(&ahead, .microphone, t0, 16_000)
+        XCTAssertEqual(ahead.end(at: 1e18, now: t0 + 1), [.microphone: 8_000, .call: 24_000])
+    }
+
+    /// A mark placed by host time is read as a buffer's time is.
+    func testAMarkIsReadAsABuffersTimeIs() {
+        var timeline = CallTimeline(start: t0)
+        timeline.pause(at: t0 + 10)
+        timeline.resume(at: t0 + 20)
+        XCTAssertEqual(timeline.time(at: t0 + 5, now: t0 + 30), 5)
+        XCTAssertEqual(timeline.time(at: t0 + 15, now: t0 + 30), 10)
+        XCTAssertEqual(timeline.time(at: t0 + 25, now: t0 + 30), 15)
+        XCTAssertEqual(timeline.time(at: t0 + 3600, now: t0 + 30), 20.5)
+        XCTAssertEqual(timeline.time(at: t0 - 3600, now: t0 + 30), 0)
     }
 
     /// A line's time is its place in the recording, where `[00:12:41]` is in the audio.
@@ -363,10 +375,10 @@ final class CallTimelineTests: XCTestCase {
         var timeline = CallTimeline(start: t0)
         let samples = (0..<buffer).map { Int16($0 + 1) }
         for (track, time) in [(CallTrack.microphone, t0), (.microphone, t0 + 0.005), (.call, t0 + 0.5), (.microphone, t0 + 1)] {
-            let writes = timeline.place(track, hostTime: time, frameCount: buffer)
+            let writes = timeline.place(track, hostTime: time, frameCount: buffer, now: time + 0.02)
             try samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
         }
-        for (track, owed) in timeline.end(at: t0 + 1.5) { try writer.appendSilence(owed, to: track) }
+        for (track, owed) in timeline.end(at: t0 + 1.5, now: t0 + 1.5) { try writer.appendSilence(owed, to: track) }
         writer.close()
         let replay = try CallJournal.replay(directory: directory)
         XCTAssertEqual(replay.samples, [.microphone: 24_000, .call: 24_000])
@@ -376,18 +388,15 @@ final class CallTimelineTests: XCTestCase {
     }
 }
 
-// MARK: - The contract over random buffers
+// MARK: - Random calls against what really happened
 
-/// Random calls on one true clock, both tracks following it — with quiets of up to fifteen
-/// minutes on one track, stalls of both shorter and longer than the bound, audio delivered
-/// again, times read wrong by an hour, a billion seconds or past any clock, twice in a row
-/// too, and pauses with buffers on their way across them — and the contract checked on every
-/// buffer: a believed one written whole after silence exactly when it is ahead of its track,
-/// or left out for a believed time before the start or inside a pause; one not believed
-/// written whole with no silence while recording, its time then reading as where it went, and
-/// left out while paused; no silence past the bound of where either track had reached; a
-/// mark placed by host time reading where its audio went; both tracks ending at one length.
-/// Seeded, so a failure is the same on every run.
+/// Random calls scripted on a true clock — each track's buffers captured at true instants and
+/// handed over a little after, now and then late or twice; real quiets on one track, real
+/// stalls of both, real pauses with the tap still capturing through them; and a few stamps
+/// that are wrong — with the timeline judged against a model of the correct recording built
+/// from the script alone: a true moment's place is its time since the start less the pauses
+/// clicked by then, worked out here and never asked of the timeline. Seeded, so a failure is
+/// the same on every run.
 final class CallTimelineRandomTests: XCTestCase {
 
     /// SplitMix64: small, and the same numbers on every Mac.
@@ -406,195 +415,255 @@ final class CallTimelineRandomTests: XCTestCase {
         mutating func seconds(_ range: ClosedRange<Double>) -> Double { Double.random(in: range, using: &self) }
     }
 
-    private let t0: TimeInterval = 86_400.25
-    private let rate = Double(CallJournal.sampleRate)
-    private let farthest = Double(Int32.max)
+    /// One buffer handed over: captured at `time`, carrying `stamp` — its time, or a wrong
+    /// one — at `now`; `again` for the same buffer handed over a second time.
+    private struct Delivery {
+        var track: CallTrack
+        var time: TimeInterval
+        var stamp: TimeInterval
+        var now: TimeInterval
+        var again: Bool
+    }
 
-    /// What a buffer's stamp is: its true time, give or take jitter; audio delivered again;
-    /// or a time read wrong.
-    private enum Stamp { case real, again, wrong }
+    private enum Event {
+        case deliver(Delivery)
+        case pause(TimeInterval)
+        case resume(TimeInterval)
 
-    func testRandomCallsKeepTheContract() {
-        let bound = Int(CallTimeline.vouched * rate), tolerance = CallTimeline.tolerance
-        var checked = (believed: 0, silence: 0, quietFilled: 0, quietFilledAfterLongStall: 0, notBelieved: 0, leftOutPaused: 0,
-                       wrongTwice: 0, partial: 0, outside: 0, marks: 0, inPastPauseWritten: 0)
-        for seed in 0..<500 {
-            var random = Seeded(state: UInt64(seed))
-            var timeline = CallTimeline(start: t0)
-            var cursor: [CallTrack: TimeInterval] = [.microphone: t0, .call: t0]
-            // The recorded stretches of the recording's clock, kept here as the pauses make them.
-            var spans: [(from: TimeInterval, to: TimeInterval)] = [(t0, .infinity)]
-            var pausedAt: TimeInterval?
-            var wrongAgain: (track: CallTrack, time: TimeInterval)?
-            var longStall = false
-            func clock(_ hostTime: TimeInterval) -> TimeInterval {
-                min(max(hostTime, t0 - farthest), t0 + farthest) - timeline.offset
+        var now: TimeInterval {
+            switch self {
+            case .deliver(let delivery): delivery.now
+            case .pause(let at), .resume(let at): at
             }
-            for step in 0..<200 {
-                let context = "seed \(seed), step \(step)"
-                let roll = random.below(100)
-                if roll < 3, wrongAgain == nil {
-                    let now = cursor.values.max()!
-                    if let from = pausedAt {
-                        let resumed = now + random.seconds(0...30)
-                        timeline.resume(at: resumed)
-                        let to = max(clock(resumed), from)
-                        spans.append((to, .infinity))
-                        pausedAt = nil
-                        // What was captured while paused may still be on its way.
-                        for track in CallTrack.allCases { cursor[track] = max(cursor[track]!, resumed - random.seconds(0...0.05)) }
-                    } else {
-                        timeline.pause(at: now)
-                        let at = max(clock(now), spans.last!.from)
-                        spans[spans.count - 1].to = at
-                        pausedAt = at
+        }
+
+        /// A click goes before a buffer handed over at the same moment.
+        var order: Int {
+            if case .deliver = self { return 1 }
+            return 0
+        }
+    }
+
+    private typealias Stretch = (from: TimeInterval, to: TimeInterval)
+
+    private let rate = Double(CallJournal.sampleRate)
+
+    func testRandomCallsMatchWhatReallyHappened() {
+        let tolerance = Double(CallTimeline.tolerance)
+        var counts = (deliveries: 0, inStep: 0, marks: 0, inStepTogether: 0, quietsFilled: 0, stallsFilled: 0, leftOutInPause: 0,
+                      acrossAnEdge: 0, again: 0, wrong: 0, wrongWhole: 0, mended: 0)
+        for seed in 0..<60 {
+            var random = Seeded(state: UInt64(seed) &+ 1)
+            let t0 = 86_400.25 + random.seconds(0...1_000)
+            let duration = [0.02, 0.1][random.below(2)]
+            let frameCount = Int((duration * rate).rounded())
+            let length = random.seconds(60...300)
+
+            // What really happened.
+            var stalls: [Stretch] = []
+            for _ in 0..<(2 + random.below(9)) {
+                let from = t0 + random.seconds(1...length)
+                stalls.append((from, from + (random.below(4) == 0 ? random.seconds(11...120) : random.seconds(0.05...3))))
+            }
+            var quiets: [CallTrack: [Stretch]] = [.microphone: [], .call: []]
+            for _ in 0..<(1 + random.below(6)) {
+                let from = t0 + random.seconds(1...length)
+                let quiet = [random.seconds(0.05...5), random.seconds(5...60), random.seconds(60...300)][random.below(3)]
+                quiets[.call]!.append((from, from + quiet))
+            }
+            for _ in 0..<random.below(4) {
+                let from = t0 + random.seconds(1...length)
+                quiets[.microphone]!.append((from, from + random.seconds(0.05...10)))
+            }
+            var pauses: [Stretch] = []
+            var nextPause = t0 + random.seconds(2...20)
+            for _ in 0..<random.below(3) {
+                let to = nextPause + random.seconds(1...120)
+                guard to < t0 + length - 1 else { break }
+                pauses.append((nextPause, to))
+                nextPause = to + random.seconds(1...60)
+            }
+            var events: [Event] = pauses.flatMap { [Event.pause($0.from), .resume($0.to)] }
+            for track in CallTrack.allCases {
+                let phase = random.seconds(0...duration)
+                var handed = t0
+                for index in 0... {
+                    let time = t0 + phase + Double(index) * duration
+                    guard time + duration <= t0 + length else { break }
+                    if (stalls + quiets[track]!).contains(where: { $0.from < time + duration && time < $0.to }) { continue }
+                    // The microphone hands a buffer over once its last sample is in; an output
+                    // device stamps one with when it will be heard, up to 0.3 s from now.
+                    var now = time + duration + (track == .microphone ? random.seconds(0.001...0.03) : random.seconds(-0.3...0.03))
+                    if random.below(50) == 0 { now += random.seconds(0.2...3) }
+                    handed = max(now, handed + 0.0001)
+                    var stamp = time
+                    if random.below(1_500) == 0 {
+                        stamp = [time + 3600, time - 3600, time + 1e9, time - 1e9, time + 5, time - 5, .nan, .infinity,
+                                 -.infinity][random.below(9)]
                     }
-                    XCTAssertEqual(timeline.isPaused, pausedAt != nil, context)
+                    events.append(.deliver(Delivery(track: track, time: time, stamp: stamp, now: handed, again: false)))
+                    if random.below(2_000) == 0 {
+                        handed += 0.0005
+                        events.append(.deliver(Delivery(track: track, time: time, stamp: stamp, now: handed, again: true)))
+                    }
+                }
+            }
+            events.sort { ($0.now, $0.order) < ($1.now, $1.order) }
+
+            /// The correct recording's place of a true moment, in seconds: its time since the
+            /// start less the pauses clicked by `now`, one still open running on.
+            func place(_ time: TimeInterval, knownAt now: TimeInterval) -> Double {
+                var paused = 0.0
+                for pause in pauses where pause.from <= now {
+                    paused += max(0, min(time, pause.to <= now ? pause.to : .infinity) - pause.from)
+                }
+                return max(time, t0) - t0 - paused
+            }
+
+            var timeline = CallTimeline(start: t0)
+            // How many samples a track may be ahead of its true place, from audio handed over
+            // twice or stamped too far on, until a real gap at least that long.
+            var lead: [CallTrack: Double] = [.microphone: 0, .call: 0]
+            var previousEnd: [CallTrack: TimeInterval] = [.microphone: t0, .call: t0]
+            var inStep: [CallTrack: Bool] = [.microphone: true, .call: true]
+            var lastNow = t0
+            for event in events {
+                guard case .deliver(let delivery) = event else {
+                    if case .pause(let at) = event { timeline.pause(at: at) }
+                    if case .resume(let at) = event { timeline.resume(at: at) }
                     continue
                 }
-                let lagging: CallTrack = cursor[.microphone]! <= cursor[.call]! ? .microphone : .call
-                var track: CallTrack = random.below(4) == 0 ? (lagging == .microphone ? .call : .microphone) : lagging
-                let frameCount = [1, 160, 320, 320, 320, 441, 1_024, 16_000, 160_000, 960_000][random.below(10)]
-                let length = Double(frameCount) / rate
-                var stamp = Stamp.real
-                var hostTime = cursor[track]! + random.seconds(-0.005...0.005)
-                if let again = wrongAgain {
-                    track = again.track
-                    hostTime = again.time
-                    stamp = .wrong
-                    wrongAgain = nil
-                    checked.wrongTwice += 1
-                } else {
-                    switch roll {
-                    case 3..<9:
-                        cursor[track]! += [random.seconds(0.02...3), random.seconds(3...60), random.seconds(60...900)][random.below(3)]
-                        hostTime = cursor[track]!
-                    case 9..<12:
-                        let stall = random.below(2) == 0 ? random.seconds(0.1...9) : random.seconds(11...120)
-                        for each in CallTrack.allCases { cursor[each]! += stall }
-                        longStall = longStall || stall > CallTimeline.vouched
-                        hostTime = cursor[track]!
-                    case 12..<16:
-                        hostTime = cursor[track]! - random.seconds(0...1)
-                        stamp = .again
-                    case 16..<22:
-                        let now = cursor[track]!
-                        var wrong = [t0 + 3600, t0 - 3600, now + 1e9, now - 3600, now - 60, 1e18, -1e18, .nan, .infinity]
-                        // Inside the last pause that has ended, on the host clock.
-                        if spans.count > 1, spans[spans.count - 1].from > spans[spans.count - 2].to {
-                            wrong.append((spans[spans.count - 2].to + spans[spans.count - 1].from) / 2 + timeline.offset)
-                        }
-                        hostTime = wrong[random.below(wrong.count)]
-                        stamp = .wrong
-                        if hostTime.isFinite, random.below(3) == 0 { wrongAgain = (track, hostTime + length) }
-                    default: break
-                    }
-                }
-                if stamp != .again { cursor[track]! += length }
+                let track = delivery.track, time = delivery.time, now = delivery.now
+                lastNow = max(lastNow, now)
+                let context = "seed \(seed), \(track) captured \(time - t0) s in, handed over at \(now - t0)"
+                let before = timeline.written[track] ?? 0
+                let writes = timeline.place(track, hostTime: delivery.stamp, frameCount: frameCount, now: now)
+                counts.deliveries += 1
 
-                let end = timeline.written[track] ?? 0
-                let ends = CallTrack.allCases.map { timeline.written[$0] ?? 0 }
-                let offset = timeline.offset, paused = timeline.isPaused
-                let at = hostTime.isFinite ? clock(hostTime) : .nan
-                let place = hostTime.isFinite ? timeline.place(at: hostTime) : 0
-                let believed = at.isFinite && ends.contains { abs(place - $0) <= bound }
-                let writes = timeline.place(track, hostTime: hostTime, frameCount: frameCount)
-
-                // What the writes add up to is what the track now holds; silence comes only
-                // first, only for a gap, and never past the bound of where either had reached.
-                var added = 0, ranges: [Range<Int>] = []
+                var silence = 0, written = 0, ranges: [Range<Int>] = []
                 for (index, write) in writes.enumerated() {
                     switch write {
                     case .silence(let count):
                         XCTAssertEqual(index, 0, "silence only ahead of the frames, \(context)")
-                        XCTAssertGreaterThan(count, tolerance, context)
-                        XCTAssertLessThanOrEqual(end + count, ends.max()! + bound, "silence past the bound, \(context)")
-                        added += count
+                        silence = count
                     case .frames(let range):
                         ranges.append(range)
-                        added += range.count
+                        written += range.count
                     }
                 }
-                XCTAssertEqual(timeline.written[track] ?? 0, end + added, context)
+                let after = timeline.written[track] ?? 0
+                XCTAssertEqual(after, before + silence + written, context)
                 for (earlier, later) in zip(ranges, ranges.dropFirst()) { XCTAssertLessThan(earlier.upperBound, later.lowerBound, context) }
                 XCTAssertTrue(ranges.allSatisfy { !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= frameCount }, context)
+                // No silence carries a track past real time.
+                if silence > 0 {
+                    XCTAssertLessThanOrEqual(Double(before + silence), place(now + CallTimeline.lead, knownAt: now) * rate + 1,
+                                             "silence past real time, \(context)")
+                }
 
-                if !believed {
-                    if paused {
-                        // Left out by the order of the calls, the clock as it was.
-                        XCTAssertEqual(writes, [], context)
-                        XCTAssertEqual(timeline.offset, offset, context)
-                        checked.leftOutPaused += 1
+                let known = pauses.filter { $0.from <= now }
+                let pausedNow = known.contains { $0.to > now }
+                func overlap(_ from: TimeInterval, _ to: TimeInterval, _ stretches: [Stretch]) -> Double {
+                    stretches.reduce(0) { $0 + max(0, min(to, $1.to > now ? .infinity : $1.to) - max(from, $1.from)) }
+                }
+                let inKnownPause = overlap(time, time + duration, known)
+                let inPauseToCome = pauses.filter { $0.from > now }.reduce(0.0) { $0 + max(0, min(time + duration, $1.to) - max(time, $1.from)) }
+
+                if delivery.stamp == time {
+                    // Its frames in recorded time are written, all of them, once each time it is handed over.
+                    if inKnownPause == 0 {
+                        XCTAssertEqual(ranges, [0..<frameCount], "a frame lost, \(context)")
                     } else {
-                        // Never dropped for its time, no silence for it, and its time now reads
-                        // as where it went, or where the other track is when this one is in a quiet.
-                        XCTAssertEqual(writes, [.frames(0..<frameCount)], context)
-                        if at.isFinite, spans.dropLast().contains(where: { $0.to < at }),
-                           !spans.contains(where: { $0.from <= at && at < $0.to }), at >= t0 {
-                            checked.inPastPauseWritten += 1
+                        XCTAssertEqual(Double(written), (duration - inKnownPause) * rate, accuracy: 2, context)
+                        if written == 0 { counts.leftOutInPause += 1 } else { counts.acrossAnEdge += 1 }
+                    }
+                    if delivery.again {
+                        lead[track]! += Double(written) + 1
+                        inStep[track] = false
+                        counts.again += 1
+                        continue
+                    }
+                    let gap = (place(time, knownAt: now) - place(previousEnd[track]!, knownAt: now)) * rate
+                    // What is left under a sample is the arithmetic, not a lead.
+                    let owed = lead[track]!
+                    lead[track] = owed - gap < 1 ? 0 : owed - gap
+                    let truePlace = place(time + duration, knownAt: now) * rate
+                    if written == 0 {
+                        // Left out, wholly inside a pause: a quiet before it waits for the
+                        // track's next buffer in recorded time.
+                        inStep[track] = false
+                    } else if lead[track]! == 0 {
+                        // In step: the track ends where this buffer truly ends — so a quiet or a
+                        // stall before it came out as silence of its length — and a mark placed
+                        // at its first moment is where its first sample went.
+                        XCTAssertEqual(Double(after), truePlace, accuracy: tolerance + 1, "out of step, \(context)")
+                        counts.inStep += 1
+                        if owed > 0 { counts.mended += 1 }
+                        if written == frameCount {
+                            XCTAssertEqual(Double(timeline.frame(at: time, now: now)), Double(after - written), accuracy: tolerance + 1,
+                                           "a mark off its audio, \(context)")
+                            counts.marks += 1
                         }
-                        if at.isFinite {
-                            let target = ends.max()! - end > bound ? ends.max()! : end
-                            XCTAssertEqual(Double(timeline.frame(at: hostTime)), Double(target), accuracy: 1, context)
-                        } else {
-                            XCTAssertEqual(timeline.offset, offset, context)
+                        if Double(silence) > 10 * rate {
+                            let stalled = stalls.contains { $0.to - $0.from > 10 && $0.from >= previousEnd[track]! && $0.to <= time }
+                            if stalled { counts.stallsFilled += 1 } else { counts.quietsFilled += 1 }
                         }
-                        checked.notBelieved += 1
+                        inStep[track] = true
+                    } else {
+                        // Ahead by what was handed over twice or stamped too far on; never behind.
+                        XCTAssertGreaterThanOrEqual(Double(after), truePlace - tolerance - 1, "a frame lost, \(context)")
+                        inStep[track] = false
+                    }
+                    // Both tracks in step and handed over up to within a buffer of each other
+                    // hold within a buffer of each other.
+                    let other: CallTrack = track == .microphone ? .call : .microphone
+                    if inStep[track]!, inStep[other]!, abs(previousEnd[other]! - (time + duration)) <= duration {
+                        XCTAssertLessThanOrEqual(abs(after - (timeline.written[other] ?? 0)), frameCount + 2 * CallTimeline.tolerance + 2,
+                                                 "the tracks apart, \(context)")
+                        counts.inStepTogether += 1
                     }
                 } else {
-                    XCTAssertEqual(timeline.offset, offset, "a believed time moves no clock, \(context)")
-                    checked.believed += 1
-                    let whole = spans.contains { $0.from <= at && at + length <= $0.to }
-                    let outside = spans.allSatisfy { $0.to <= at || $0.from >= at + length }
-                    if whole {
-                        if place > end + tolerance {
-                            XCTAssertEqual(writes, [.silence(place - end), .frames(0..<frameCount)], context)
-                            checked.silence += 1
-                            if place - end > bound {
-                                checked.quietFilled += 1
-                                if longStall { checked.quietFilledAfterLongStall += 1 }
-                            }
-                        } else {
-                            XCTAssertEqual(writes, [.frames(0..<frameCount)], context)
-                        }
-                        // A mark placed by host time at the end of a buffer stamped with its
-                        // true time, and not behind its track, is where it ends in the file.
-                        if stamp == .real, place >= end - tolerance {
-                            XCTAssertEqual(Double(timeline.frame(at: hostTime + length)), Double(timeline.written[track]!),
-                                           accuracy: Double(tolerance + 1), "a mark off its audio, \(context)")
-                            checked.marks += 1
-                        }
-                    } else if outside {
-                        XCTAssertEqual(writes, [], context)
-                        checked.outside += 1
-                    } else {
-                        let recorded = spans.reduce(0.0) { $0 + max(0, min($1.to, at + length) - max($1.from, at)) }
-                        XCTAssertEqual(Double(ranges.reduce(0) { $0 + $1.count }), recorded * rate, accuracy: Double(2 * spans.count),
-                                       context)
-                        checked.partial += 1
+                    counts.wrong += 1
+                    if delivery.stamp.isNaN {
+                        XCTAssertEqual(writes, pausedNow ? [] : [.frames(0..<frameCount)], context)
+                    } else if !pausedNow, inKnownPause == 0, overlap(delivery.stamp, delivery.stamp + duration, known) == 0 {
+                        // A wrong time loses no frame outside a pause.
+                        XCTAssertEqual(ranges, [0..<frameCount], "a frame lost to a wrong time, \(context)")
+                        counts.wrongWhole += 1
                     }
+                    // Ahead by what it wrote beyond its frames in recorded time — all of them, if
+                    // handed over twice; a buffer captured in a pause but stamped outside it is
+                    // written — and by up to the present's lead, if stamped too far on.
+                    lead[track]! += (delivery.again ? Double(written) : max(0, Double(written) - (duration - inKnownPause) * rate)) + 1
+                    if delivery.stamp > time {
+                        lead[track]! += max(0, place(now + CallTimeline.lead, knownAt: now) - place(time, knownAt: now)) * rate + 1
+                    }
+                    inStep[track] = false
                 }
+                lead[track]! += inPauseToCome * rate
+                previousEnd[track] = time + duration
             }
             let reached = timeline.written.values.max() ?? 0
             let before = timeline.written
-            let owed = timeline.end(at: [cursor.values.max()!, t0 + 1e9, t0 - 1][random.below(3)])
-            let mic = timeline.written[.microphone], call = timeline.written[.call]
-            XCTAssertEqual(mic, call, "both tracks end at one length, seed \(seed)")
-            XCTAssertGreaterThanOrEqual(mic ?? 0, reached, "seed \(seed)")
-            XCTAssertLessThanOrEqual(mic ?? 0, reached + bound, "silence at the end past the bound, seed \(seed)")
+            let endNow = max(lastNow, t0 + length) + 0.01
+            let owed = timeline.end(at: t0 + length, now: endNow)
+            XCTAssertEqual(timeline.written[.microphone], timeline.written[.call], "both tracks end at one length, seed \(seed)")
+            let last = max(place(t0 + length, knownAt: endNow) * rate, Double(reached))
+            XCTAssertEqual(Double(timeline.written[.microphone] ?? 0), last, accuracy: 1, "seed \(seed)")
             for track in CallTrack.allCases { XCTAssertEqual((before[track] ?? 0) + (owed[track] ?? 0), timeline.written[track], "seed \(seed)") }
         }
-        // Every kind of buffer was met, so the loop checked what it says it checks.
-        XCTAssertGreaterThan(checked.believed, 30_000)
-        XCTAssertGreaterThan(checked.silence, 2_500)
-        XCTAssertGreaterThan(checked.quietFilled, 1_000)
-        XCTAssertGreaterThan(checked.quietFilledAfterLongStall, 500)
-        XCTAssertGreaterThan(checked.notBelieved, 5_000)
-        XCTAssertGreaterThan(checked.leftOutPaused, 1_000)
-        XCTAssertGreaterThan(checked.wrongTwice, 500)
-        XCTAssertGreaterThan(checked.partial, 500)
-        XCTAssertGreaterThan(checked.outside, 5_000)
-        XCTAssertGreaterThan(checked.marks, 15_000)
-        XCTAssertGreaterThan(checked.inPastPauseWritten, 20)
+        // Every kind of moment was met, so the test checked what it says it checks.
+        XCTAssertGreaterThan(counts.deliveries, 200_000)
+        XCTAssertGreaterThan(counts.inStep, 50_000)
+        XCTAssertGreaterThan(counts.marks, 50_000)
+        XCTAssertGreaterThan(counts.inStepTogether, 1_500)
+        XCTAssertGreaterThan(counts.quietsFilled, 5)
+        XCTAssertGreaterThan(counts.stallsFilled, 15)
+        XCTAssertGreaterThan(counts.leftOutInPause, 40_000)
+        XCTAssertGreaterThan(counts.acrossAnEdge, 50)
+        XCTAssertGreaterThan(counts.again, 80)
+        XCTAssertGreaterThan(counts.wrong, 100)
+        XCTAssertGreaterThan(counts.wrongWhole, 60)
+        XCTAssertGreaterThan(counts.mended, 40)
     }
 }

@@ -46,7 +46,7 @@ public struct CallMark: Codable, Equatable, Sendable {
     }
 
     public var kind: Kind
-    /// Seconds into the recording (`CallTimeline.time(at:)`).
+    /// Seconds into the recording (`CallTimeline.time(at:now:)`).
     public var at: TimeInterval
 
     public init(_ kind: Kind, at: TimeInterval) {
