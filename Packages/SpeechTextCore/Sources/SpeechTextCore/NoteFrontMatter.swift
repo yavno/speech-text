@@ -45,7 +45,7 @@ public struct FrontMatter: Equatable, Sendable {
         items = []
         var blanks: [Substring] = []
         for line in physicalLines(raw) {
-            let content = lineContent(line)
+            let content = Self.scalars(lineContent(line))
             if isBlank(line) {
                 blanks.append(line)
             } else if let last = items.indices.last, items[last].key != nil, Self.continues(content) {
@@ -54,7 +54,7 @@ public struct FrontMatter: Equatable, Sendable {
             } else {
                 items += blanks.map { Item(key: nil, raw: String($0)) }
                 blanks = []
-                items.append(Item(key: Self.key(of: content), raw: String(line)))
+                items.append(Item(key: Self.keyAndValue(content)?.key, raw: String(line)))
             }
         }
         items += blanks.map { Item(key: nil, raw: String($0)) }
@@ -65,20 +65,17 @@ public struct FrontMatter: Equatable, Sendable {
     public var keys: [String] { items.compactMap(\.key) }
 
     /// Whether this is front matter beyond doubt: every line a key, a line a key runs on to,
-    /// or a blank one; no key twice; and every key in `owned` that is there readable, so that
+    /// or a blank one; no key of `owned` twice, and each that is there readable, so that
     /// writing it loses nothing. A heading, a comment, a marker or a sentence is none of these
     /// — which is what a deleted closing `---` leaves between the opening one and a later rule
     /// in the note's body, a rule that would otherwise be taken for the front matter's end.
+    /// A key of the user's may be there twice: it is theirs, and only kept.
     func isCertain(owning owned: [String]) -> Bool {
-        var seen: Set<String> = []
-        for item in items {
-            if let key = item.key {
-                guard seen.insert(key).inserted else { return false }
-            } else if !isBlank(Substring(item.raw)) {
-                return false
-            }
+        guard items.allSatisfy({ $0.key != nil || isBlank(Substring($0.raw)) }) else { return false }
+        return owned.allSatisfy { key in
+            let count = keys.lazy.filter { $0 == key }.count
+            return count == 0 || (count == 1 && self[key] != nil)
         }
-        return owned.allSatisfy { !seen.contains($0) || self[$0] != nil }
     }
 
     var raw: String { items.map(\.raw).joined() }
@@ -124,94 +121,116 @@ public struct FrontMatter: Equatable, Sendable {
 
     // MARK: Reading
 
+    // Read scalar by scalar, never by Character: a value that opens with a combining mark, a
+    // joiner, a variation selector or an emoji modifier makes one Character with the space
+    // before it, and the colon would no longer be followed by a space.
+    private typealias Scalars = ArraySlice<Unicode.Scalar>
+
+    private static func scalars(_ text: Substring) -> Scalars { ArraySlice(text.unicodeScalars) }
+
+    private static func string(_ scalars: Scalars) -> String { String(String.UnicodeScalarView(scalars)) }
+
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool { scalar == " " || scalar == "\t" }
+
+    /// Spaces and tabs off both ends, the only whitespace YAML takes off a value.
+    private static func trimmed(_ scalars: Scalars) -> Scalars {
+        guard let first = scalars.firstIndex(where: { !isSpace($0) }) else { return scalars[scalars.endIndex...] }
+        return scalars[first...scalars.lastIndex(where: { !isSpace($0) })!]
+    }
+
     /// A line that belongs to the key above it: indented, or a list item, which YAML also
     /// allows at the key's own column.
-    private static func continues(_ content: Substring) -> Bool {
+    private static func continues(_ content: Scalars) -> Bool {
         guard let first = content.first else { return false }
-        return first == " " || first == "\t" || content == "-" || content.hasPrefix("- ")
+        return isSpace(first) || (first == "-" && (content.count == 1 || isSpace(content[content.startIndex + 1])))
     }
 
-    /// The key a line opens, or nil for a comment, a blank line or a line that opens none.
-    private static func key(of content: Substring) -> String? {
-        keyColon(content).map { content[..<$0].trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    /// The colon that ends a key: the first one followed by a space or the end of the line,
-    /// as in YAML, so a key may hold a colon of its own.
-    private static func keyColon(_ content: Substring) -> Substring.Index? {
-        guard let first = content.first, first != "#", first != " ", first != "\t", first != "-" else { return nil }
+    /// The key a line opens and what follows its colon, or nil for a comment, a blank line or a
+    /// line that opens none. The colon is the first one followed by a space or the end of the
+    /// line, as in YAML, so a key may hold a colon of its own; a quoted key ends at its quote.
+    private static func keyAndValue(_ content: Scalars) -> (key: String, value: Scalars)? {
+        guard let first = content.first, first != "#", !isSpace(first), first != "-" else { return nil }
+        if first == "\"" || first == "'" {
+            guard let (key, rest) = quoted(content), rest.first == ":",
+                  rest.count == 1 || isSpace(rest[rest.startIndex + 1]) else { return nil }
+            return (key, rest.dropFirst())
+        }
         var index = content.startIndex
         while index < content.endIndex {
-            let next = content.index(after: index)
-            if content[index] == ":", next == content.endIndex || content[next] == " " || content[next] == "\t" {
-                return index
+            if content[index] == ":", index + 1 == content.endIndex || isSpace(content[index + 1]) {
+                let key = trimmed(content[..<index])
+                return key.isEmpty ? nil : (string(key), content[(index + 1)...])
             }
-            index = next
+            index += 1
         }
         return nil
     }
 
     private static func value(of raw: String) -> Value? {
-        let lines = physicalLines(Substring(raw)).map(lineContent)
-        guard let first = lines.first, let colon = keyColon(first) else { return nil }
-        let rest = first[first.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-        let more = lines.dropFirst().filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let lines = physicalLines(Substring(raw)).map { scalars(lineContent($0)) }
+        guard let first = lines.first, let (_, after) = keyAndValue(first) else { return nil }
+        let rest = trimmed(after)
+        let more = lines.dropFirst().filter { !trimmed($0).isEmpty }
         if rest.isEmpty {
             if more.isEmpty { return .text("") }
             var list: [String] = []
             for line in more {
-                let item = line.drop { $0 == " " || $0 == "\t" }
-                guard item == "-" || item.hasPrefix("- ") else { return nil }
+                let item = line.drop(while: isSpace)
+                guard item.first == "-", item.count == 1 || isSpace(item[item.startIndex + 1]) else { return nil }
                 guard let value = scalar(item.dropFirst()) else { return nil }
                 list.append(value)
             }
             return .list(list)
         }
         guard more.isEmpty else { return nil }
-        if rest.hasPrefix("[") { return flowList(Substring(rest)).map(Value.list) }
-        return scalar(Substring(rest)).map(Value.text)
+        if rest.first == "[" { return flowList(rest).map(Value.list) }
+        return scalar(rest).map(Value.text)
     }
 
     /// A scalar as YAML reads it: double-quoted with its escapes, single-quoted with `''`,
     /// or plain up to a comment. Nil for what this reader does not take — an anchor, a tag,
     /// a block of text, a map.
-    static func scalar(_ text: Substring) -> String? {
-        let text = text.trimmingCharacters(in: .whitespaces)
+    static func scalar(_ text: Substring) -> String? { scalar(scalars(text)) }
+
+    private static func scalar(_ text: Scalars) -> String? {
+        let text = trimmed(text)
         guard let first = text.first else { return "" }
         if first == "\"" || first == "'" {
-            guard let (value, rest) = quoted(Substring(text)) else { return nil }
-            let tail = rest.trimmingCharacters(in: .whitespaces)
-            return tail.isEmpty || tail.hasPrefix("#") ? value : nil
+            guard let (value, rest) = quoted(text) else { return nil }
+            let tail = trimmed(rest)
+            return tail.isEmpty || tail.first == "#" ? value : nil
         }
-        if "[]{}|>&*!%@`".contains(first) { return nil }
-        var plain = Substring(text)
-        if let comment = plain.range(of: " #") { plain = plain[..<comment.lowerBound] }
-        return plain.trimmingCharacters(in: .whitespaces)
+        if "[]{}|>&*!%@`".unicodeScalars.contains(first) { return nil }
+        var end = text.endIndex
+        if let comment = text.indices.first(where: { $0 > text.startIndex && text[$0] == "#" && isSpace(text[$0 - 1]) }) {
+            end = comment
+        }
+        return string(trimmed(text[..<end]))
     }
 
     /// The quoted string at the start of `text`, and what follows its closing quote.
-    private static func quoted(_ text: Substring) -> (String, Substring)? {
+    private static func quoted(_ text: Scalars) -> (String, Scalars)? {
         let quote = text.first!
-        var value = ""
-        var index = text.index(after: text.startIndex)
+        var value = String.UnicodeScalarView()
+        var index = text.startIndex + 1
         while index < text.endIndex {
-            let character = text[index]
-            index = text.index(after: index)
-            if character == quote {
+            let scalar = text[index]
+            index += 1
+            if scalar == quote {
                 if quote == "'", index < text.endIndex, text[index] == "'" {
                     value.append("'")
-                    index = text.index(after: index)
+                    index += 1
                     continue
                 }
-                return (value, text[index...])
+                return (String(value), text[index...])
             }
-            guard quote == "\"", character == "\\" else {
-                value.append(character)
+            guard quote == "\"", scalar == "\\" else {
+                value.append(scalar)
                 continue
             }
             guard index < text.endIndex else { return nil }
             let escape = text[index]
-            index = text.index(after: index)
+            index += 1
             switch escape {
             case "n": value.append("\n")
             case "t": value.append("\t")
@@ -223,10 +242,12 @@ public struct FrontMatter: Equatable, Sendable {
             case "P": value.append("\u{2029}")
             case "x", "u", "U":
                 let digits = escape == "x" ? 2 : escape == "u" ? 4 : 8
-                guard let end = text.index(index, offsetBy: digits, limitedBy: text.endIndex),
-                      let code = UInt32(text[index..<end], radix: 16), let scalar = Unicode.Scalar(code) else { return nil }
-                value.unicodeScalars.append(scalar)
-                index = end
+                guard index + digits <= text.endIndex,
+                      let code = UInt32(string(text[index..<index + digits]), radix: 16), let scalar = Unicode.Scalar(code) else {
+                    return nil
+                }
+                value.append(scalar)
+                index += digits
             default: value.append(escape)
             }
         }
@@ -234,22 +255,22 @@ public struct FrontMatter: Equatable, Sendable {
     }
 
     /// `[a, "b, c", 'd']`, or nil for a list with a list or a map inside it.
-    private static func flowList(_ text: Substring) -> [String]? {
+    private static func flowList(_ text: Scalars) -> [String]? {
         var body = text.dropFirst()
         var items: [String] = []
         while true {
-            body = body.drop { $0 == " " || $0 == "\t" }
+            body = body.drop(while: isSpace)
             guard let first = body.first else { return nil }
             if first == "]" {
-                let tail = body.dropFirst().trimmingCharacters(in: .whitespaces)
-                return tail.isEmpty || tail.hasPrefix("#") ? items : nil
+                let tail = trimmed(body.dropFirst())
+                return tail.isEmpty || tail.first == "#" ? items : nil
             }
             if first == "\"" || first == "'" {
                 guard let (value, rest) = quoted(body) else { return nil }
                 items.append(value)
-                body = rest.drop { $0 == " " || $0 == "\t" }
+                body = rest.drop(while: isSpace)
             } else {
-                guard !"[{".contains(first) else { return nil }
+                guard first != "[", first != "{" else { return nil }
                 let end = body.firstIndex { $0 == "," || $0 == "]" } ?? body.endIndex
                 guard let value = scalar(body[..<end]) else { return nil }
                 items.append(value)
@@ -280,14 +301,17 @@ public struct FrontMatter: Equatable, Sendable {
     }
 
     /// Whether a plain scalar would be read as something else — a number, a date, true or
-    /// null, a list, a comment — or not read at all.
+    /// null, a list, a comment — or not read as it was written: one that opens with a scalar
+    /// that joins the one before it, a space of any kind at either end, an invisible one.
     static func needsQuotes(_ text: String, inList: Bool) -> Bool {
-        guard let first = text.first, let last = text.last else { return true }
-        if first.isWhitespace || last.isWhitespace || last == ":" { return true }
-        if "-?:,[]{}#&*!|>'\"%@`".contains(first) { return true }
-        if text.contains(": ") || text.contains(" #") || text.contains(":\t") { return true }
-        if inList, text.contains(where: { ",[]{}".contains($0) }) { return true }
-        if text.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x85 || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
+        let scalars = Array(text.unicodeScalars)
+        guard let first = scalars.first, let last = scalars.last else { return true }
+        if first.properties.isWhitespace || last.properties.isWhitespace || last == ":" || joins(first) { return true }
+        if "-?:,[]{}#&*!|>'\"%@`".unicodeScalars.contains(first) { return true }
+        for (a, b) in zip(scalars, scalars.dropFirst()) where (a == ":" && isSpace(b)) || (isSpace(a) && b == "#") { return true }
+        if inList, scalars.contains(where: { ",[]{}".unicodeScalars.contains($0) }) { return true }
+        if scalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
+            || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
             return true
         }
         let lower = text.lowercased()
@@ -296,8 +320,16 @@ public struct FrontMatter: Equatable, Sendable {
         }
         if Double(text) != nil || text.hasPrefix("0x") || text.hasPrefix("0o") { return true }
         // A date or a time is read as one: "2026-11-25", "14:02".
-        if first.isNumber, text.allSatisfy({ $0.isNumber || "-:.TtZz+ ".contains($0) }) { return true }
+        let dateLike = "0123456789-:.TtZz+ ".unicodeScalars
+        if ("0"..."9").contains(first), scalars.allSatisfy({ dateLike.contains($0) }) { return true }
         return false
+    }
+
+    /// A scalar that joins the one before it into one character.
+    private static func joins(_ scalar: Unicode.Scalar) -> Bool {
+        let properties = scalar.properties
+        return properties.isGraphemeExtend || properties.isEmojiModifier || properties.generalCategory == .spacingMark
+            || properties.generalCategory == .format
     }
 
     static func doubleQuoted(_ text: String) -> String {
@@ -309,7 +341,7 @@ public struct FrontMatter: Equatable, Sendable {
             case "\n": out += "\\n"
             case "\t": out += "\\t"
             case "\r": out += "\\r"
-            case "\u{85}", "\u{2028}", "\u{2029}": out += String(format: "\\u%04X", scalar.value)
+            case "\u{85}", "\u{2028}", "\u{2029}", "\u{FEFF}": out += String(format: "\\u%04X", scalar.value)
             default:
                 if scalar.value < 0x20 || scalar.value == 0x7F {
                     out += String(format: "\\x%02X", scalar.value)

@@ -72,9 +72,11 @@ public struct CallNote: Equatable, Sendable {
     /// section switched off is never written, whoever asks.
     ///
     /// While the note is `recording` or `live` this is the call session's write, and a
-    /// heading is written in `words`' language whatever the file's says. A `final` note is
-    /// written only when the user asks (`askedByUser`) — the final pass run again — and then
-    /// keeps the headings it has.
+    /// heading is written in `words`' language whatever the file's says. Any other note is
+    /// final to the session — one whose `status` says `final`, and one whose `status` is
+    /// missing, empty, a list or a word it does not know, since a guess there could write over
+    /// the user's corrections — and is written only when the user asks (`askedByUser`): the
+    /// final pass run again, which keeps the headings the note has.
     ///
     /// A file that is there is written over only when it is this call's note beyond doubt:
     /// its front matter found where a note has it and holding nothing else, carrying this
@@ -85,7 +87,7 @@ public struct CallNote: Equatable, Sendable {
         let text = NoteText(existing ?? "")
         let matter = isNew ? FrontMatter() : try text.callMatter(for: id)
         var written = matter
-        let isFinal = NoteReading.status(in: matter) == .final
+        let isFinal = !isNew && NoteReading.status(in: matter) == .final
         if isFinal, !askedByUser { throw NoteWriteRefusal.final }
 
         func set(_ key: String, _ value: FrontMatter.Value?, _ quoting: FrontMatter.Quoting = .whenNeeded) {
@@ -132,10 +134,11 @@ public enum NoteWriteRefusal: Error, Equatable {
     /// read — or one with no id: nothing says the file is this call's note, or that it is not
     /// final.
     case notACallNote
-    /// The note is final, and the app writes to a final note only when the user asks.
+    /// The note is final — or its `status` is not exactly `recording` or `live` — and the app
+    /// writes to a final note only when the user asks.
     case final
-    /// The note's `schema` is not this version's, read exactly: another version wrote it, to a
-    /// contract this one may not know.
+    /// The note's `schema` is not this version's, read exactly, or is not there: another
+    /// version wrote it, to a contract this one may not know.
     case otherSchema(String)
     /// The section is switched off in the notes folder's choices.
     case sectionOff(NoteSection)
@@ -161,11 +164,18 @@ public struct NoteReading: Sendable {
     }
 
     public var id: UUID? { frontMatter.text("id").flatMap(UUID.init(uuidString:)) }
-    public var status: NoteStatus? { Self.status(in: frontMatter) }
+    public var status: NoteStatus { Self.status(in: frontMatter) }
 
-    /// A state as a person may type it too: "Final" is final.
-    static func status(in matter: FrontMatter) -> NoteStatus? {
-        matter.text("status").flatMap { NoteStatus(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased()) }
+    /// The note is open to the call session only while its `status` reads exactly `recording`
+    /// or `live`, as the app writes them. Anything else is final: `final`, "Final" typed by
+    /// hand, a word it does not know, a list, an empty value or none — a guess there could
+    /// write over the user's corrections.
+    static func status(in matter: FrontMatter) -> NoteStatus {
+        switch matter.text("status") {
+        case NoteStatus.recording.rawValue: .recording
+        case NoteStatus.live.rawValue: .live
+        default: .final
+        }
     }
     public var lines: [NoteLine] { sections[.transcript].map { NoteLine.lines(inTranscript: Substring($0)) } ?? [] }
 
@@ -173,7 +183,7 @@ public struct NoteReading: Sendable {
     public var note: CallNote? {
         guard let id else { return nil }
         func text(_ key: String) -> String? { frontMatter.text(key) }
-        return CallNote(id: id, status: status ?? .live, app: text("app"), title: text("title"),
+        return CallNote(id: id, status: status, app: text("app"), title: text("title"),
                         started: text("started").flatMap(NoteDate.init(text:)),
                         ended: text("ended").flatMap(NoteDate.init(text:)),
                         participants: frontMatter.list("participants"), invited: frontMatter.list("invited"),
@@ -301,16 +311,17 @@ struct NoteText {
     }
 
     /// The front matter of call `id`'s note, when the file is that beyond doubt: found where
-    /// a note has it, holding nothing a note's front matter cannot hold, its `schema` exactly
-    /// this version's, its id the call's.
+    /// a note has it, holding nothing a note's front matter cannot hold, its `schema` there and
+    /// exactly this version's, its id the call's.
     func callMatter(for id: UUID) throws -> FrontMatter {
         guard let matter = frontMatter?.matter, matter.isCertain(owning: CallNote.keys) else {
             throw NoteWriteRefusal.notACallNote
         }
-        if matter.keys.contains("schema"), matter.text("schema") != String(CallNote.schema) {
-            throw NoteWriteRefusal.otherSchema(matter.text("schema") ?? "")
-        }
-        guard let found = matter.text("id").flatMap(UUID.init(uuidString:)) else { throw NoteWriteRefusal.notACallNote }
+        let schema = matter.text("schema"), found = matter.text("id").flatMap(UUID.init(uuidString:))
+        // Front matter with neither is some other file's, not a note of another version.
+        guard schema != nil || found != nil else { throw NoteWriteRefusal.notACallNote }
+        guard schema == String(CallNote.schema) else { throw NoteWriteRefusal.otherSchema(schema ?? "") }
+        guard let found else { throw NoteWriteRefusal.notACallNote }
         guard found == id else { throw NoteWriteRefusal.anotherCall(found) }
         return matter
     }
@@ -543,14 +554,14 @@ struct NoteBody {
     /// out; and every line that has a marker's shape — whatever section it names — escaped with
     /// a backslash, so that nothing in a summary a model wrote can open or close a section.
     static func escapingMarkers(_ content: String) -> String {
-        var lines = physicalLines(Substring(content)).map { line in
+        let lines = physicalLines(Substring(content)).map { line in
             var content = lineContent(line)
             while content.utf8.last == 0x0D || content.utf8.last == 0x0A { content = content.dropLast() }
             return content
         }
-        while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
-        while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
-        return lines.map { markerShape($0) == nil ? String($0) : "\\" + $0 }.joined(separator: "\n")
+        guard let first = lines.firstIndex(where: { !$0.allSatisfy(\.isWhitespace) }),
+              let last = lines.lastIndex(where: { !$0.allSatisfy(\.isWhitespace) }) else { return "" }
+        return lines[first...last].map { markerShape($0) == nil ? String($0) : "\\" + $0 }.joined(separator: "\n")
     }
 }
 

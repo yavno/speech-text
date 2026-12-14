@@ -152,6 +152,21 @@ final class NoteWordsTests: XCTestCase {
     }
 }
 
+/// SplitMix64: small, and the same numbers on every Mac.
+private struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func below(_ count: Int) -> Int { Int(next() % UInt64(max(count, 1))) }
+}
+
 // MARK: - The front matter (NoteFrontMatter.swift)
 
 final class NoteFrontMatterTests: XCTestCase {
@@ -195,6 +210,34 @@ final class NoteFrontMatterTests: XCTestCase {
         let list = matter(FrontMatter.line("k", .list(texts), quoting: .whenNeeded, newline: "\n"))
         XCTAssertEqual(list.list("k"), texts)
         XCTAssertEqual(matter(FrontMatter.line("k", .list(texts), quoting: .always, newline: "\n")).list("k"), texts)
+    }
+
+    /// A value that begins with what joins the character before it — a variation selector,
+    /// a zero-width joiner or non-joiner, a combining or spacing mark, a skin tone — would
+    /// merge with the space after the colon, so it is quoted, and reads back as written.
+    func testAValueThatBeginsWithAJoinerReadsBack() throws {
+        let titles = ["\u{FE0F} Standup", "\u{200C}جلسه هفتگی", "\u{200D}x", "\u{0301}Accent", "\u{1F3FB} tone", "\u{093F}x",
+                      "\u{E0100}x", "\u{20DD}"]
+        for title in titles {
+            XCTAssertTrue(FrontMatter.needsQuotes(title, inList: false), title)
+            XCTAssertEqual(matter(FrontMatter.line("title", .text(title), quoting: .whenNeeded, newline: "\n")).text("title"), title)
+            let call = CallNote(id: NoteExample.id, status: .live, title: title, participants: [title], sections: [:])
+            let first = try call.written(over: nil, words: NoteExample.english, choices: NoteChoices(style: .obsidian))
+            XCTAssertEqual(NoteReading(first).frontMatter.text("title"), title)
+            XCTAssertEqual(NoteReading(first).frontMatter.list("participants"), [title])
+            XCTAssertEqual(try call.written(over: first, words: NoteExample.english, choices: NoteChoices(style: .obsidian)), first)
+        }
+    }
+
+    /// A key is read scalar by scalar too, and a quoted key holds what it likes: two of the
+    /// user's that differ after a colon are two keys.
+    func testQuotedKeysAreTheirOwn() {
+        let block = matter("\"Meeting: goal\": ship\n\"Meeting: owner\": Oksana\n'it''s': x\n\"\\u00e9\": y\n")
+        XCTAssertEqual(block.keys, ["Meeting: goal", "Meeting: owner", "it's", "é"])
+        XCTAssertEqual(block.text("Meeting: goal"), "ship")
+        XCTAssertEqual(block.text("Meeting: owner"), "Oksana")
+        XCTAssertTrue(block.isCertain(owning: CallNote.keys))
+        XCTAssertFalse(matter("\"Meeting: goal\"x: ship\n").isCertain(owning: CallNote.keys))
     }
 
     /// Obsidian's Properties write a list one item a line once the user edits it there.
@@ -247,6 +290,79 @@ final class NoteFrontMatterTests: XCTestCase {
         for text in ["2026-11-25T14:02:17", "2026-13-01T00:00:00Z", "2026-02-30T00:00:00Z", "2026-11-25T24:00:00Z",
                      "2026-11-25", "26-11-25T14:02:17Z", "2026-11-25T14:02:17+02:00 x", "2026-11-25T14:02:17+19:00"] {
             XCTAssertNil(NoteDate(text: text), text)
+        }
+    }
+}
+
+/// Every value the app writes into the front matter, drawn at random from the characters
+/// that trouble a reader most — YAML's indicators, quotes and escapes, line breaks, controls,
+/// invisible format characters, joiners, combining and spacing marks, variation selectors,
+/// skin tones, flags, other scripts — reads back exactly as written, and the app takes the
+/// note it wrote: the next write, with the same values or new ones, is made, and a write with
+/// nothing new changes nothing. Seeded, so a failure is the same on every run.
+final class NoteFrontMatterRandomTests: XCTestCase {
+
+    private static let scalars: [Unicode.Scalar] = {
+        let text = "aZ09 \t\n\r-?:,[]{}#&*!|>'\"%@`\\/.~=+_;()<>^$"
+            + "\u{0}\u{7}\u{1B}\u{7F}\u{85}\u{2028}\u{2029}"
+            + "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}\u{202E}\u{00AD}\u{061C}\u{E0067}"
+            + "\u{0301}\u{0327}\u{20DD}\u{093F}\u{0E31}"
+            + "\u{FE0E}\u{FE0F}\u{E0100}"
+            + "\u{1F3FB}\u{1F3FF}\u{1F469}\u{1F44D}\u{1F1FA}\u{1F1E6}\u{2764}"
+            + "\u{A0}\u{2003}\u{3000}"
+            + "яéهجلسه中𝒜\u{E000}\u{FFFD}\u{FFFF}"
+        return Array(text.unicodeScalars)
+    }()
+
+    private static let words = ["true", "No", "null", "~", "1.5", "42", "0x1F", "2026-11-25", "14:02", "- x", "a: b", "x #y",
+                                "[[Oksana]]", "live", "call", "<!-- speechtext:summary -->", "---", "..."]
+
+    private func text(_ random: inout Seeded) -> String {
+        if random.below(8) == 0 { return Self.words[random.below(Self.words.count)] }
+        var scalars = String.UnicodeScalarView()
+        for _ in 0..<random.below(13) { scalars.append(Self.scalars[random.below(Self.scalars.count)]) }
+        return String(scalars)
+    }
+
+    private func list(_ random: inout Seeded) -> [String] { (0..<random.below(4)).map { _ in text(&random) } }
+
+    private func call(_ random: inout Seeded) -> CallNote {
+        CallNote(id: NoteExample.id, status: .live, app: text(&random), title: text(&random), started: NoteExample.started,
+                 participants: list(&random), invited: list(&random), languages: list(&random), translation: text(&random),
+                 translationOfMine: text(&random), engineLive: text(&random), engineFinal: text(&random), audio: text(&random),
+                 sections: [.transcript: "[00:00:01] **Me:** hi"])
+    }
+
+    private func assertReadsBack(_ note: CallNote, from file: String, _ context: String) {
+        let matter = NoteReading(file).frontMatter
+        XCTAssertEqual(NoteReading(file).id, note.id, context)
+        XCTAssertEqual(NoteReading(file).status, .live, context)
+        let texts: [(String, String?)] = [("app", note.app), ("title", note.title), ("translation", note.translation),
+                                          ("translation_of_mine", note.translationOfMine), ("engine_live", note.engineLive),
+                                          ("engine_final", note.engineFinal), ("audio", note.audio)]
+        for (key, value) in texts { XCTAssertEqual(matter.text(key), value, "\(key), \(context)") }
+        let lists: [(String, [String]?)] = [("participants", note.participants), ("invited", note.invited),
+                                            ("languages", note.languages)]
+        for (key, value) in lists { XCTAssertEqual(matter.list(key), value, "\(key), \(context)") }
+    }
+
+    func testEveryValueReadsBackAndTheNextWriteIsMade() throws {
+        let words = NoteExample.english
+        for (index, style) in NoteStyle.allCases.enumerated() {
+            let choices = NoteChoices(style: style)
+            for seed in 0..<700 {
+                var random = Seeded(state: UInt64(seed * NoteStyle.allCases.count + index))
+                let context = "\(style), seed \(seed)"
+                let first = call(&random)
+                let written = try first.written(over: nil, words: words, choices: choices)
+                assertReadsBack(first, from: written, context)
+                XCTAssertEqual(try first.written(over: written, words: words, choices: choices), written, context)
+                let second = call(&random)
+                let again = try second.written(over: written, words: words, choices: choices)
+                assertReadsBack(second, from: again, context)
+                XCTAssertEqual(try second.written(over: again, words: words, choices: choices), again, context)
+                XCTAssertEqual(NoteReading(again).sections[.transcript], "[00:00:01] **Me:** hi", context)
+            }
         }
     }
 }
@@ -837,6 +953,19 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: theirs), theirs)
     }
 
+    /// Known limit: a closing `---` deleted where every line down to a later rule reads as a
+    /// key or is blank leaves front matter that no reader could tell from the real thing, so
+    /// the note is written — those lines kept as the user's keys, and one that looks like a key
+    /// the app writes but had not written yet replaced by the app's value.
+    func testADeletedClosingRuleAboveOnlyKeysIsTakenForFrontMatter() {
+        let notEnded = NoteExample.obsidian.replacingOccurrences(of: "ended: 2026-11-25T14:47:03+02:00\n", with: "")
+        let file = notEnded.replacingOccurrences(of: "tags: [call]\n---\n\n## Summary",
+                                                 with: "tags: [call]\n\nAgenda: ship\nended: later\n\n---\n\n## Summary")
+        let written = write(NoteExample.note(style: .obsidian), over: file)
+        XCTAssertTrue(written.contains("\nAgenda: ship\nended: 2026-11-25T14:47:03+02:00\n\n---\n\n## Summary"), written)
+        XCTAssertFalse(written.contains("ended: later"))
+    }
+
     /// The user's edits are made only to this call's note, as a session's write is.
     func testAnEditIsMadeOnlyToThisCallsNote() {
         let notOurs = "---\nfoo: 1\n---\ntext\n"
@@ -853,9 +982,8 @@ final class NoteWriteTests: XCTestCase {
         XCTAssertThrowsError(try NoteEdit.renamingSpeaker("Me", to: "Vlad", in: notOurs, call: NoteExample.id, style: .obsidian))
     }
 
-    /// A note of any `schema` but this version's, read exactly, is left alone; a state typed
-    /// by hand is read as a person means it.
-    func testAnotherSchemaIsLeftAloneAndAFinalTypedByHandIsFinal() {
+    /// A note of any `schema` but this version's, read exactly, is left alone.
+    func testAnotherSchemaIsLeftAlone() {
         for schema in ["2", "2.0", "1.0", "01", "99999999999999999999999", "one", "[1]"] {
             let other = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: \(schema)")
             guard case .otherSchema? = refusal(NoteExample.note(style: .obsidian), over: other, asked: true) else {
@@ -869,11 +997,61 @@ final class NoteWriteTests: XCTestCase {
         }
         let quoted = NoteExample.obsidian.replacingOccurrences(of: "schema: 1", with: "schema: \"1\"")
         XCTAssertEqual(write(NoteExample.note(style: .obsidian), over: quoted), quoted)
-        for typed in ["Final", " FINAL"] {
-            let final = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \(typed)")
-            XCTAssertEqual(refusal(NoteExample.note(style: .obsidian), over: final), .final, typed)
-            XCTAssertEqual(NoteReading(final).status, .final, typed)
+    }
+
+    /// A session writes only over a note whose `status` reads exactly `recording` or `live`,
+    /// quoted or not. Anything else is final to it — a word typed by hand, a list, nothing —
+    /// and is written only when the user asks.
+    func testOnlyRecordingOrLiveIsOpenToTheSession() {
+        let call = NoteExample.note(style: .obsidian)
+        for typed in ["final", "Final", " FINAL", "LIVE", "Live", "done", "final.", "\"\"", "", "[live]", "\n  - live", "~", "null",
+                      "'live '", "live."] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \(typed)")
+            XCTAssertEqual(refusal(call, over: file), .final, typed)
+            XCTAssertNil(refusal(call, over: file, asked: true), typed)
+            XCTAssertEqual(NoteReading(file).status, .final, typed)
         }
+        let missing = NoteExample.obsidian.replacingOccurrences(of: "status: live\n", with: "")
+        XCTAssertEqual(refusal(call, over: missing), .final)
+        XCTAssertEqual(NoteReading(missing).status, .final)
+        for open in ["live", "\"live\"", "'recording'", "recording", "live # a comment"] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \(open)")
+            XCTAssertNil(refusal(call, over: file), open)
+        }
+    }
+
+    /// A note with no `schema` is not known to be this version's, and is refused; front
+    /// matter with neither a schema nor an id is no call's note.
+    func testANoteWithNoSchemaIsRefused() {
+        let call = NoteExample.note(style: .obsidian)
+        let missing = NoteExample.obsidian.replacingOccurrences(of: "schema: 1\n", with: "")
+        XCTAssertEqual(refusal(call, over: missing), .otherSchema(""))
+        XCTAssertEqual(refusal(call, over: missing, asked: true), .otherSchema(""))
+        XCTAssertEqual(refusal(call, over: missing.replacingOccurrences(of: "status: live", with: "status: final")), .otherSchema(""))
+        XCTAssertEqual(refusal(call, over: "---\ntitle: x\n---\n"), .notACallNote)
+    }
+
+    /// Only a key the app writes, there twice, is a reason to refuse: which of the two would
+    /// it write? The user's own keys may repeat, and are kept as they are.
+    func testOnlyTheAppsOwnKeyTwiceIsRefused() {
+        let call = NoteExample.note(style: .obsidian)
+        for key in ["title: Other", "id: 6f1d2c4e-9a3b-4c57-8e21-0b5a7d3f9c10", "tags: [x]", "\"status\": live"] {
+            let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]\n", with: "tags: [call]\n\(key)\n")
+            XCTAssertEqual(refusal(call, over: file), .notACallNote, key)
+        }
+        let theirs = NoteExample.obsidian.replacingOccurrences(
+            of: "tags: [call]\n", with: "tags: [call]\nmine: 1\nmine: 2\n\"Meeting: goal\": ship\n\"Meeting: owner\": Oksana\n")
+        XCTAssertEqual(write(call, over: theirs), theirs)
+    }
+
+    /// What a section is given costs time in proportion to its length: blank lines by the
+    /// hundred thousand around it are cut in one pass.
+    func testBlankLinesAroundASectionAreCutInOnePass() throws {
+        let blank = String(repeating: "\n", count: 160_000), spaced = String(repeating: " \n", count: 80_000)
+        let call = CallNote(id: NoteExample.id, status: .live, sections: [.summary: blank + spaced + "Text\n" + spaced + blank])
+        let written = try call.written(over: nil, words: NoteExample.english, choices: NoteChoices(style: .obsidian))
+        XCTAssertEqual(NoteReading(written).sections[.summary], "Text")
+        XCTAssertLessThan(written.utf8.count, 1_000)
     }
 
     /// A list one item a line with a blank line inside it is replaced whole, and comes out
@@ -1135,21 +1313,6 @@ final class NoteEditTests: XCTestCase {
 /// left exactly as it was, no pair is made around the user's text, and writing again changes
 /// nothing. The notes come from a seeded generator, so a failure is the same on every run.
 final class NoteRandomEditTests: XCTestCase {
-
-    /// SplitMix64: small, and the same numbers on every Mac.
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func below(_ count: Int) -> Int { Int(next() % UInt64(max(count, 1))) }
-    }
 
     /// Lines a person might type, paste or leave behind: Markdown of every kind, and markers
     /// whole, spaced, escaped, or of a section this version does not know.
