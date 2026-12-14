@@ -13,8 +13,6 @@ reads the same text.
 
 ## What we never compromise on
 
-Draft for the maintainer to edit.
-
 - **The user's words stay theirs.** No server, no account, no telemetry, no analytics.
   Audio and text go only to the engine the user picked, with the user's own key
   (docs/privacy.md). Anything that sends user data somewhere new starts as an issue. The
@@ -36,8 +34,6 @@ Draft for the maintainer to edit.
 
 ## A note from the maintainer
 
-Draft for the maintainer to edit.
-
 SpeechText is one person's project, used every day. Keep it small enough that one person
 can hold all of it.
 
@@ -47,8 +43,9 @@ can hold all of it.
   data goes is a separate conversation, in an issue, before the code.
 - The code is full of decisions that look like oversights. Before you "fix" something
   odd, look for its entry in docs/decisions.md or the comment above it.
-- These rules are good defaults, not law. When one is wrong for the case in front of
-  you, say so and why, in the pull request.
+- The rules in this file, apart from *What we never compromise on*, are good defaults,
+  not law. When one is wrong for the case in front of you, say so and why, in the pull
+  request.
 
 ## Glossary
 
