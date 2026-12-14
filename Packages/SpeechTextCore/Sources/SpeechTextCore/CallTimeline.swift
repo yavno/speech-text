@@ -14,31 +14,39 @@ public enum TimelineWrite: Equatable, Sendable {
 
 /// Places the buffers of a call's two tracks on one 16 kHz timeline by the host time of each,
 /// so that a sample's place in its track's file is its moment in the call, on both tracks
-/// alike (docs/specs/2026-11-25-notetaker.md › Capture › One timeline). A stretch with no
-/// buffers — a call app that played nothing — is written as silence; a pause the user makes
-/// is cut out of both tracks; a line's time is its place in the recording, so `[00:12:41]`
-/// in the note is where to listen in the audio. The buffers come at 16 kHz already: a
-/// device's own rate is converted by the capture before they reach this.
+/// alike (docs/specs/2026-11-25-notetaker.md › Capture › One timeline). The buffers come at
+/// 16 kHz already: a device's own rate is converted by the capture before they reach this.
 ///
-/// A track's file is only ever appended to. A buffer that lands earlier than where its track
-/// ends — late, or overlapping the one before — loses the frames already covered; one that
-/// lands later is preceded by silence.
+/// The contract, until stage 0 has measured what a real tap delivers (docs/decisions.md ›
+/// One timeline, and a clock it does not take on its word):
+/// - No frame is dropped for its time. Every frame handed in for a moment being recorded is
+///   written, in order, on its track; a buffer stamped behind where its track has reached
+///   goes straight on.
+/// - A buffer stamped further ahead of its own track than `tolerance` gets the gap as silence
+///   only when its time lies within `vouched` of where either track has reached: the other
+///   track, still running, vouches for the clock. Otherwise it goes straight on. Nothing is
+///   remembered from one buffer to the next.
+/// - A track that ran ahead mends itself: its next real gap is measured from where it is, and
+///   comes out shorter by what it overshot.
+/// - Nothing before the start and nothing in a pause is written: a buffer wholly there is left
+///   out, and one across the edge keeps only its frames on the recorded side.
+/// - No silence, in `place` or at `end(at:)`, carries a track more than `vouched` past where
+///   either track had reached.
 public struct CallTimeline: Equatable, Sendable {
     /// How far, in samples, a buffer may land from where its track ends and still be written
     /// straight after it. A buffer's host time rounds to a sample, and a device's clock
-    /// wanders from the host's; without this every buffer would bring a click of silence or
-    /// lose a sample. Past it, the track is put back on the host's clock, which is what keeps
-    /// two devices together over two hours. 10 ms, half the 20 ms buffer a tap delivers, is
-    /// a first guess: the drift between the tap and the microphone is measured in stage 0.
+    /// wanders from the host's; without this every buffer would bring a click of silence. 10 ms,
+    /// half of a 20 ms buffer, is a first guess until stage 0 measures a real tap's buffers and
+    /// the drift between the tap and the microphone.
     static let tolerance = CallJournal.sampleRate / 100
 
-    /// How far past where either track has reached the end of the recording may fall and
-    /// still be believed. The end's time is the app's own, read at the stop, but past every
-    /// buffer it means both tracks delivered nothing for that long — no buffers at all, which
-    /// is not a quiet call: the microphone delivers all the time, and the spec rebuilds a
-    /// capture that stalls for 3 s. Ten minutes is the spec's backstop for a call with both
-    /// tracks quiet, taken as a first guess for one with both tracks gone.
-    static let latestEnd: TimeInterval = 10 * 60
+    /// How far, in seconds, a buffer's time may lie past where either track has reached and
+    /// still be believed, its gap written as silence. Past it a time is a clock read wrong, and
+    /// the buffer goes straight on. 10 s leaves room for a capture the spec rebuilds after a 3 s
+    /// stall, expected back well within it, so a stall of both tracks that recovers keeps its
+    /// silence. A first guess: stage 0 logs every buffer's host time on both tracks, through
+    /// device changes and restarts, and that log sets it.
+    static let vouched: TimeInterval = 10
 
     /// The furthest a time is counted in samples, so that no host time, however wrong, traps
     /// on the way: 68 years.
@@ -56,8 +64,6 @@ public struct CallTimeline: Equatable, Sendable {
     private var endedAt: TimeInterval?
     /// How many samples each track's file holds.
     public private(set) var written: [CallTrack: Int] = [:]
-    /// Where a track's next buffer would land if the jump its last buffer made were true.
-    private var jumps: [CallTrack: Int] = [:]
 
     public init(start: TimeInterval) {
         self.start = start
@@ -100,58 +106,45 @@ public struct CallTimeline: Equatable, Sendable {
     }
 
     /// What to write to `track`'s file for a buffer of `frameCount` samples whose first one
-    /// was captured at `hostTime`. A part that falls in a pause, before the start or after
-    /// the end is left out.
-    ///
-    /// A buffer that lands further from where its track ends than `tolerance` has jumped, and
-    /// a jump is not believed on its own word: the buffer is written straight on, and the jump
-    /// is remembered. If the next buffer lands where the jump said it would, the jump was true
-    /// — a stretch with no buffers, or one covered twice — and the next buffer is placed by it:
-    /// the silence goes in before it, or what was covered is left out of it. If the next
-    /// buffer carries on from where the track ends, the jump was a clock read wrong, and is
-    /// forgotten. So one wrong time costs neither the audio after it nor the silence after it;
-    /// a true gap puts its first buffer one buffer early, ahead of its silence.
+    /// was captured at `hostTime`: its recorded frames, in order, and silence before them when
+    /// the gap is vouched for.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int) -> [TimelineWrite] {
         guard frameCount > 0, hostTime.isFinite, endedAt == nil else { return [] }
         let rate = Double(CallJournal.sampleRate)
-        var end = written[track] ?? 0
-        let claimed = hostTime < start ? Self.frames(hostTime - start) : frame(at: hostTime)
-        if abs(claimed - end) > Self.tolerance, jumps[track].map({ abs(claimed - $0) > Self.tolerance }) ?? true {
-            guard pausedAt == nil else { return [] }
-            jumps[track] = claimed + frameCount
-            written[track] = end + frameCount
-            return [.frames(0..<frameCount)]
-        }
-        jumps[track] = nil
-        var writes: [TimelineWrite] = []
+        // A time past any clock is held where seconds still count to a sample.
+        let hostTime = min(max(hostTime, start - Self.farthest), start + Self.farthest)
+        var pieces: [(frames: Range<Int>, position: Int)] = []
         for span in recordedSpans() {
             let from = max(span.from, hostTime), to = min(span.to, hostTime + Double(frameCount) / rate)
             guard to > from else { continue }
-            var frames = Self.frames(from - hostTime)..<min(frameCount, Self.frames(to - hostTime))
-            guard !frames.isEmpty else { continue }
-            var position = Self.frames(span.offset + from - span.from)
-            if abs(position - end) <= Self.tolerance { position = end }
-            if position > end {
-                Self.add(.silence(position - end), to: &writes)
-            } else if position < end {
-                frames = min(frames.upperBound, frames.lowerBound + end - position)..<frames.upperBound
-                guard !frames.isEmpty else { continue }
-            }
-            Self.add(.frames(frames), to: &writes)
-            end = max(position, end) + frames.count
+            let frames = Self.frames(from - hostTime)..<min(frameCount, Self.frames(to - hostTime))
+            if !frames.isEmpty { pieces.append((frames, Self.frames(span.offset + (from - span.from)))) }
         }
-        written[track] = end
+        guard let first = pieces.first else { return [] }
+        let end = written[track] ?? 0
+        let reached = written.values.max() ?? 0
+        var writes: [TimelineWrite] = []
+        if first.position > end + Self.tolerance, first.position <= reached + Self.frames(Self.vouched) {
+            writes.append(.silence(first.position - end))
+        }
+        for piece in pieces { Self.add(.frames(piece.frames), to: &writes) }
+        written[track] = end + writes.reduce(0) { total, write in
+            switch write {
+            case .silence(let count): total + count
+            case .frames(let range): total + range.count
+            }
+        }
         return writes
     }
 
     /// Ends the recording. Returns the silence each track is owed so that both end at once:
     /// at the end's place, or where the longer one already ends. An end further than
-    /// `latestEnd` past where either track reached is not believed: they end there.
+    /// `vouched` past where either track reached is not believed: they end there.
     public mutating func end(at hostTime: TimeInterval) -> [CallTrack: Int] {
         guard endedAt == nil else { return [:] }
         endedAt = max(pausedAt ?? (hostTime.isFinite ? hostTime : start), start)
         let reached = written.values.max() ?? 0, at = frame(at: endedAt!)
-        let last = at > reached + Self.frames(Self.latestEnd) ? reached : max(at, reached)
+        let last = at > reached + Self.frames(Self.vouched) ? reached : max(at, reached)
         var owed: [CallTrack: Int] = [:]
         for track in CallTrack.allCases {
             owed[track] = last - (written[track] ?? 0)
