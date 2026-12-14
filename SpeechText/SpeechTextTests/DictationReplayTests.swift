@@ -1428,6 +1428,10 @@ final class SelectionEditTests: XCTestCase {
         XCTAssertTrue(SelectionEdit.cutMatches("see HTTP://example.com", selection: "see example.com"))
         // The rest of the address still has to be the same.
         XCTAssertFalse(SelectionEdit.cutMatches("https://example.org/page", selection: "example.com/page"))
+        // Never the other way round: a cut that lost the read's scheme is other text.
+        XCTAssertFalse(SelectionEdit.cutMatches("example.com/page", selection: "https://example.com/page"))
+        // A selection that is only a scheme is still itself.
+        XCTAssertTrue(SelectionEdit.cutMatches("https://", selection: "https://"))
         // The rewrite starts from what was cut, the full addresses.
         XCTAssertEqual(SelectionEdit.cutSource(cut), cut)
     }
