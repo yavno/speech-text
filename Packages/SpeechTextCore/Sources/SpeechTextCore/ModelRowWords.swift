@@ -65,6 +65,7 @@ private func onlineSpeechModelWords(_ model: STTModelDescriptor) -> String {
     case "whisper-large-v3-turbo": localized("Fast and accurate. Text appears when you stop.")
     case "whisper-large-v3": localized("A little more careful on hard audio, a little slower.")
     case "scribe_v2": localized("Text appears when you stop.")
+    case "scribe_v3": localized("The newer Scribe. Text appears when you stop.")
     case elevenLabsRealtimeModel: localized("Words appear as you speak.")
     case "gpt-transcribe": localized("Text appears when you stop.")
     case "gpt-4o-mini-transcribe": localized("Cheaper, a little less accurate.")

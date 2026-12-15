@@ -36,7 +36,7 @@ The pay-as-you-go, standard-tier price, in US dollars:
   Qwen3.8 27B's page has none, and its cached price ($0.40) is stated only by
   `/v1/models`, which the vendor watch reads. Every other model's cached price is its
   input price.
-- **ElevenLabs:** elevenlabs.io/pricing/api. Scribe v2 and Scribe v2 Realtime by the hour,
+- **ElevenLabs:** elevenlabs.io/pricing/api. Scribe v2, Scribe v3 and Scribe v2 Realtime by the hour,
   and *keyterm prompting* as a separate line per model. Use the pricing page's figure,
   not the API reference's percentage.
 - **OpenAI:** developers.openai.com/api/docs/pricing. Chat in the standard tier. For

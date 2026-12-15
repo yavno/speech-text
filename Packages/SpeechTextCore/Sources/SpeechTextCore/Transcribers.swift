@@ -184,7 +184,7 @@ public enum STTTuning {
     /// would put "(laughs)" and "(door closes)" into pasted text, so it is sent off
     /// explicitly. `no_verbatim` drops fillers and false starts server-side — the point
     /// of dictation is the words the user meant, not the ones they stumbled over. The
-    /// docs say it is only honoured by scribe_v2; scribe_v1 accepts and ignores it.
+    /// docs name scribe_v2 and scribe_v3 (2026-12-15); scribe_v1 accepts and ignores it.
     static let tagAudioEvents = false
     static let noVerbatim = true
 }
@@ -602,7 +602,7 @@ extension ElevenLabsTranscriber {
                                  data: audio)
         body.appendMultipartField(boundary: boundary, name: "model_id", value: model)
         // Quality flags — see `STTTuning`. Both are accepted by every batch model ID
-        // (verified against scribe_v1 and scribe_v2).
+        // (verified against scribe_v1, scribe_v2 and scribe_v3).
         body.appendMultipartField(boundary: boundary, name: "tag_audio_events",
                                   value: STTTuning.tagAudioEvents ? "true" : "false")
         body.appendMultipartField(boundary: boundary, name: "no_verbatim",

@@ -183,10 +183,10 @@ func parakeetLanguages(repository: String, codes: [String] = parakeetV3LanguageC
 
 let parakeetV3Languages = parakeetLanguages(repository: "FluidInference/parakeet-tdt-0.6b-v3-coreml")
 
-/// ElevenLabs' Scribe v2: "90+ languages, including:" a list of ISO 639-3 codes, written
-/// here as 639-1 where one exists (elevenlabs.io/docs/overview/capabilities/speech-to-text,
-/// read 2026-10-17). Yoruba appears only in that page's accuracy table, not in the list, so
-/// it is left out.
+/// ElevenLabs' Scribe v2 and v3, one list for both: "Scribe v3 and Scribe v2 support 90+
+/// languages, including:" a list of ISO 639-3 codes, written here as 639-1 where one exists
+/// (elevenlabs.io/docs/overview/capabilities/speech-to-text, read 2026-12-15). Yoruba
+/// appears only in that page's accuracy table, not in the list, so it is left out.
 let scribeLanguages = LanguageCoverage.listed(PublishedLanguages(
     codes: [
         "af", "am", "ar", "hy", "as", "ast", "az", "be", "bn", "bs", "bg", "my", "yue", "ca",
@@ -199,4 +199,4 @@ let scribeLanguages = LanguageCoverage.listed(PublishedLanguages(
         "xh", "zu",
     ],
     source: URL(string: "https://elevenlabs.io/docs/overview/capabilities/speech-to-text")!,
-    checked: ModelRetirement.day(2026, 10, 17), vendorSaysAtLeast: 90))
+    checked: ModelRetirement.day(2026, 12, 15), vendorSaysAtLeast: 90))
