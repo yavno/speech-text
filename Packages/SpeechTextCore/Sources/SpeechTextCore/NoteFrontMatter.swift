@@ -199,9 +199,13 @@ public struct FrontMatter: Equatable, Sendable {
         if rest.isEmpty {
             if more.isEmpty { return .text("") }
             var list: [String] = []
+            // The items of one list stand at one indentation: YAML takes one set deeper for more
+            // of the text above it, and refuses one set shallower.
+            let indentation = more[more.startIndex].prefix(while: isSpace)
             for line in more {
                 let item = line.drop(while: isSpace)
-                guard item.first == "-", item.count == 1 || isSpace(item[item.startIndex + 1]) else { return nil }
+                guard line.prefix(while: isSpace) == indentation, item.first == "-",
+                      item.count == 1 || isSpace(item[item.startIndex + 1]) else { return nil }
                 guard let value = scalar(item.dropFirst()) else { return nil }
                 if textOnly, !isQuoted(item.dropFirst()), needsQuotes(value, inList: false) { return nil }
                 list.append(value)
@@ -239,7 +243,9 @@ public struct FrontMatter: Equatable, Sendable {
         return string(trimmed(text[..<end]))
     }
 
-    /// The quoted string at the start of `text`, and what follows its closing quote.
+    /// The quoted string at the start of `text`, and what follows its closing quote. In double
+    /// quotes a backslash opens one of the escapes YAML defines (YAML 1.2, 5.7), and any other
+    /// makes it no string a reader takes.
     private static func quoted(_ text: Scalars) -> (String, Scalars)? {
         let quote = text.first!
         var value = String.UnicodeScalarView()
@@ -263,23 +269,29 @@ public struct FrontMatter: Equatable, Sendable {
             let escape = text[index]
             index += 1
             switch escape {
-            case "n": value.append("\n")
-            case "t": value.append("\t")
-            case "r": value.append("\r")
+            case " ", "\"", "/", "\\", "\t": value.append(escape)
             case "0": value.append("\0")
+            case "a": value.append("\u{07}")
+            case "b": value.append("\u{08}")
+            case "t": value.append("\t")
+            case "n": value.append("\n")
+            case "v": value.append("\u{0B}")
+            case "f": value.append("\u{0C}")
+            case "r": value.append("\r")
+            case "e": value.append("\u{1B}")
             case "N": value.append("\u{85}")
             case "_": value.append("\u{A0}")
             case "L": value.append("\u{2028}")
             case "P": value.append("\u{2029}")
             case "x", "u", "U":
                 let digits = escape == "x" ? 2 : escape == "u" ? 4 : 8
-                guard index + digits <= text.endIndex,
+                guard index + digits <= text.endIndex, text[index..<index + digits].allSatisfy(\.properties.isASCIIHexDigit),
                       let code = UInt32(string(text[index..<index + digits]), radix: 16), let scalar = Unicode.Scalar(code) else {
                     return nil
                 }
                 value.append(scalar)
                 index += digits
-            default: value.append(escape)
+            default: return nil
             }
         }
         return nil
@@ -411,11 +423,26 @@ public struct FrontMatter: Equatable, Sendable {
 /// crosses a change of clocks keeps the offset it started with.
 public struct NoteDate: Hashable, Codable, Sendable {
     public var date: Date
-    public var secondsFromGMT: Int
+    /// Never past `furthest` either way, whatever it was made from, so that the date always has a
+    /// clock to be written on and reads back.
+    public let secondsFromGMT: Int
 
+    /// The furthest offset a time zone can have, and the furthest `init(text:)` reads: 18 hours.
+    private static let furthest = 18 * 60 * 60
+
+    /// An offset past `furthest` is brought to it: the date names the same instant, on a clock
+    /// that exists.
     public init(date: Date, secondsFromGMT: Int) {
         self.date = date
-        self.secondsFromGMT = secondsFromGMT
+        self.secondsFromGMT = min(max(secondsFromGMT, -Self.furthest), Self.furthest)
+    }
+
+    /// A journal's offset is held to the same, rather than refused: a start whose offset a disk
+    /// spoiled still says which call it is.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(date: try container.decode(Date.self, forKey: .date),
+                  secondsFromGMT: try container.decode(Int.self, forKey: .secondsFromGMT))
     }
 
     public init(_ date: Date, in timeZone: TimeZone) {

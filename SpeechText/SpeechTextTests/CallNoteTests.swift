@@ -264,11 +264,19 @@ final class NoteFrontMatterTests: XCTestCase {
         XCTAssertEqual(FrontMatter.line("k", .text("\u{FFFE}"), quoting: .whenNeeded, newline: "\n"), "k: \"\\uFFFE\"\n")
     }
 
-    /// Obsidian's Properties write a list one item a line once the user edits it there.
+    /// Obsidian's Properties write a list one item a line once the user edits it there. Its
+    /// items share one indentation, or none: YAML takes one set deeper for more of the item
+    /// above it and refuses one set shallower, so neither is read here.
     func testAListOneItemALineIsRead() {
-        let block = matter("tags:\n  - call\n  - \"work: q4\"\n- loose\nnext: 1\n")
-        XCTAssertEqual(block.list("tags"), ["call", "work: q4", "loose"])
-        XCTAssertEqual(block.text("next"), "1")
+        for indent in ["", "  ", "    "] {
+            let block = matter("tags:\n\(indent)- call\n\n\(indent)- \"work: q4\"\n\(indent)- loose\nnext: 1\n")
+            XCTAssertEqual(block.list("tags"), ["call", "work: q4", "loose"], indent.debugDescription)
+            XCTAssertEqual(block.text("next"), "1")
+        }
+        for uneven in ["  - work\n- urgent\n", "- work\n  - urgent\n", "  - a\n    - b\n  - c\n"] {
+            XCTAssertNil(matter("tags:\n" + uneven)["tags"], uneven)
+            XCTAssertEqual(matter("tags:\n" + uneven).keys, ["tags"], uneven)
+        }
         XCTAssertEqual(matter("empty:\n").text("empty"), "")
         XCTAssertEqual(matter("k: plain # a comment\n").text("k"), "plain")
         XCTAssertEqual(matter("k: 'it''s'\n").text("k"), "it's")
@@ -276,6 +284,30 @@ final class NoteFrontMatterTests: XCTestCase {
         XCTAssertEqual(matter("k: []\n").list("k"), [])
         XCTAssertEqual(matter("url: http://x.y/z\n").text("url"), "http://x.y/z")
         XCTAssertEqual(matter("a:b: c\n").text("a:b"), "c")
+    }
+
+    /// The escapes YAML 1.2 defines inside double quotes are read as it reads them; any other
+    /// makes the value one a YAML reader refuses, and it is no value here either — so a note
+    /// whose `status` holds one is not open to the session.
+    func testOnlyYAMLsEscapesAreRead() {
+        for (written, read) in [("\\0", "\u{0}"), ("\\a", "\u{7}"), ("\\b", "\u{8}"), ("\\t", "\t"), ("\\\t", "\t"), ("\\n", "\n"),
+                                ("\\v", "\u{B}"), ("\\f", "\u{C}"), ("\\r", "\r"), ("\\e", "\u{1B}"), ("\\ ", " "), ("\\\"", "\""),
+                                ("\\/", "/"), ("\\\\", "\\"), ("\\N", "\u{85}"), ("\\_", "\u{A0}"), ("\\L", "\u{2028}"),
+                                ("\\P", "\u{2029}"), ("\\x41", "A"), ("\\u042f", "Я"), ("\\U0001F469", "👩")] {
+            XCTAssertEqual(matter("k: \"<\(written)>\"\n").text("k"), "<\(read)>", written)
+            XCTAssertEqual(matter("k: [\"<\(written)>\"]\n").list("k"), ["<\(read)>"], written)
+        }
+        for unknown in ["\\l", "\\q", "\\1", "\\'", "\\é", "\\x4", "\\x+1", "\\u-001", "\\uD800", "\\U00110000"] {
+            XCTAssertNil(matter("k: \"\(unknown)\"\n")["k"], unknown)
+            XCTAssertNil(matter("k: [\"\(unknown)\"]\n")["k"], unknown)
+            XCTAssertEqual(matter("\"k\(unknown)\": x\n").keys, [], unknown)
+        }
+        let odd = NoteExample.obsidian.replacingOccurrences(of: "status: live", with: "status: \"\\live\"")
+        XCTAssertEqual(NoteReading(odd).status, .final)
+        XCTAssertThrowsError(try NoteExample.note(style: .obsidian).written(over: odd, words: NoteExample.english,
+                                                                            choices: NoteChoices(style: .obsidian))) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .notACallNote)
+        }
     }
 
     /// A form outside the subset is no value to read, and is kept as it was.
@@ -315,6 +347,24 @@ final class NoteFrontMatterTests: XCTestCase {
                      "2026-11-25", "26-11-25T14:02:17Z", "2026-11-25T14:02:17+02:00 x", "2026-11-25T14:02:17+19:00"] {
             XCTAssertNil(NoteDate(text: text), text)
         }
+    }
+
+    /// An offset no clock has — passed in, or read from a journal a disk spoiled — is brought to
+    /// the furthest one a note can write: the date still names its instant, reads back, and
+    /// nothing traps on it.
+    func testAnOffsetNoClockHasIsBroughtToOneThatReadsBack() throws {
+        let date = NoteExample.started.date
+        for (offset, text) in [(Int.max, "2026-11-26T06:02:17+18:00"), (64_801, "2026-11-26T06:02:17+18:00"),
+                               (64_800, "2026-11-26T06:02:17+18:00"), (-64_801, "2026-11-24T18:02:17-18:00"),
+                               (Int.min, "2026-11-24T18:02:17-18:00")] {
+            let passed = NoteDate(date: date, secondsFromGMT: offset)
+            XCTAssertEqual(passed.text, text)
+            XCTAssertEqual(NoteDate(text: passed.text), passed)
+            let stored = "{\"date\":\(date.timeIntervalSinceReferenceDate),\"secondsFromGMT\":\(offset)}"
+            XCTAssertEqual(try JSONDecoder().decode(NoteDate.self, from: Data(stored.utf8)), passed)
+        }
+        let india = NoteDate(date: date, secondsFromGMT: 19_800)
+        XCTAssertEqual(try JSONDecoder().decode(NoteDate.self, from: JSONEncoder().encode(india)), india)
     }
 }
 
@@ -1167,7 +1217,7 @@ final class NoteWriteTests: XCTestCase {
         }
         for other in ["tags: work, urgent", "tags: work", "tags: call", "tags: \"null\"", "tags: {a: 1}", "tags: |\n  work\n  urgent",
                       "tags: [work, [nested]]", "tags: #work", "tags: # mine", "tags:\n  - a: 1", "tags: [null]", "tags: [work, ~]",
-                      "tags:\n  - work\n  -", "tags: [2026-11-25]"] {
+                      "tags:\n  - work\n  -", "tags: [2026-11-25]", "tags:\n  - work\n- urgent", "tags: [\"\\work\"]"] {
             let file = NoteExample.obsidian.replacingOccurrences(of: "tags: [call]", with: other)
             XCTAssertEqual(write(call, over: file), file, other)
         }
