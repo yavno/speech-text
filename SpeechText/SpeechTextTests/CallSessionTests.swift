@@ -301,6 +301,25 @@ private final class Mac {
     func note(_ url: URL?) throws -> NoteReading { NoteReading(try String(contentsOf: XCTUnwrap(url), encoding: .utf8)) }
 }
 
+/// Every flush of a file failing as a bad disk's does, until `restore`: Foundation's own method,
+/// since a journal found at launch is opened by the code under test, out of a test's reach.
+private final class FailingFlushes {
+    private let flush: Method
+    private let foundations: IMP
+
+    init(a file: URL) throws {
+        let handle = try FileHandle(forReadingFrom: file)
+        flush = try XCTUnwrap(class_getInstanceMethod(object_getClass(handle), #selector(FileHandle.synchronize)))
+        let fails: @convention(block) (AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool = { _, error in
+            error?.pointee = POSIXError(.EIO) as NSError
+            return false
+        }
+        foundations = method_setImplementation(flush, imp_implementationWithBlock(fails))
+    }
+
+    func restore() { imp_removeBlock(method_setImplementation(flush, foundations)) }
+}
+
 @MainActor
 private func temporaryRoot() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("CallSessionTests-\(UUID().uuidString)").resolvingSymlinksInPath()
@@ -1112,15 +1131,14 @@ final class CallRecoveryTests: XCTestCase {
         mac.play(2)
         _ = await mac.stop()
         try snapshots.restore(snapshots.all[0].url)
-        let records = CallJournal.recordsURL(in: mac.journal)
-        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: records.path)
-        let before = try Mac.tree(root)
-        let refused = await (try mac.relaunched()).recover(choices: mac.choices)
+        let before = try Mac.tree(root), again = try mac.relaunched()
+        let disk = try FailingFlushes(a: CallJournal.recordsURL(in: mac.journal))
+        let refused = await again.recover(choices: mac.choices)
+        disk.restore()
         XCTAssertEqual(refused.map(\.state), [.unsaved(.writeFailed)])
         XCTAssertEqual(try Mac.tree(root), before)
         XCTAssertEqual(try mac.files(".pcm").count, 2)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: records.path)
-        let flushed = await (try mac.relaunched()).recover(choices: mac.choices)
+        let flushed = await again.recover(choices: mac.choices)
         XCTAssertEqual(flushed.map(\.state), [.live])
         XCTAssertEqual(try mac.files(".pcm"), [])
         XCTAssertEqual(mac.encoder.encodings, 1)
