@@ -221,7 +221,7 @@ public enum NoteName {
     public static func participants(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                                     words: NoteWords) -> [String] {
         var speakers: [Int] = []
-        for line in lines.sorted(by: { $0.start < $1.start }) where !speakers.contains(line.speaker) {
+        for line in lines.sorted(by: { $0.place < $1.place }) where !speakers.contains(line.speaker) {
             speakers.append(line.speaker)
         }
         if let user = speakers.firstIndex(of: CallLine.user) { speakers.insert(speakers.remove(at: user), at: 0) }
@@ -241,6 +241,12 @@ public enum NoteName {
 func oneLine(_ text: String) -> String {
     text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+}
+
+extension CallLine {
+    /// Where the line stands among the others: its start, and zero for one that is no number or
+    /// infinite, as its time is written, since a comparison with no number puts no order on any.
+    fileprivate var place: TimeInterval { start.isFinite ? start : 0 }
 }
 
 // MARK: - The transcript's lines
@@ -267,8 +273,8 @@ public struct NoteLine: Equatable, Sendable {
     /// A call's lines as its note shows them, in the order they were said.
     public static func lines(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                              words: NoteWords) -> [NoteLine] {
-        lines.sorted { $0.start < $1.start }.map { line in
-            NoteLine(time: line.start.isFinite ? Int(min(max(line.start, 0), Double(latest))) : 0,
+        lines.sorted { $0.place < $1.place }.map { line in
+            NoteLine(time: Int(min(max(line.place, 0), Double(latest))),
                      speaker: NoteName.name(speaker: line.speaker, names: names, choices: choices, words: words),
                      text: line.text, translation: choices.writesTranslation ? line.translation : nil)
         }
@@ -304,7 +310,7 @@ public struct NoteLine: Equatable, Sendable {
     }
 
     var markdown: String {
-        let time = max(0, self.time)
+        let time = min(max(0, self.time), Self.latest)
         let hours = time / 3600, minutes = time / 60 % 60, seconds = time % 60
         var text = String(format: "[%02d:%02d:%02d]", hours, minutes, seconds) + " **" + Self.escaped(speaker) + ":**"
         let said = oneLine(self.text)
@@ -313,7 +319,8 @@ public struct NoteLine: Equatable, Sendable {
         return text
     }
 
-    /// The latest time a line can have, the one a written line is held to: 68 years.
+    /// The latest time a line can have: 68 years. Any later one is written as it, since a line
+    /// with a clock past it would not read back.
     static let latest = Int(Int32.max)
 
     /// Reads `[hh:mm:ss] **speaker:** text`. A clock past `latest` is no time, and the line no

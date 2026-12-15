@@ -82,18 +82,18 @@ public struct NotePlaces: Equatable, Sendable {
     /// clock the call was held by; `{app}`; and `{title}`, the calendar's. Characters a disk,
     /// Windows or Obsidian refuses become spaces. A title with nothing left — once cleaned, or
     /// once cut to the length a disk takes — gives way to the app's name, and a name with
-    /// nothing left is the date and the time.
+    /// nothing left is the date and the time. One that comes out as a name Windows keeps for a
+    /// device, the cut included, gets the date and the time in front.
     static func name(pattern: String, started: NoteDate, app: String, title: String?) -> String {
         let local = started.local
         let date = String(format: "%04d-%02d-%02d", local.year ?? 0, local.month ?? 0, local.day ?? 0)
         let time = String(format: "%02d.%02d", local.hour ?? 0, local.minute ?? 0)
         func named(_ title: String) -> String {
-            var name = cleaned(pattern.replacingOccurrences(of: "{date}", with: date).replacingOccurrences(of: "{time}", with: time)
-                .replacingOccurrences(of: "{app}", with: cleaned(app)).replacingOccurrences(of: "{title}", with: title))
-            if reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") {
-                name = cleaned("\(date) \(time) \(name)")
-            }
-            return trimmed(cut(name))
+            let name = trimmed(cut(cleaned(pattern.replacingOccurrences(of: "{date}", with: date)
+                .replacingOccurrences(of: "{time}", with: time).replacingOccurrences(of: "{app}", with: cleaned(app))
+                .replacingOccurrences(of: "{title}", with: title))))
+            guard reserved.contains(name.uppercased().split(separator: ".").first.map(String.init) ?? "") else { return name }
+            return trimmed(cut("\(date) \(time) \(name)"))
         }
         let title = title.map(cleaned) ?? ""
         var name = named(title)
