@@ -254,7 +254,7 @@ final class STTModelCatalogTests: XCTestCase {
     /// The pickers read the catalogue, in the order and with the names they had.
     func testPickersKeepTheirOrderAndNames() {
         XCTAssertEqual(offeredSTTModels(of: .groq).map(\.id), ["whisper-large-v3-turbo", "whisper-large-v3"])
-        XCTAssertEqual(offeredSTTModels(of: .elevenLabs).map(\.displayName), ["Scribe v2", "Scribe v2 Realtime — live text"])
+        XCTAssertEqual(offeredSTTModels(of: .elevenLabs).map(\.displayName), ["Scribe v2", "Scribe v3", "Scribe v2 Realtime — live text"])
         XCTAssertEqual(offeredSTTModels(of: .openAI).map(\.id), ["gpt-transcribe", openAIRealtimeSTTModel])
         // Deprecated by OpenAI, so no longer offered, but still known to History.
         XCTAssertEqual(knownSTTModels(of: .openAI).map(\.id), ["gpt-transcribe", "gpt-4o-mini-transcribe", openAIRealtimeSTTModel])

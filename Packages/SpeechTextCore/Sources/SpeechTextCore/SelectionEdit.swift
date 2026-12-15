@@ -288,7 +288,12 @@ public enum SelectionEdit {
     /// a Tier A selection is recorded trimmed to its words. Markup and whitespace aside
     /// too: an editor that renders Markdown (T3 Code's composer) reports the rendered text
     /// through AX — no backticks, one newline between paragraphs — while its ⌘X copies the
-    /// source, and the two are the same selection.
+    /// source, and the two are the same selection. A link's scheme aside as well: Slack's
+    /// composer shows a link typed without one as typed (`example.com/page`) while its ⌘X
+    /// copies the address it made of it (`https://example.com/page`) — three such links
+    /// made a select-all edit stop at "Couldn't confirm the selection" (2026-12-14). Only
+    /// that way round: a cut holding more schemes than the read. A cut that lost a scheme
+    /// the read has is other text, and the rewrite would start from the shortened address.
     ///
     /// `selectionConfirmed` is a Tier A cut whose range the field itself confirmed as its
     /// selection just before the ⌘X: the cut is then the user's selection by construction,
@@ -299,9 +304,10 @@ public enum SelectionEdit {
     /// last letter missing). Such a cut counts when it is the read shifted by at most
     /// `maxConfirmedShift` characters at its edges.
     public static func cutMatches(_ cut: String, selection: String, selectionConfirmed: Bool = false) -> Bool {
-        let core = markupInsensitive(cut)
+        let addsSchemes = schemeCount(cut) > schemeCount(selection)
+        let core = markupInsensitive(addsSchemes ? withoutSchemes(cut) : cut)
         guard !core.isEmpty else { return false }
-        let read = markupInsensitive(selection)
+        let read = markupInsensitive(addsSchemes ? withoutSchemes(selection) : selection)
         if core == read { return true }
         guard selectionConfirmed else { return false }
         return isShifted(Array(core.unicodeScalars), Array(read.unicodeScalars))
@@ -333,6 +339,17 @@ public enum SelectionEdit {
 
     /// Characters Markdown spends on markup, which a rendering drops.
     private static let markupCharacters = CharacterSet(charactersIn: "`*_~#>")
+
+    private static let scheme = "https?://"
+
+    private static func schemeCount(_ text: String) -> Int {
+        (try? NSRegularExpression(pattern: scheme, options: .caseInsensitive))?
+            .numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) ?? 0
+    }
+
+    private static func withoutSchemes(_ text: String) -> String {
+        text.replacingOccurrences(of: scheme, with: "", options: [.regularExpression, .caseInsensitive])
+    }
 
     private static func markupInsensitive(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter {

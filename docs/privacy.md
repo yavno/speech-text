@@ -18,7 +18,7 @@ SpeechText has no server, no account, no telemetry and no analytics. Where your 
 |---|---|---|
 | **Apple** (on-device) | free | Recognition stays on your Mac; a History retry of a saved recording goes to Groq if you have a Groq key |
 | **Groq** (Whisper) | ~$0.04/hour | Fast, accurate, needs an API key |
-| **ElevenLabs** (Scribe v2) | pay-as-you-go | Upload, or realtime streaming with live partial text; needs an API key |
+| **ElevenLabs** (Scribe v2 and v3) | pay-as-you-go | Upload, or realtime streaming with live partial text; needs an API key |
 | **OpenAI** | pay-as-you-go | Upload or realtime streaming, needs an API key; the newest engine, and the least exercised |
 | **Local model** | free | Parakeet or Whisper, downloaded to your Mac in one click; no key, works offline |
 
