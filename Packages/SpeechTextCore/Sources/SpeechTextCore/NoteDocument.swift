@@ -174,6 +174,11 @@ public struct NoteReading: Sendable {
         sections = Dictionary(uniqueKeysWithValues: body.located.map { ($0.section, body.content(of: $0)) })
     }
 
+    /// The name of the audio file the note names, however its style links it.
+    var audioFile: String? {
+        frontMatter.text("audio").map { (NoteName.name(of: $0) as NSString).lastPathComponent }
+    }
+
     public var id: UUID? { frontMatter.text("id").flatMap(UUID.init(uuidString:)) }
     public var status: NoteStatus { Self.status(in: frontMatter) }
 
@@ -350,6 +355,20 @@ struct NoteText {
         guard schema == String(CallNote.schema) else { throw NoteWriteRefusal.otherSchema(schema ?? "") }
         guard let found else { throw NoteWriteRefusal.notACallNote }
         return (matter, found)
+    }
+
+    /// What in the note is not the app's: the lines of keys it does not write, tags other than
+    /// the one it adds, and every line outside its sections that holds something.
+    var usersText: [String] {
+        let matter = (frontMatter?.matter.items ?? []).filter { item in
+            guard let key = item.key else { return !item.raw.allSatisfy(\.isWhitespace) }
+            return key == "tags" ? self.frontMatter?.matter.list(key) != ["call"] : !CallNote.keys.contains(key)
+        }.map(\.raw)
+        let body = NoteBody(body)
+        let outside = body.lines.indices.filter { line in
+            !isBlank(body.lines[line]) && !body.located.contains { ($0.start...$0.close).contains(line) }
+        }
+        return matter + outside.map { String(lineContent(body.lines[$0])) }
     }
 
     /// The file again, with `matter` for its front matter (none when nil and it had none)

@@ -166,6 +166,18 @@ public enum CallJournal {
         try records.synchronize()
     }
 
+    /// The journal with its stop taken back, for a call whose stop names a file that is not the
+    /// one that was kept: it is stopped again once its audio is kept again. Replaced whole, as
+    /// `moved` does it.
+    static func reopen(_ directory: URL) throws {
+        let url = recordsURL(in: directory)
+        let records = try Data(contentsOf: url)
+        let read = records.prefix(try replay(directory: directory).recordBytes)
+        let last = read.dropLast().lastIndex(of: 0x0A).map { $0 + 1 } ?? read.startIndex
+        guard case .record(.stop) = decode(read[last...].dropLast()) else { return }
+        try Data(read[..<last]).write(to: url, options: .atomic)
+    }
+
     /// The journal of a call whose note was moved to another folder: its start naming the new
     /// place, and its stop the audio's new one when `audio` is given. Whoever opens the journal
     /// next — a recovery, the note's last write — looks where it says. The one time records are

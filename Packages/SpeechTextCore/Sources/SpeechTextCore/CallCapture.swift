@@ -68,10 +68,13 @@ public struct CallAudioFile: Equatable, Sendable {
     public var channels: Int
     /// Its length in samples at 16 kHz, whatever rate it was written at.
     public var samples: Int
+    /// The channels that decoded to nothing but silence, every sample zero at 16 bits.
+    public var silent: Set<CallTrack>
 
-    public init(channels: Int, samples: Int) {
+    public init(channels: Int, samples: Int, silent: Set<CallTrack>) {
         self.channels = channels
         self.samples = samples
+        self.silent = silent
     }
 }
 
@@ -86,7 +89,11 @@ public protocol CallAudioEncoder: Sendable {
     /// the file is closed.
     func encode(_ tracks: CallTracks, to url: URL) async throws
 
-    /// What the file at `url` holds, from its decoded samples and not from its header.
+    /// What the file at `url` holds, from its decoded samples and not from its header: how many
+    /// there are, and which channels hold no sound at all. A file of the right length can still
+    /// be silence — an encoder fed the wrong buffer, a channel never filled — and the journal's
+    /// audio would be deleted for it, so a channel that is silent where the journal's track was
+    /// heard is refused (`CallKeeping.audible`).
     func read(_ url: URL) async throws -> CallAudioFile
 }
 

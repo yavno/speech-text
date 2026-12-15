@@ -49,6 +49,74 @@ private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
     func hold(_ buffer: CallAudioBuffer) { lock.withLock { held.append(buffer) } }
 }
 
+/// Which part of a scripted call it is: 0 recording, 1 pausing, 2 paused, 3 resuming, and round.
+private final class Moment: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var now: Int { lock.withLock { count } }
+    func next() { lock.withLock { count += 1 } }
+}
+
+/// A capture on a thread of its own, handing over numbered buffers as fast as they are taken,
+/// and stopping as a real one does: once the delivery under way has returned.
+private final class ThreadedSource: CallAudioSource, @unchecked Sendable {
+    static let length = 160
+    private let sign: Int16
+    private let moment: Moment
+    private let lock = NSCondition()
+    private var isStopped = false
+    private var isDone = false
+    private var made: [(number: Int, from: Int, to: Int)] = []
+
+    init(_ sign: Int16, _ moment: Moment) { (self.sign, self.moment) = (sign, moment) }
+
+    var deliveries: [(number: Int, from: Int, to: Int)] { lock.withLock { made } }
+
+    func start(_ deliver: @escaping @Sendable (CallAudioBuffer) -> Void) throws {
+        let thread = Thread { [self] in
+            var number = 0
+            while !lock.withLock({ isStopped }), number < 30_000 {
+                number += 1
+                let from = moment.now
+                deliver(CallAudioBuffer(hostTime: .nan, samples: Array(repeating: sign * Int16(number), count: Self.length)))
+                let to = moment.now
+                lock.withLock {
+                    made.append((number, from, to))
+                    lock.broadcast()
+                }
+                sched_yield()
+            }
+            lock.withLock {
+                isDone = true
+                lock.broadcast()
+            }
+        }
+        // As a capture's is: above whoever waits for it at a stop.
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    func stop() {
+        lock.lock()
+        isStopped = true
+        while !isDone { lock.wait() }
+        lock.unlock()
+    }
+
+    /// Returns once `count` more buffers were handed over, or the capture has ended.
+    func delivers(_ count: Int) async {
+        await withCheckedContinuation { waiter in
+            DispatchQueue.global().async { [self] in
+                lock.lock()
+                let until = made.count + count
+                while made.count < until, !isDone { lock.wait() }
+                lock.unlock()
+                waiter.resume()
+            }
+        }
+    }
+}
+
 /// A stretch of one value, which is how a scripted track is written and read back.
 private struct Run: Codable, Equatable {
     var value: Int16
@@ -65,6 +133,8 @@ private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
 
     enum Fault {
         case none, throwing, full, mono
+        /// Reads back with no sound in either channel.
+        case silence
         /// Reads back as so many samples longer than it is.
         case long(Int)
     }
@@ -94,12 +164,18 @@ private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
     }
 
     func read(_ url: URL) async throws -> CallAudioFile {
-        let samples = try Self.file(url).samples
-        switch fault {
-        case .long(let by): return CallAudioFile(channels: 2, samples: samples + by)
-        case .mono: return CallAudioFile(channels: 1, samples: samples)
-        default: return CallAudioFile(channels: 2, samples: samples)
+        let held = try Self.file(url)
+        var file = CallAudioFile(channels: 2, samples: held.samples, silent: [])
+        for (track, runs) in [(CallTrack.microphone, held.microphone), (.call, held.call)] where runs.allSatisfy({ $0.value == 0 }) {
+            file.silent.insert(track)
         }
+        switch fault {
+        case .long(let by): file.samples += by
+        case .mono: file.channels = 1
+        case .silence: file.silent = [.microphone, .call]
+        default: break
+        }
+        return file
     }
 
     static func file(_ url: URL) throws -> File { try JSONDecoder().decode(File.self, from: Data(contentsOf: url)) }
@@ -190,13 +266,11 @@ private final class Mac {
     /// What the kept file should hold: every second that was recorded, the silent ones included.
     var recorded: FakeEncoder.File { FakeEncoder.File(microphone: heard[.microphone]!, call: heard[.call]!) }
 
-    /// Waits for the note's own writes while the call runs, which go on a queue of their own.
-    func noteWritten(_ url: URL, _ status: NoteStatus = .recording) async throws {
-        for _ in 0..<500 {
-            if let text = try? String(contentsOf: url, encoding: .utf8), NoteReading(text).status == status { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("no note")
+    /// The call's note once the writes asked for so far are done: they go on a queue of their
+    /// own, and one caught halfway is a file that comes and goes.
+    func noteWritten(_ url: URL) async throws {
+        await session.notesWritten()
+        XCTAssertEqual(try note(url).status, .recording)
     }
 
     /// The app gone without a word, and started again: another notetaker over the same disk.
@@ -409,6 +483,7 @@ final class CallSessionTests: XCTestCase {
         XCTAssertFalse(mac.notetaker.isRecording)
         try await mac.start(folder: mac.folder)
         let first = mac.session!
+        await first.notesWritten()
         let before = try mac.files("/").filter { $0.hasPrefix("Support/Journals/") }
         do {
             _ = try await mac.notetaker.start(app: "Meet", folder: mac.folder, choices: mac.choices, microphone: ScriptedSource(), call: ScriptedSource())
@@ -558,9 +633,9 @@ final class CallSessionTests: XCTestCase {
     /// Nothing the journal holds is deleted on the strength of a file that failed its check, at
     /// the stop or at a recovery; once the encoder works the call is saved, in one file.
     func testAFileThatFailsItsCheckCostsNothing() async throws {
-        let over = CallKeeping.tolerance + 1
+        let (short, long) = (-CallKeeping.mayBeShorter - 1, CallKeeping.mayBeLonger + 1)
         let faults: [(FakeEncoder.Fault, CallTrouble)] = [(.throwing, .encoderFailed), (.full, .diskFull), (.mono, .wrongFile),
-                                                          (.long(over), .wrongFile), (.long(-over), .wrongFile), (.long(-1 << 40), .wrongFile)]
+                                                          (.long(long), .wrongFile), (.long(short), .wrongFile), (.long(-1 << 40), .wrongFile)]
         for (index, (fault, trouble)) in faults.enumerated() {
             let mac = try Mac(root.appendingPathComponent("\(index)"))
             mac.encoder.fault = fault
@@ -590,9 +665,121 @@ final class CallSessionTests: XCTestCase {
         }
     }
 
+    /// A file of the right length with no sound in it is refused for a journal that was heard,
+    /// on either track, and taken for one that was silent or barely more.
+    func testASilentFileIsRefusedForAJournalThatWasHeard() async throws {
+        for (index, (microphone, call, isTaken)) in [(Int16(328), Int16(0), false), (0, -328, false), (327, -327, true), (0, 0, true)].enumerated() {
+            let mac = try Mac(root.appendingPathComponent("\(index)"))
+            mac.encoder.fault = .silence
+            try await mac.start(folder: mac.folder)
+            for (source, value) in [(mac.microphone, microphone), (mac.call, call)] {
+                source.play(CallAudioBuffer(hostTime: .nan, samples: Array(repeating: 0, count: 8_000) + [value]))
+            }
+            let outcome = await mac.stop()
+            XCTAssertEqual(outcome.state, isTaken ? .final : .unsaved(.wrongFile), "\(index)")
+            XCTAssertEqual(try mac.files(".pcm").count, isTaken ? 0 : 2)
+        }
+    }
+
+    /// A write that hangs on the disk holds up no one who only asks: a quit has its answer.
+    func testAskingWaitsForNoWrite() async throws {
+        let mac = try Mac(root)
+        let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        mac.notetaker.journalWrite = { handle, data in
+            if data.count == 14, data.first == 5 {
+                entered.signal()
+                release.wait()
+            }
+            try handle.write(contentsOf: data)
+        }
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let microphone = mac.microphone
+        DispatchQueue.global().async { microphone.play(CallAudioBuffer(hostTime: .nan, samples: Array(repeating: 5, count: 7))) }
+        let isHeld = await withCheckedContinuation { answer in
+            DispatchQueue.global().async { answer.resume(returning: entered.wait(timeout: .now() + 10) == .success) }
+        }
+        XCTAssertTrue(isHeld)
+        // Were these to wait for the write, it would be let go only by this, and late.
+        let gaveUp = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { if gaveUp.wait(timeout: .now() + 5) == .timedOut { release.signal() } }
+        let asked = ContinuousClock.now
+        XCTAssertTrue(mac.notetaker.isRecording)
+        XCTAssertEqual(mac.session.phase, .recording)
+        XCTAssertEqual(mac.session.recorded, 1, accuracy: 0.001)
+        XCTAssertNil(mac.session.trouble)
+        XCTAssertEqual(mac.session.missing, [])
+        XCTAssertLessThan(ContinuousClock.now - asked, .seconds(4))
+        gaveUp.signal()
+        release.signal()
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .final)
+    }
+
+    /// Captures on threads of their own, as real ones are, beside a main thread that pauses,
+    /// resumes and stops, and then with a disk that fails under one of them. Judged from the
+    /// file by what the order of things allows, not by timing: buffers whole, in order and once;
+    /// each one handed over wholly while recording there, each wholly inside a pause not; both
+    /// tracks one length.
+    func testCapturesOnThreadsOfTheirOwn() async throws {
+        for fails in [false, true] {
+            let mac = try Mac(root.appendingPathComponent("\(fails)"))
+            let moment = Moment()
+            let (microphone, call) = (ThreadedSource(1, moment), ThreadedSource(-1, moment))
+            if fails {
+                mac.notetaker.journalWrite = { handle, data in
+                    // The call track's first buffer from 150 on that is written, half of it: 150
+                    // itself may fall into the pause.
+                    if data.count == ThreadedSource.length * 2, data.withUnsafeBytes({ $0.loadUnaligned(as: Int16.self) }) <= -150 {
+                        try handle.write(contentsOf: data.prefix(data.count / 2 + 1))
+                        throw CocoaError(.fileWriteOutOfSpace)
+                    }
+                    try handle.write(contentsOf: data)
+                }
+            }
+            let session = try await mac.notetaker.start(app: "Zoom", folder: mac.folder, choices: mac.choices, microphone: microphone, call: call)
+            for _ in 0..<(fails ? 1 : 4) {
+                for source in [microphone, call] { await source.delivers(20) }
+                moment.next()
+                session.pause()
+                moment.next()
+                for source in [microphone, call] { await source.delivers(20) }
+                moment.next()
+                session.resume()
+                moment.next()
+            }
+            for source in [microphone, call] where !fails { await source.delivers(20) }
+            moment.next()
+            if !fails { session.stop() }
+            let outcome = await mac.notetaker.outcome(of: session)
+            XCTAssertEqual(outcome.state, .final)
+            XCTAssertEqual(outcome.trouble, fails ? .diskFull : nil)
+
+            let file = try FakeEncoder.file(XCTUnwrap(outcome.audio))
+            XCTAssertEqual(file.samples, file.call.reduce(0) { $0 + $1.count })
+            for (source, runs) in [(microphone, file.microphone), (call, file.call)] {
+                let written = (runs.last?.value == 0 ? Array(runs.dropLast()) : runs)
+                XCTAssertTrue(written.allSatisfy { $0.count == ThreadedSource.length }, "a buffer cut or doubled")
+                let numbers = written.map { abs(Int($0.value)) }
+                XCTAssertEqual(numbers, numbers.sorted())
+                XCTAssertFalse(numbers.contains(0), "silence inside a track")
+                let there = Set(numbers)
+                XCTAssertEqual(there.count, numbers.count)
+                for delivery in source.deliveries where delivery.from == delivery.to {
+                    switch delivery.from % 4 {
+                    case 0 where !fails: XCTAssertTrue(there.contains(delivery.number), "buffer \(delivery.number) lost")
+                    case 2: XCTAssertFalse(there.contains(delivery.number), "buffer \(delivery.number) written in a pause")
+                    default: break
+                    }
+                }
+            }
+            if fails { XCTAssertFalse(file.call.contains { $0.value <= -150 }, "written on after the failure") }
+        }
+    }
+
     /// An AAC file is a little longer or shorter than what it was made from.
     func testAFileWithinTheToleranceIsTaken() async throws {
-        for (index, by) in [CallKeeping.tolerance, -CallKeeping.tolerance].enumerated() {
+        for (index, by) in [CallKeeping.mayBeLonger, -CallKeeping.mayBeShorter].enumerated() {
             let mac = try Mac(root.appendingPathComponent("\(index)"))
             mac.encoder.fault = .long(by)
             try await mac.start(folder: mac.folder)
@@ -683,6 +870,7 @@ final class CallRecoveryTests: XCTestCase {
                         try CallJournal.replay(directory: mac.root.appendingPathComponent(path).deletingLastPathComponent()).stop != .none
                     }
                     let hadJournal = try !mac.files(".jsonl").isEmpty
+                    let hadFile = try !mac.files("encoded.m4a").isEmpty
                     let wasFinal = try mac.note(noteURL).status == .final
                     mac.encoder.halfway = {}
                     var changed = mac.choices
@@ -697,9 +885,9 @@ final class CallRecoveryTests: XCTestCase {
                     XCTAssertEqual(note.status, choice == .doNotKeep || wasFinal ? .final : .live, point)
                     XCTAssertEqual(note.frontMatter.text("ended"), name == "recording" ? "2026-11-25T14:02:19+02:00" : "2026-11-25T14:02:26+02:00", point)
                     XCTAssertEqual(try mac.files(".md").count, 1, point)
-                    XCTAssertEqual(try mac.files(".pcm") + mac.files(".partial") + mac.files("encoded.m4a"), [], point)
+                    XCTAssertEqual(try mac.files(".pcm") + mac.files(".partial") + mac.files("encoded.m4a") + mac.files("encoding.m4a"), [], point)
                     let audio = try mac.files(".m4a")
-                    let encodes = choice != .doNotKeep && hadJournal && !hadStop
+                    let encodes = choice != .doNotKeep && hadJournal && !hadStop && !hadFile
                     XCTAssertEqual(mac.encoder.encodings - encodings, encodes ? 1 : 0, point)
                     if choice == .doNotKeep {
                         XCTAssertEqual(audio, [], point)
@@ -766,28 +954,150 @@ final class CallRecoveryTests: XCTestCase {
         XCTAssertEqual(try mac.files(".jsonl"), [])
     }
 
-    /// A journal goes with its note called final, and so does the audio *Delete once the note is
-    /// final* kept; a status that only reads as final to a writer, or a note that is gone or
-    /// damaged, deletes nothing.
-    func testOnlyANoteThatSaysFinalTakesItsJournal() async throws {
-        for (index, (edit, goes)) in [("final", true), ("done", false), ("Final", false), ("# damaged", false), (nil, false)].enumerated() {
-            let mac = try Mac(root.appendingPathComponent("\(index)"), audio: .deleteWhenFinal)
+    /// The journal of a call whose audio is in the notes folder goes when its note says exactly
+    /// `final`. One whose audio is in the journal's own folder never goes at a launch, whatever
+    /// the note says — `final` typed by hand included — since that audio is the only one.
+    func testWhatANoteThatSaysFinalTakesWithIt() async throws {
+        for (index, (edit, says)) in [("final", true), ("done", false), ("Final", false), ("# damaged", false), (nil, false)].enumerated() {
+            for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
+                let mac = try Mac(root.appendingPathComponent("\(index) \(audio)"), audio: audio)
+                try await mac.start(folder: mac.folder)
+                await mac.session.notesWritten()
+                mac.play(1)
+                // A crash, so that the note of either choice is `live`.
+                let first = await (try mac.relaunched()).recover(choices: mac.choices)
+                let note = try XCTUnwrap(first.first?.note)
+                if let edit {
+                    let text = try String(contentsOf: note, encoding: .utf8)
+                    try Data(text.replacingOccurrences(of: edit.hasPrefix("#") ? "status: live" : "live", with: edit).utf8).write(to: note)
+                } else {
+                    try FileManager.default.removeItem(at: note)
+                }
+                let goes = says && audio != .deleteWhenFinal
+                let before = try Mac.tree(root)
+                let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                XCTAssertEqual(found.map(\.state), [goes ? .final : .live])
+                XCTAssertEqual(try mac.files(".jsonl").count, goes ? 0 : 1)
+                XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
+                if !goes { XCTAssertEqual(try Mac.tree(root), before) }
+                if says, !goes {
+                    let again = try mac.relaunched()
+                    try await again.finish(found[0].id, choices: mac.choices)
+                    XCTAssertEqual(try mac.files(".m4a") + mac.files(".jsonl"), [], "a person asked")
+                }
+            }
+        }
+    }
+
+    /// The disk at the moment a step ended, put back with something changed.
+    private func disk(of mac: Mac, at step: CallKeeping.Step, _ change: (Mac) throws -> Void) async throws {
+        let snapshots = try Snapshots(disk: mac.root, store: temporaryRoot())
+        defer { try? FileManager.default.removeItem(at: snapshots.store) }
+        mac.notetaker.reached = { if $0 == step { snapshots.take("\(step)") } }
+        try await mac.start(folder: mac.folder)
+        mac.play(2)
+        _ = await mac.stop()
+        try snapshots.restore(snapshots.all[0].url)
+        try change(mac)
+    }
+
+    /// A stop record whose file is gone or is not the one that was checked — deleted since, or a
+    /// rename the disk lost — is a stop that did not get that far: the journal's audio is kept
+    /// again and nothing of it goes before. So it is with part of the journal's audio deleted
+    /// already, as a crash among the deletes leaves it.
+    func testTheFileAStopNamesIsCheckedBeforeTheJournalsAudioGoes() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
+            for (index, isGone) in [true, false, true, true, true].enumerated() {
+                let mac = try Mac(root.appendingPathComponent("\(audio) \(index)"), audio: audio)
+                try await disk(of: mac, at: .stopped) { mac in
+                    let replay = try CallJournal.replay(directory: mac.journal)
+                    guard case .kept(let kept) = replay.stop else { return XCTFail("no file") }
+                    if isGone { try FileManager.default.removeItem(at: kept) } else { try Data("torn".utf8).write(to: kept) }
+                    let files = FileManager.default
+                    if index == 2 { try files.removeItem(at: CallJournal.url(of: .microphone, in: mac.journal)) }
+                    if index == 3 { for track in CallTrack.allCases { try files.removeItem(at: CallJournal.url(of: track, in: mac.journal)) } }
+                    if index == 4 { try files.removeItem(at: mac.journal.appendingPathComponent("encoded.m4a")) }
+                }
+                let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                XCTAssertEqual(found.map(\.state), [.live])
+                XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
+                XCTAssertEqual(try mac.files(".m4a").count, 1)
+                XCTAssertEqual(try mac.files(".pcm"), [])
+                XCTAssertEqual(try mac.note(found.first?.note).frontMatter.text("ended"), "2026-11-25T14:02:19+02:00")
+                XCTAssertNil(try mac.note(found.first?.note).frontMatter.list("tracks"))
+                XCTAssertEqual(mac.encoder.encodings, index == 4 ? 2 : 1)
+                let after = try Mac.tree(mac.root)
+                _ = await (try mac.relaunched()).recover(choices: mac.choices)
+                XCTAssertEqual(try Mac.tree(mac.root), after)
+            }
+        }
+    }
+
+    /// One track left and nothing to check the kept file against, or to make it from: whatever
+    /// there is stays.
+    func testHalfAJournalIsNeitherKeptNorDeleted() async throws {
+        let mac = try Mac(root)
+        try await disk(of: mac, at: .stopped) { mac in
+            try FileManager.default.removeItem(at: CallJournal.url(of: .microphone, in: mac.journal))
+            try FileManager.default.removeItem(at: mac.journal.appendingPathComponent("encoded.m4a"))
+        }
+        let before = try Mac.tree(root)
+        let again = try mac.relaunched()
+        let found = await again.recover(choices: mac.choices)
+        XCTAssertEqual(found.map(\.state), [.live])
+        do {
+            try await again.finish(found[0].id, choices: mac.choices)
+            XCTFail("finished over audio that was not checked")
+        } catch { XCTAssertEqual(error as? CallError, .notStopped) }
+        XCTAssertEqual(try Mac.tree(root), before)
+    }
+
+    /// The stop record cannot be written: every byte of the journal's audio is still there, so
+    /// nothing was deleted on the way to it.
+    func testNothingGoesBeforeTheStopIsWritten() async throws {
+        let mac = try Mac(root)
+        try await mac.start(folder: mac.folder)
+        let records = CallJournal.recordsURL(in: mac.journal)
+        mac.play(2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: records.path)
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .unsaved(.writeFailed))
+        for track in CallTrack.allCases {
+            XCTAssertEqual(try FakeEncoder.runs(CallJournal.url(of: track, in: mac.journal)),
+                           track == .microphone ? mac.recorded.microphone : mac.recorded.call)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: records.path)
+        let found = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(found.map(\.state), [.live])
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+        XCTAssertEqual(mac.encoder.encodings, 1)
+    }
+
+    /// The final note cannot be written: the journal stays, at an ordinary stop and when a
+    /// person ends the call, and goes once it can.
+    func testTheJournalStaysWhenTheFinalNoteCannotBeWritten() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
+            let mac = try Mac(root.appendingPathComponent(audio.rawValue), audio: audio)
+            let folder = mac.folder.appendingPathComponent("2026/11")
+            let lock = { @Sendable (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path) }
+            mac.notetaker.reached = { if $0 == .emptied { try? lock(0o555) } }
+            defer { try? lock(0o755) }
             try await mac.start(folder: mac.folder)
+            await mac.session.notesWritten()
             mac.play(1)
             let outcome = await mac.stop()
-            let note = try XCTUnwrap(outcome.note)
-            if let edit {
-                let text = try String(contentsOf: note, encoding: .utf8)
-                try Data(text.replacingOccurrences(of: edit.hasPrefix("#") ? "status: live" : "live", with: edit).utf8).write(to: note)
-            } else {
-                try FileManager.default.removeItem(at: note)
-            }
-            let notes = try Mac.tree(mac.folder)
-            let found = await (try mac.relaunched()).recover(choices: mac.choices)
-            XCTAssertEqual(found.map(\.state), [goes ? .final : .live])
-            XCTAssertEqual(try mac.files(".m4a").count, goes ? 0 : 1)
-            XCTAssertEqual(try mac.files(".jsonl").count, goes ? 0 : 1)
-            XCTAssertEqual(try Mac.tree(mac.folder), notes)
+            XCTAssertEqual(outcome.state, .live)
+            do {
+                try await mac.notetaker.finish(outcome.id, choices: mac.choices)
+                XCTFail("finished with no note written")
+            } catch { XCTAssertNil(error as? CallError) }
+            XCTAssertEqual(try mac.files(".jsonl").count, 1)
+            XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+            XCTAssertEqual(try mac.note(outcome.note).status, .live)
+            try lock(0o755)
+            try await mac.notetaker.finish(outcome.id, choices: mac.choices)
+            XCTAssertEqual(try mac.note(outcome.note).status, .final)
+            XCTAssertEqual(try mac.files(".jsonl"), [])
         }
     }
 
@@ -986,6 +1296,134 @@ final class CallWaitingNoteTests: XCTestCase {
         let moved = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
         XCTAssertEqual(try mac.files(".md"), ["Notes/\(place).md"])
         XCTAssertEqual(try mac.note(moved).status, .final)
+    }
+
+    /// A file that is not this call's is at the audio's name by the time the call ends: it stays
+    /// byte for byte, at a stop and at a recovery, and the call's goes beside it under the next
+    /// name, which its note gives. A crash on the way makes no third.
+    func testAFileThatIsNotTheCallsIsNotWrittenOver() async throws {
+        let theirs = Data("the user's own recording".utf8)
+        for style in NoteStyle.allCases {
+            for crashes in [nil, .recording, .kept, .linked] as [Crash?] {
+                let mac = try Mac(root.appendingPathComponent("\(style) \(crashes.map { "\($0)" } ?? "none")"), style: style)
+                let copy = mac.root.appendingPathExtension("copy"), disk = mac.root
+                mac.notetaker.reached = { step in
+                    if (step == .kept && crashes == .kept) || (step == .linked && crashes == .linked) {
+                        try? FileManager.default.copyItem(at: disk, to: copy)
+                    }
+                }
+                try await mac.start(folder: mac.folder)
+                await mac.session.notesWritten()
+                mac.play(2)
+                let taken = mac.folder.appendingPathComponent("2026/11/attachments/2026-11-25 14.02 Zoom.m4a")
+                try FileManager.default.createDirectory(at: taken.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try theirs.write(to: taken)
+                var outcome: CallOutcome?
+                if crashes != .recording { outcome = await mac.stop() }
+                if crashes == .kept || crashes == .linked {
+                    try FileManager.default.removeItem(at: disk)
+                    try FileManager.default.moveItem(at: copy, to: disk)
+                }
+                if crashes != nil { outcome = await (try mac.relaunched()).recover(choices: mac.choices).first }
+                XCTAssertEqual(try Data(contentsOf: taken), theirs)
+                XCTAssertEqual(outcome?.state, crashes == nil ? .final : .live)
+                XCTAssertEqual(outcome?.waits, false)
+                XCTAssertEqual(outcome?.audio?.lastPathComponent, "2026-11-25 14.02 Zoom 2.m4a")
+                XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome?.audio)), mac.recorded)
+                XCTAssertEqual(try mac.files(".m4a").count, 2)
+                let finished = try XCTUnwrap(outcome)
+                if crashes != nil { try await (try mac.relaunched()).finish(finished.id, choices: mac.choices) }
+                let note = try mac.note(finished.note)
+                XCTAssertEqual(note.audioFile, "2026-11-25 14.02 Zoom 2.m4a")
+                if style != .plain { XCTAssertTrue(try XCTUnwrap(note.sections[.transcript]).contains("Zoom 2.m4a")) }
+            }
+        }
+    }
+
+    private enum Crash { case recording, kept, linked }
+
+    /// The note's write fails once the audio is in the folder: the audio goes with the note to
+    /// wait, and what the folder is left with is what it had, a file of the user's at the
+    /// audio's name included.
+    func testANoteThatFailsAfterItsAudioLeavesNoOrphan() async throws {
+        for isTaken in [false, true] {
+            let mac = try Mac(root.appendingPathComponent("\(isTaken)"))
+            let month = mac.folder.appendingPathComponent("2026/11")
+            let attachments = month.appendingPathComponent("attachments")
+            try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
+            mac.notetaker.reached = { step in
+                if step == .kept { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: month.path) }
+            }
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: month.path) }
+            try await mac.start(folder: mac.folder)
+            mac.play(1)
+            let theirs = attachments.appendingPathComponent("2026-11-25 14.02 Zoom.m4a")
+            if isTaken { try Data("theirs".utf8).write(to: theirs) }
+            let outcome = await mac.stop()
+            XCTAssertTrue(outcome.waits)
+            XCTAssertEqual(outcome.state, .final)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: attachments.path), isTaken ? [theirs.lastPathComponent] : [])
+            if isTaken { XCTAssertEqual(try Data(contentsOf: theirs), Data("theirs".utf8)) }
+            XCTAssertEqual(try mac.files(".m4a").filter { $0.hasPrefix("Support/Waiting/") }.count, 1)
+            XCTAssertEqual(try mac.files(".md").filter { $0.hasPrefix("Support/Waiting/") }.count, 1)
+            XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+
+            // Moved back, the note takes up its own again and the user's file is still theirs.
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: month.path)
+            let moved = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
+            XCTAssertEqual(try mac.files(".md").count, 1)
+            XCTAssertEqual(try mac.note(moved).audioFile, isTaken ? "2026-11-25 14.02 Zoom 2.m4a" : "2026-11-25 14.02 Zoom.m4a")
+            if isTaken { XCTAssertEqual(try Data(contentsOf: theirs), Data("theirs".utf8)) }
+        }
+    }
+
+    /// A write of a pause that lands after the stop has made the note final is no copy to wait.
+    func testALateRecordingWriteMakesNoCopy() async throws {
+        let mac = try Mac(root)
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let outcome = await mac.stop()
+        let before = try Mac.tree(root)
+        let keeping = CallKeeping(support: mac.support, choices: mac.choices, encoder: mac.encoder)
+        XCTAssertThrowsError(try keeping.write(CallJournalReplay(start: mac.session.start), status: .recording, audio: false)) {
+            XCTAssertEqual($0 as? NoteWriteRefusal, .final)
+        }
+        XCTAssertEqual(try Mac.tree(root), before)
+        XCTAssertEqual(outcome.state, .final)
+    }
+
+    /// The same write where the stop has left the note `live`, and would take it back to
+    /// `recording`: it is not made once the recording has ended.
+    func testNoNoteIsWrittenOnceTheRecordingHasEnded() async throws {
+        let mac = try Mac(root, audio: .deleteWhenFinal)
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let outcome = await mac.stop()
+        XCTAssertEqual(try mac.note(outcome.note).status, .live)
+        let before = try Mac.tree(root)
+        mac.session.writeNote()
+        await mac.session.notesWritten()
+        XCTAssertEqual(try Mac.tree(root), before)
+    }
+
+    /// Between the audio's going in and the note's failing, something else has put its own file
+    /// under that name: what is taken back is only what the stop made.
+    func testWhatIsTakenBackIsTheCallsOwn() async throws {
+        let mac = try Mac(root)
+        let month = mac.folder.appendingPathComponent("2026/11")
+        let file = month.appendingPathComponent("attachments/2026-11-25 14.02 Zoom.m4a")
+        mac.notetaker.reached = { step in
+            guard step == .kept, FileManager.default.fileExists(atPath: file.path) else { return }
+            try? Data("theirs".utf8).write(to: file)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: month.path)
+        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: month.path) }
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let outcome = await mac.stop()
+        XCTAssertTrue(outcome.waits)
+        XCTAssertEqual(try Data(contentsOf: file), Data("theirs".utf8))
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
     }
 
     /// The note in the folder is no longer one the app may write over — its front matter broken

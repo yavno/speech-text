@@ -15,8 +15,8 @@ public enum CallStartError: Error, Equatable {
 public enum CallError: Error, Equatable {
     /// The call is being recorded, saved, recovered or moved just now.
     case busy
-    /// The call has no journal with its stop in it: it is final already, or its audio is not
-    /// saved yet (`Notetaker.recover`).
+    /// The call has no journal with its stop in it, or the file its stop names is not the one
+    /// that was kept: it is final already, or its audio is still to be saved (`Notetaker.recover`).
     case notStopped
 }
 

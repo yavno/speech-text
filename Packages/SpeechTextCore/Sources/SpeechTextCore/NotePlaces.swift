@@ -64,6 +64,16 @@ public struct NotePlaces: Equatable, Sendable {
         audio = audioFromNote.map { [folder] in Self.join(folder, $0) }
     }
 
+    /// The same places with the audio under another name in its folder, for a call whose own
+    /// name was taken there after it began. The note names the file it has.
+    func withAudio(named file: String) -> NotePlaces {
+        var places = self
+        func renamed(_ path: String) -> String { Self.join((path as NSString).deletingLastPathComponent, file) }
+        places.audio = audio.map(renamed)
+        places.audioFromNote = audioFromNote.map(renamed)
+        return places
+    }
+
     private static func audio(_ choice: NoteAudio, name: String) -> String? {
         switch choice {
         case .besideNote: name + ".m4a"
@@ -168,7 +178,7 @@ public struct NotePlaces: Equatable, Sendable {
     /// Nil when the audio is not kept in the notes folder.
     public func audioLink(style: NoteStyle) -> AudioLink? {
         guard let audio else { return nil }
-        let file = name + ".m4a"
+        let file = (audio as NSString).lastPathComponent
         let relative = audioFromNote ?? audio
         switch style {
         case .obsidian:
