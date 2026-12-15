@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Vladyslav Husakov
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import os
 import XCTest
 @testable import SpeechTextCore
 
@@ -196,12 +197,11 @@ final class CallJournalTests: XCTestCase {
         }
         for index in [0, 5_000, 9_999] { data.append(try CallJournal.encode(.lineRemoved(lines[index].id))) }
         data.append(try CallJournal.encode(.line(lines[5_000])))
-        let started = Date()
-        let replay = CallJournal.replay(records: data, trackBytes: [:])
-        let took = Date().timeIntervalSince(started)
-        print("CallJournalTests: replayed \(data.count) bytes of records in \(took) s")
+        var replay = CallJournalReplay()
+        let took = ContinuousClock().measure { replay = CallJournal.replay(records: data, trackBytes: [:]) }
+        print("CallJournalTests: replayed \(data.count) bytes of records in \(took)")
+        XCTAssertLessThan(took, .seconds(10))
         XCTAssertEqual(replay.lines, Array(lines[1..<5_000]) + Array(lines[5_001..<9_999]) + [lines[5_000]])
-        XCTAssertLessThan(took, 10)
     }
 
     /// A record is one line whatever its text holds: its strings carry their line feeds escaped.
@@ -246,6 +246,10 @@ final class CallJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), torn.dropLast(tail.count) + (try CallJournal.encode(.stop(audio: nil))))
         try data.write(to: file)
         XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertEqual(try Data(contentsOf: file), data)
+        // `stopped` says the stop is on the disk, so one that cannot be flushed there is another error.
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertNil($0 as? CallJournalError) }
         XCTAssertEqual(try Data(contentsOf: file), data)
     }
 
@@ -303,4 +307,128 @@ final class CallJournalTests: XCTestCase {
         XCTAssertThrowsError(try writer.stop(audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
         XCTAssertEqual(try CallJournal.replay(directory: directory).stop, .kept(kept))
     }
+
+    /// Of many writers opened at once on one folder, one gets it, and the journal is its own.
+    func testOneWriterGetsAFolder() throws {
+        for round in 0..<50 {
+            let folder = directory.appendingPathComponent("\(round)")
+            let opened = OSAllocatedUnfairLock(initialState: [UUID]())
+            let first = start
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                var start = first
+                start.id = UUID()
+                let id = start.id
+                if (try? CallJournalWriter(directory: folder, start: start)) != nil { opened.withLock { $0.append(id) } }
+            }
+            let ids = opened.withLock { $0 }
+            XCTAssertEqual(ids.count, 1, "round \(round)")
+            XCTAssertEqual(try CallJournal.replay(directory: folder).start?.id, ids.first, "round \(round)")
+        }
+    }
+
+    /// A writer that cannot open leaves the folder as it found it, so that the next one can:
+    /// a track that is already there is not written over, and the records it had made are gone.
+    func testAWriterThatCannotOpenLeavesNothingBehind() throws {
+        let call = CallJournal.url(of: .call, in: directory)
+        let files = FileManager.default
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1, 2, 3, 4]).write(to: call)
+        XCTAssertThrowsError(try CallJournalWriter(directory: directory, start: start)) {
+            XCTAssertEqual($0 as? CallJournalError, .exists)
+        }
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: directory.path), ["call.pcm"])
+        XCTAssertEqual(try Data(contentsOf: call), Data([1, 2, 3, 4]))
+        try files.removeItem(at: call)
+        try CallJournalWriter(directory: directory, start: start).close()
+        XCTAssertEqual(try CallJournal.replay(directory: directory).start, start)
+    }
+
+    /// A start no replay could read back — a time that is no number, another version's format —
+    /// is refused before anything is made.
+    func testAStartThatCouldNotBeReadBackIsRefused() {
+        var broken = start
+        broken.started.date = Date(timeIntervalSince1970: .nan)
+        XCTAssertThrowsError(try CallJournalWriter(directory: directory, start: broken))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        for format in [CallJournalStart.currentFormat + 1, CallJournalStart.currentFormat - 1] {
+            var other = start
+            other.format = format
+            XCTAssertThrowsError(try CallJournalWriter(directory: directory, start: other)) {
+                XCTAssertEqual($0 as? CallJournalError, .laterFormat(format))
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        }
+    }
+
+    /// A stop that was written and not flushed is the last record all the same: nothing goes
+    /// after it, and stopping again flushes it and writes no second one.
+    func testAStopThatWasNotFlushedIsTheLastRecord() throws {
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        let disk = try WritersFile(CallJournal.recordsURL(in: directory))
+        let pipe = Pipe()
+        disk.replace(with: pipe.fileHandleForWriting.fileDescriptor)
+        for _ in 0..<2 {
+            XCTAssertThrowsError(try writer.stop(audio: kept)) { XCTAssertNil($0 as? CallJournalError, "\($0)") }
+            XCTAssertThrowsError(try writer.record(.line(mine))) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+            XCTAssertThrowsError(try writer.appendSilence(1, to: .call)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        }
+        disk.restore()
+        try writer.stop(audio: kept)
+        XCTAssertThrowsError(try writer.stop(audio: kept)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertEqual(pipe.fileHandleForReading.availableData, try CallJournal.encode(.stop(audio: kept)))
+    }
+
+    /// A write cut short whose part cannot be cut away leaves half a sample in the file, and
+    /// nothing is written after that until it can be: every later sample would be a byte off.
+    func testNothingIsWrittenAfterAPartThatCouldNotBeCutAway() throws {
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        let append = { (samples: [Int16]) in try samples.withUnsafeBufferPointer { try writer.append($0, to: .call) } }
+        try append([1, 2])
+        let disk = try WritersFile(CallJournal.url(of: .call, in: directory))
+        // A file that refuses both the write and the cut, and the half sample the write left.
+        let refusing = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
+        disk.replace(with: refusing.fileDescriptor)
+        XCTAssertThrowsError(try append([3]))
+        disk.leave([0xFF])
+        // One that would take the write again, and still refuses the cut.
+        let pipe = Pipe()
+        disk.replace(with: pipe.fileHandleForWriting.fileDescriptor)
+        XCTAssertThrowsError(try append([4]))
+        XCTAssertThrowsError(try writer.appendSilence(1, to: .call))
+        try writer.record(.line(mine))
+        disk.restore()
+        try append([5, 6])
+        writer.close()
+        try pipe.fileHandleForWriting.close()
+        XCTAssertEqual(try pipe.fileHandleForReading.readToEnd() ?? Data(), Data())
+        XCTAssertEqual(try Data(contentsOf: CallJournal.url(of: .call, in: directory)), Data([1, 0, 2, 0, 5, 0, 6, 0]))
+        XCTAssertEqual(try CallJournal.replay(directory: directory).lines, [mine])
+    }
+}
+
+/// The file a journal's writer has open, found among this process's descriptors, so that a test
+/// can put another in its place and have the disk fail under a writer that has no hook for it.
+final class WritersFile {
+    private let descriptor: Int32
+    private let file: Int32
+
+    init(_ url: URL) throws {
+        var wanted = stat()
+        guard stat(url.path, &wanted) == 0 else { throw CocoaError(.fileNoSuchFile) }
+        let found = (0..<getdtablesize()).first { descriptor in
+            var open = stat()
+            return fstat(descriptor, &open) == 0 && open.st_dev == wanted.st_dev && open.st_ino == wanted.st_ino
+        }
+        descriptor = try XCTUnwrap(found)
+        file = dup(descriptor)
+    }
+
+    deinit { close(file) }
+
+    func replace(with other: Int32) { dup2(other, descriptor) }
+
+    func restore() { dup2(file, descriptor) }
+
+    /// Bytes put into the file itself, as the part a write cut short had stored.
+    func leave(_ bytes: [UInt8]) { XCTAssertEqual(write(file, bytes, bytes.count), bytes.count) }
 }

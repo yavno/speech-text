@@ -142,12 +142,19 @@ public enum CallJournal {
     /// that began with *Do not keep*. A record a crash cut — a last line with no line feed —
     /// is cut away first, since a stop appended to it would be half of one line too, and
     /// never read; every whole line stays, whether this version can read it or not.
+    ///
+    /// A journal that has its stop keeps it and throws `stopped`, once the disk holds that stop:
+    /// it may be one an earlier try wrote and could not flush, and the journal's audio is
+    /// deleted on the strength of it.
     public static func stop(_ directory: URL, audio: URL?) throws {
         let replay = try replay(directory: directory)
         if let format = replay.laterFormat { throw CallJournalError.laterFormat(format) }
-        guard replay.stop == .none else { throw CallJournalError.stopped }
         let records = try FileHandle(forWritingTo: recordsURL(in: directory))
         defer { try? records.close() }
+        guard replay.stop == .none else {
+            try records.synchronize()
+            throw CallJournalError.stopped
+        }
         try records.truncate(atOffset: UInt64(replay.recordBytes))
         try records.write(contentsOf: encode(.stop(audio: audio)))
         try records.synchronize()
@@ -323,7 +330,8 @@ public enum CallJournalError: Error, Equatable {
     case exists
     /// The journal has its stop, and nothing is written after it.
     case stopped
-    /// A later version wrote the journal, in a format this one leaves alone.
+    /// The start names a format that is not this version's: a journal a later version wrote,
+    /// which this one leaves alone, or one a writer was asked to begin and could not read back.
     case laterFormat(Int)
 }
 
@@ -337,23 +345,50 @@ public final class CallJournalWriter: @unchecked Sendable {
     private let tracks: [CallTrack: FileHandle]
     /// Each file's length in whole records or samples, what a write cut short is cut back to.
     private var lengths: [ObjectIdentifier: UInt64] = [:]
-    private var stopped = false
+    /// The files a write cut short left longer than that, the cut having failed too.
+    private var torn: Set<ObjectIdentifier> = []
 
-    /// Opens a journal in `directory`, made if it is not there, and writes its start.
+    private enum State {
+        case recording
+        /// The stop is written, and the disk not known to hold it: the last record all the same.
+        case stopping
+        case stopped
+    }
+
+    private var state = State.recording
+
+    /// Opens a journal in `directory`, made if it is not there, and writes its start. Each file
+    /// is made only where there is none, so of two writers on one folder the second gets
+    /// `exists`, whether they come one after the other or at once. One that fails takes away the
+    /// files it made and no others, so that the folder can be tried again; and a start that no
+    /// replay could read back — another version's format, a time that is no number — is refused
+    /// before any is made.
     public init(directory: URL, start: CallJournalStart) throws {
+        guard start.format == CallJournalStart.currentFormat else { throw CallJournalError.laterFormat(start.format) }
+        let first = try CallJournal.encode(.start(start))
         self.directory = directory
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard !files.fileExists(atPath: CallJournal.recordsURL(in: directory).path) else { throw CallJournalError.exists }
+        var made: [URL] = []
         func open(_ url: URL) throws -> FileHandle {
-            guard files.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            do {
+                try Data().write(to: url, options: .withoutOverwriting)
+            } catch CocoaError.fileWriteFileExists {
+                throw CallJournalError.exists
+            }
+            made.append(url)
             return try FileHandle(forWritingTo: url)
         }
-        records = try open(CallJournal.recordsURL(in: directory))
-        var tracks: [CallTrack: FileHandle] = [:]
-        for track in CallTrack.allCases { tracks[track] = try open(CallJournal.url(of: track, in: directory)) }
-        self.tracks = tracks
-        try append(CallJournal.encode(.start(start)), to: records)
+        do {
+            records = try open(CallJournal.recordsURL(in: directory))
+            var tracks: [CallTrack: FileHandle] = [:]
+            for track in CallTrack.allCases { tracks[track] = try open(CallJournal.url(of: track, in: directory)) }
+            self.tracks = tracks
+            try append(first, to: records)
+        } catch {
+            for url in made { try? files.removeItem(at: url) }
+            throw error
+        }
     }
 
     deinit { close() }
@@ -389,12 +424,20 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// The stop, the last record: written once the audio file is read back and where it is
     /// kept (`audio`), or with none for *Do not keep*, and before the journal's audio is
     /// deleted, so that the journal always holds the call's audio in one place or the other.
+    ///
+    /// A stop that throws can be tried again. One that was written and could not be flushed is
+    /// the last record from then on: nothing is written after it, and trying again flushes it
+    /// and writes no second one, whatever `audio` it is given.
     public func stop(audio: URL?) throws {
-        try locked {
+        lock.lock()
+        defer { lock.unlock() }
+        guard state != .stopped else { throw CallJournalError.stopped }
+        if state == .recording {
             try append(CallJournal.encode(.stop(audio: audio)), to: records)
-            try records.synchronize()
-            stopped = true
+            state = .stopping
         }
+        try records.synchronize()
+        state = .stopped
     }
 
     /// Asks the disk to hold what was written, before the Mac sleeps or a stop. Every write
@@ -411,19 +454,26 @@ public final class CallJournalWriter: @unchecked Sendable {
         defer { lock.unlock() }
         try? records.close()
         for handle in tracks.values { try? handle.close() }
-        stopped = true
+        state = .stopped
     }
 
     /// A write cut short — by a full disk — leaves half a record, after which every record
     /// would be part of one line that is none, or half a sample, after which every sample
-    /// would be read a byte off. So the file is cut back to its last whole one.
+    /// would be read a byte off. So the file is cut back to its last whole one; and where that
+    /// fails too, nothing more is written to it until it is, each write trying the cut first and
+    /// throwing what stopped it.
     private func append(_ data: some DataProtocol, to handle: FileHandle) throws {
-        let length = lengths[ObjectIdentifier(handle)] ?? 0
+        let file = ObjectIdentifier(handle)
+        let length = lengths[file] ?? 0
+        if torn.contains(file) {
+            try handle.truncate(atOffset: length)
+            torn.remove(file)
+        }
         do {
             try handle.write(contentsOf: data)
-            lengths[ObjectIdentifier(handle)] = length + UInt64(data.count)
+            lengths[file] = length + UInt64(data.count)
         } catch {
-            try? handle.truncate(atOffset: length)
+            do { try handle.truncate(atOffset: length) } catch { torn.insert(file) }
             throw error
         }
     }
@@ -431,7 +481,7 @@ public final class CallJournalWriter: @unchecked Sendable {
     private func locked(_ body: () throws -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { throw CallJournalError.stopped }
+        guard state == .recording else { throw CallJournalError.stopped }
         try body()
     }
 }
