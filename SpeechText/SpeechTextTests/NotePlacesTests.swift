@@ -35,6 +35,16 @@ final class NotePlacesTests: XCTestCase {
         XCTAssertEqual(places(started: kyiv).note, "2027/01/2027-01-01 06.30 Zoom.md")
     }
 
+    /// The places made again from a note's path are the ones it was given, with no search.
+    func testThePlacesOfAPathAreTheOnesItWasMadeWith() {
+        for layout in NoteLayout.allCases {
+            for audio in NoteAudio.allCases {
+                let made = places(NoteChoices(style: .obsidian, layout: layout, audio: audio), title: "v1.2 launch. Part 2")
+                XCTAssertEqual(NotePlaces(note: made.note, audio: audio), made)
+            }
+        }
+    }
+
     func testTheLayouts() {
         XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .oneFolder)).note, "2026-11-25 14.02 Zoom.md")
         XCTAssertEqual(places(NoteChoices(style: .obsidian, layout: .byYear)).note, "2026/2026-11-25 14.02 Zoom.md")
