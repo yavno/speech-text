@@ -105,6 +105,20 @@ final class NotePlacesTests: XCTestCase {
         XCTAssertEqual(places(titleOnly, app: marks, title: marks).note, "2026/11/2026-11-25 14.02.md")
     }
 
+    /// A name the length limit cuts down to one Windows keeps for a device gets the date and
+    /// the time in front as one typed that way does, and still fits.
+    func testANameCutToADevicesGetsTheDate() {
+        let marks = "a" + String(repeating: "\u{0327}", count: 200)
+        let titleOnly = NoteChoices(style: .obsidian, fileNamePattern: "{title}")
+        for (title, name) in [("CON" + marks, "CON"), ("nul " + marks, "nul"), ("COM1." + marks, "COM1")] {
+            XCTAssertEqual(places(titleOnly, title: title).name, "2026-11-25 14.02 \(name)")
+            XCTAssertEqual(places(titleOnly, app: title, title: nil).name, "2026-11-25 14.02 \(name)")
+        }
+        let long = places(titleOnly, title: "CON." + String(repeating: "я", count: 400)).name
+        XCTAssertTrue(long.hasPrefix("2026-11-25 14.02 CON.яяя"), long)
+        XCTAssertLessThanOrEqual(long.decomposedStringWithCanonicalMapping.utf8.count, NotePlaces.maxNameBytes)
+    }
+
     /// A long title is cut by the bytes a disk counts, decomposed as HFS+ stores them, at a
     /// whole character, with room left for " 2" and ".m4a".
     func testALongTitleIsCutByBytes() {
