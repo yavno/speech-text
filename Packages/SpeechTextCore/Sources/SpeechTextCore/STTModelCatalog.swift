@@ -260,7 +260,9 @@ public let sttModelCatalog: [STTModelDescriptor] = {
             id: "scribe_v3", vendor: .elevenLabs, displayName: "Scribe v3",
             delivery: .upload, language: .single, batchUpload: .itself, requirement: elevenLabsKey,
             price: .listed(SpeechRates(perHour: 0.20, keytermSurchargePerHour: 0.05)),
-            languages: scribeLanguages, languageNotes: [:],
+            languages: scribeLanguages,
+            languageNotes: ["uk": LanguageNote(text: localized("Writes \"Так\" said on its own in Latin letters."),
+                                               measured: "audio corpus, 2026-12-15, two runs: uk-one-word on both microphones, every pass")],
             vocabulary: .termList(.scribeUpload)
         ),
         // Scribe's `language_code` is one value, so the realtime query string carries it
