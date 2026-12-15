@@ -143,7 +143,7 @@ public struct STTModelDescriptor: Identifiable, Hashable, Sendable {
 extension TermListLimits {
     private static let scribeForbidden: Set<Character> = ["<", ">", "{", "}", "[", "]", "\\"]
 
-    /// Scribe v2's `keyterms` form field. The API takes 1000 terms of under 50
+    /// The `keyterms` form field of Scribe v2 and v3. The API takes 1000 terms of under 50
     /// characters and at most five words — but bills a request carrying more than 100
     /// as at least 20 seconds, which a five-second dictation would pay four times over.
     /// So 100 is ours, not the vendor's (checked 2026-09-30).
@@ -241,6 +241,23 @@ public let sttModelCatalog: [STTModelDescriptor] = {
         // answered both on 2026-10-16.
         STTModelDescriptor(
             id: "scribe_v2", vendor: .elevenLabs, displayName: "Scribe v2",
+            delivery: .upload, language: .single, batchUpload: .itself, requirement: elevenLabsKey,
+            price: .listed(SpeechRates(perHour: 0.20, keytermSurchargePerHour: 0.05)),
+            languages: scribeLanguages, languageNotes: [:],
+            vocabulary: .termList(.scribeUpload)
+        ),
+        // ElevenLabs' successor to Scribe v2 (2026-11-09), at the same price and through the
+        // same form. Offered beside v2, not in its place: on the audio corpus (2026-12-15) the
+        // two made as many mistakes on average, v3 better on "Так, надсилай" and the technical
+        // terms, worse on a lone "Так.", which it wrote as "Tak." every time, and 0.15 s
+        // slower at the median.
+        //
+        // `scribe_v3_live` is left out on purpose. Answering a stop made 1.5 s or more after
+        // the last word, when its VAD has already committed the speech and our commit holds
+        // only silence, it wrote "Да.", "Угу." or "Дякую." — on 14 Ukrainian passes of 68 in
+        // that run, where Scribe v2 Realtime wrote none.
+        STTModelDescriptor(
+            id: "scribe_v3", vendor: .elevenLabs, displayName: "Scribe v3",
             delivery: .upload, language: .single, batchUpload: .itself, requirement: elevenLabsKey,
             price: .listed(SpeechRates(perHour: 0.20, keytermSurchargePerHour: 0.05)),
             languages: scribeLanguages, languageNotes: [:],

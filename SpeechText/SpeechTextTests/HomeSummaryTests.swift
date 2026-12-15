@@ -220,6 +220,7 @@ final class ListPriceTests: XCTestCase {
         "groq/whisper-large-v3-turbo": (0.04 / 60, 0),
         "groq/whisper-large-v3": (0.111 / 60, 0),
         "elevenLabs/scribe_v2": (0.20 / 60, 0.05 / 60),
+        "elevenLabs/scribe_v3": (0.20 / 60, 0.05 / 60),
         "elevenLabs/scribe_v2_realtime": (0.22 / 60, 0.05 / 60),
         "openAI/gpt-transcribe": (0.0045, 0),
         "openAI/gpt-4o-mini-transcribe": (0.003, 0),

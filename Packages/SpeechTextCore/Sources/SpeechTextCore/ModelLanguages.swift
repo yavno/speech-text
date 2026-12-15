@@ -183,8 +183,8 @@ func parakeetLanguages(repository: String, codes: [String] = parakeetV3LanguageC
 
 let parakeetV3Languages = parakeetLanguages(repository: "FluidInference/parakeet-tdt-0.6b-v3-coreml")
 
-/// ElevenLabs' Scribe v2: "90+ languages, including:" a list of ISO 639-3 codes, written
-/// here as 639-1 where one exists (elevenlabs.io/docs/overview/capabilities/speech-to-text,
+/// ElevenLabs' Scribe v2 and v3, one list for both: "90+ languages, including:" a list of
+/// ISO 639-3 codes, written here as 639-1 where one exists (elevenlabs.io/docs/overview/capabilities/speech-to-text,
 /// read 2026-10-17). Yoruba appears only in that page's accuracy table, not in the list, so
 /// it is left out.
 let scribeLanguages = LanguageCoverage.listed(PublishedLanguages(
