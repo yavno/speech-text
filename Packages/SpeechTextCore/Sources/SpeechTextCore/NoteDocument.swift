@@ -76,7 +76,8 @@ public struct CallNote: Equatable, Sendable {
     /// final to the session — one whose `status` says `final`, and one whose `status` is
     /// missing, empty, a list or a word it does not know, since a guess there could write over
     /// the user's corrections — and is written only when the user asks (`askedByUser`): the
-    /// final pass run again, which keeps the headings the note has.
+    /// final pass run again, which keeps the headings the note has and leaves it `final`
+    /// whatever `status` says, so that no write hands a final note back to the session.
     ///
     /// A file that is there is written over only when it is this call's note beyond doubt:
     /// its front matter found where a note has it and holding nothing else, carrying this
@@ -109,7 +110,7 @@ public struct CallNote: Equatable, Sendable {
         set("engine_live", engineLive.map(FrontMatter.Value.text))
         set("engine_final", engineFinal.map(FrontMatter.Value.text))
         set("audio", audio.map(FrontMatter.Value.text))
-        set("status", .text(status.rawValue))
+        set("status", .text((isFinal ? .final : status).rawValue))
         // The user's tags are theirs: the app adds `call` to a list of plain text items, gives
         // a note with none — no key, nothing, or an unquoted null — `[call]`, and leaves any
         // other value exactly as it is.
@@ -156,10 +157,13 @@ public struct NoteReading: Sendable {
     public let frontMatter: FrontMatter
     /// What each section the note has holds between its markers, blank lines at its ends left out.
     public let sections: [NoteSection: String]
+    /// Whether a write would take the file for a call's note (`NoteText.callMatter`).
+    private let isCallNote: Bool
 
     public init(_ text: String) {
         let text = NoteText(text)
         frontMatter = text.frontMatter?.matter ?? FrontMatter()
+        isCallNote = (try? text.callMatter()) != nil
         let body = NoteBody(text.body)
         sections = Dictionary(uniqueKeysWithValues: body.located.map { ($0.section, body.content(of: $0)) })
     }
@@ -180,9 +184,11 @@ public struct NoteReading: Sendable {
     }
     public var lines: [NoteLine] { sections[.transcript].map { NoteLine.lines(inTranscript: Substring($0)) } ?? [] }
 
-    /// The note as the app would write it again; nil for a file that is no call's note.
+    /// The note as the app would write it again; nil for a file that a write would refuse as no
+    /// call's note, or as another version's. What such a file's front matter and sections hold
+    /// can be read all the same.
     public var note: CallNote? {
-        guard let id else { return nil }
+        guard isCallNote, let id else { return nil }
         func text(_ key: String) -> String? { frontMatter.text(key) }
         return CallNote(id: id, status: status, app: text("app"), title: text("title"),
                         started: text("started").flatMap(NoteDate.init(text:)),
@@ -203,8 +209,9 @@ public struct NoteReading: Sendable {
 /// and each changes the markers of the one section it writes and no others.
 public enum NoteEdit {
     /// `block` added at the end of a section — a question and its answer, to Questions —
-    /// with nothing already there rewritten. A section the note lacks is added in its place,
-    /// under a heading in `words`' language; one switched off is refused.
+    /// with every line already there kept byte for byte: the block goes in above the closing
+    /// marker, with a blank line before it when there is none. A section the note lacks is
+    /// added in its place, under a heading in `words`' language; one switched off is refused.
     public static func appending(_ block: String, to section: NoteSection, in text: String, call: UUID,
                                  words: NoteWords, choices: NoteChoices) throws -> String {
         guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }
@@ -216,14 +223,15 @@ public enum NoteEdit {
                                body: body.written([section: block], headings: words, words: words, newline: note.newline))
         }
         let stray = body.strays(of: [section])
-        let last = ((found.open + 1)..<found.close).last { !isBlank(body.lines[$0]) } ?? found.open
+        let added = NoteBody.lines(of: NoteBody.escapingMarkers(block), newline: note.newline)
         var out = ""
-        for index in body.lines.indices where !((last + 1)..<found.close).contains(index) {
+        for index in body.lines.indices {
+            if index == found.close, !added.isEmpty {
+                if !isBlank(body.lines[index - 1]) { out += note.newline }
+                out += added + note.newline
+            }
             let line = body.lines[index]
             out += stray.contains(index) ? line[lineContent(line).endIndex...] : line
-            if index == last {
-                out += note.newline + NoteBody.lines(of: NoteBody.escapingMarkers(block), newline: note.newline) + note.newline
-            }
         }
         return note.joined(matter: matter, body: out)
     }
@@ -245,8 +253,11 @@ public enum NoteEdit {
     /// those lines changes. A name typed as a link, `[[Taras]]`, is the name inside it; one
     /// that is empty or breaks a line is refused. The transcript's own orphan markers are
     /// dealt with as any write of it deals with them, and only when it has its pair.
+    ///
+    /// Refused where the note has a transcript and the section is switched off: its lines are
+    /// not written then, and a rename of the participants alone would give one person two names.
     public static func renamingSpeaker(_ old: String, to new: String, in text: String, call: UUID,
-                                       style: NoteStyle) throws -> String {
+                                       choices: NoteChoices) throws -> String {
         let new = NoteName.name(of: new.trimmingCharacters(in: .whitespaces)).trimmingCharacters(in: .whitespaces)
         guard !new.isEmpty, !new.contains(where: \.isNewline) else { throw NoteWriteRefusal.notAName }
         let old = NoteName.name(of: old)
@@ -254,7 +265,7 @@ public enum NoteEdit {
         var matter = try note.callMatter(for: call)
         if let participants = matter.list("participants"), participants.contains(where: { NoteName.name(of: $0) == old }) {
             var renamed: [String] = []
-            for entry in participants.map({ NoteName.name(of: $0) == old ? NoteName.link(new, style: style) : $0 })
+            for entry in participants.map({ NoteName.name(of: $0) == old ? NoteName.link(new, style: choices.style) : $0 })
             where !renamed.contains(entry) {
                 renamed.append(entry)
             }
@@ -264,6 +275,7 @@ public enum NoteEdit {
         guard let transcript = body.located.first(where: { $0.section == .transcript }) else {
             return note.joined(matter: matter, body: String(note.body))
         }
+        guard choices.sections.contains(.transcript) else { throw NoteWriteRefusal.sectionOff(.transcript) }
         var lines = body.lines.map(String.init)
         for index in body.strays(of: [.transcript]) { lines[index] = String(body.lines[index][lineContent(body.lines[index]).endIndex...]) }
         for index in transcript.open + 1..<transcript.close {
@@ -311,10 +323,17 @@ struct NoteText {
         return (mark == "---" || (closing && mark == "...")) && content.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
     }
 
-    /// The front matter of call `id`'s note, when the file is that beyond doubt: found where
-    /// a note has it, holding nothing a note's front matter cannot hold, its `schema` there and
-    /// exactly this version's, its id the call's.
+    /// The front matter of call `id`'s note, when the file is that beyond doubt.
     func callMatter(for id: UUID) throws -> FrontMatter {
+        let (matter, found) = try callMatter()
+        guard found == id else { throw NoteWriteRefusal.anotherCall(found) }
+        return matter
+    }
+
+    /// The front matter and the id of a call's note, when the file is one beyond doubt: found
+    /// where a note has it, holding nothing a note's front matter cannot hold, its `schema`
+    /// there and exactly this version's, an id in it. The one rule for a reader and a write.
+    func callMatter() throws -> (matter: FrontMatter, id: UUID) {
         guard let matter = frontMatter?.matter, matter.isCertain(owning: CallNote.keys, leaving: ["tags"]) else {
             throw NoteWriteRefusal.notACallNote
         }
@@ -323,8 +342,7 @@ struct NoteText {
         guard schema != nil || found != nil else { throw NoteWriteRefusal.notACallNote }
         guard schema == String(CallNote.schema) else { throw NoteWriteRefusal.otherSchema(schema ?? "") }
         guard let found else { throw NoteWriteRefusal.notACallNote }
-        guard found == id else { throw NoteWriteRefusal.anotherCall(found) }
-        return matter
+        return (matter, found)
     }
 
     /// The file again, with `matter` for its front matter (none when nil and it had none)
@@ -471,7 +489,8 @@ struct NoteBody {
     /// sections left empty (`strays(of:)`), and every other line as it stands. A section the body has no pair for goes after the pair
     /// of the nearest section before it in the note's order, or else before the pair of the
     /// nearest one after it, or else at the end. With `headings`, every section written gets
-    /// its heading in their language; without, one keeps the heading it has, or has none.
+    /// its heading in their language; without, one keeps the heading line it has, byte for byte,
+    /// or has none.
     func written(_ contents: [NoteSection: String], headings: NoteWords?, words: NoteWords, newline: String) -> String {
         let order = NoteSection.allCases
         var before: [Int: [NoteSection]] = [:], after: [Int: [NoteSection]] = [:], atEnd: [NoteSection] = []
@@ -499,7 +518,7 @@ struct NoteBody {
             if let headings {
                 text = "## " + oneLine(headings.heading(section)) + newline
             } else if let line = found?.heading {
-                text = lineContent(lines[line]) + newline
+                text = String(lines[line])
             } else if found == nil {
                 text = "## " + oneLine(words.heading(section)) + newline
             }
