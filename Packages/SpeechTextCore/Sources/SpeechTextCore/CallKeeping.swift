@@ -13,9 +13,10 @@ public struct CallOutcome: Equatable, Sendable {
         /// The call's audio is kept and its journal with it, and the note is `live`, or was made
         /// final by hand: `Notetaker.finish` ends both.
         case live
-        /// The journal still holds the call's audio, whole: the file or the note could not be
-        /// made, or the disk did not take the stop that lets the audio go. `Notetaker.recover`
-        /// tries again, at the next launch or when asked.
+        /// The journal still holds the call's audio: the file or the note could not be made, the
+        /// disk did not take the stop that lets the audio go, or the kept file is not, or cannot
+        /// be seen to be, the one that was checked. `Notetaker.recover` tries again, at the next
+        /// launch or when asked.
         case unsaved(CallTrouble)
         /// The journal was left as it is: a later version's, or one whose start cannot be read.
         case leftAlone
@@ -29,7 +30,7 @@ public struct CallOutcome: Equatable, Sendable {
     /// The note is under Application Support, waiting to be moved (`Notetaker.move`): no notes
     /// folder was chosen, or the note could not be written there.
     public var waits = false
-    /// What stopped the recording, when it was not asked to stop.
+    /// What went wrong with the recording itself (`CallSession.trouble`).
     public var trouble: CallTrouble?
 }
 
@@ -46,7 +47,7 @@ struct CallKeeping: Sendable {
 
     /// The places between two steps, so that a test can look at the disk at each.
     enum Step: CaseIterable, Sendable {
-        case noteWritten, encoded, staged, kept, linked, stopping, stopped, emptied, finalWritten
+        case noteWritten, encoded, staged, kept, linked, stopping, stopped, emptying, emptied, finalWritten
     }
     var reached: @Sendable (Step) -> Void = { _ in }
 
@@ -114,27 +115,38 @@ struct CallKeeping: Sendable {
             try? remove(directory)
             return nil
         }
+        sweep(start)
         do {
             if replay.stop != .none {
                 // It may be a stop that was written and never reached the disk, and the journal's
                 // audio goes on the strength of it: `stopped` says the disk holds it now.
                 do { try CallJournal.stop(directory, audio: nil) } catch CallJournalError.stopped {}
-                if case .kept(let audio) = replay.stop, !isSafe(directory, keptAt: audio), canKeepAgain(directory) {
+                switch kept(directory, replay) {
+                case .same: break
+                case .different where canKeepAgain(directory):
                     dlog("Notetaker", "the file a stop names is not the one that was kept, keeping it again", level: .error)
                     try CallJournal.reopen(directory)
                     replay.stop = .none
+                case .different: throw Failed(trouble: .wrongFile)
+                // A folder that is not there says nothing of the file in it. Kept again now, the
+                // call would have two once the folder is back.
+                case .outOfReach: throw Failed(trouble: .outOfReach)
                 }
             }
             if replay.stop == .none { try await keep(directory, &replay) }
             try flush([CallJournal.recordsURL(in: directory)])
+            switch kept(directory, replay) {
+            case .same: break
+            case .different: throw Failed(trouble: .wrongFile)
+            case .outOfReach: throw Failed(trouble: .outOfReach)
+            }
         } catch {
             let home = home(of: start)
             let trouble = (error as? Failed)?.trouble ?? CallTrouble(writing: error)
             dlog("Notetaker", "a call is still owed by its journal: \(trouble), \(logged(error))", level: .error)
             return CallOutcome(id: id, state: .unsaved(trouble), note: isFile(home.note) ? home.note : nil, waits: home.waits)
         }
-        let isSafe = isSafe(directory, replay)
-        if isSafe { empty(directory) }
+        empty(directory)
         reached(.emptied)
 
         let home = home(of: start)
@@ -149,7 +161,7 @@ struct CallKeeping: Sendable {
         // already is one whose journal a crash kept from going.
         let finishes = replay.stop == .notKept
             || (start.audio != .deleteWhenFinal && (!recovering || isFinal(home.note, id: id)))
-        guard finishes, isSafe else { return outcome }
+        guard finishes else { return outcome }
         do {
             try finish(directory, replay)
             outcome.state = .final
@@ -169,6 +181,8 @@ struct CallKeeping: Sendable {
         // Every step below can be made again over part of what it made, the deletes after a stop
         // included, so a track may be gone already: its length and its silence say nothing then.
         let isWhole = CallTrack.allCases.allSatisfy { isFile(CallJournal.url(of: $0, in: directory)) }
+        // With a track gone and no checked file there is nothing to keep the call from.
+        guard start.audio == .doNotKeep || canKeepAgain(directory) else { throw Failed(trouble: .wrongFile) }
         if replay.ended == nil, isWhole { replay.ended = ended(directory, start, samples: samples) }
         let silent = samples > 0 && isWhole ? CallTrack.allCases.filter { isSilent(CallJournal.url(of: $0, in: directory)) } : []
         let tracks = silent.isEmpty ? nil : CallTrack.allCases.filter { !silent.contains($0) }.map(\.rawValue)
@@ -255,19 +269,50 @@ struct CallKeeping: Sendable {
         return made.home.audio!
     }
 
-    /// Whether the journal's audio can go: the stop names no file, or there is none of it left,
-    /// or the file it names is, byte for byte, the one that was checked. That one is in the
-    /// journal's folder until this has said so; a name in a record is only what was true when it
-    /// was written, and the file may have been deleted since, or never have reached the disk.
-    private func isSafe(_ directory: URL, _ replay: CallJournalReplay) -> Bool {
-        guard case .kept(let audio) = replay.stop else { return replay.stop == .notKept }
-        return isSafe(directory, keptAt: audio)
+    /// What the file a stop names is, beside the one that was checked.
+    private enum Kept {
+        /// The journal's audio can go: they are the same byte for byte, or the stop names no
+        /// file, or the journal has no audio left.
+        case same
+        /// It is gone, or another file.
+        case different
+        /// It cannot be looked at, which is no evidence either way.
+        case outOfReach
     }
 
-    private func isSafe(_ directory: URL, keptAt audio: URL) -> Bool {
+    /// The checked file is in the journal's folder until this has said `same`; a name in a record
+    /// is only what was true when it was written, and the file may have been deleted since, or
+    /// never have reached the disk.
+    private func kept(_ directory: URL, _ replay: CallJournalReplay) -> Kept {
+        guard case .kept(let audio) = replay.stop else { return .same }
         let encoded = encodedURL(in: directory)
-        if isFile(encoded) { return FileManager.default.contentsEqual(atPath: encoded.path, andPath: audio.path) }
-        return !CallTrack.allCases.contains { exists(CallJournal.url(of: $0, in: directory)) }
+        guard isFile(encoded) || CallTrack.allCases.contains(where: { exists(CallJournal.url(of: $0, in: directory)) }) else { return .same }
+        let file = open(audio.path, O_RDONLY | O_CLOEXEC)
+        guard file >= 0 else {
+            guard [ENOENT, ENOTDIR].contains(errno) else { return .outOfReach }
+            // Under the notes folder it is gone only if that folder is there without it.
+            guard let folder = replay.start?.folder, isUnder(folder, audio) else { return .different }
+            return isDirectory(folder) ? .different : .outOfReach
+        }
+        close(file)
+        return isFile(encoded) && FileManager.default.contentsEqual(atPath: encoded.path, andPath: audio.path) ? .same : .different
+    }
+
+    private func isUnder(_ folder: URL, _ file: URL) -> Bool {
+        file.standardizedFileURL.pathComponents.starts(with: folder.standardizedFileURL.pathComponents)
+    }
+
+    /// Removes the copy a crash left half way into the notes folder: hidden, as large as the
+    /// audio, and this call's by its name, which holds the call's id. Where a copy is made again
+    /// it takes the same name; this is for a call whose audio went elsewhere.
+    private func sweep(_ start: CallJournalStart) {
+        guard let folder = start.folder, let note = start.note,
+              let audio = Home(root: folder, places: NotePlaces(note: note, audio: start.audio), waits: false).audio else { return }
+        try? FileManager.default.removeItem(at: stagedURL(in: audio.deletingLastPathComponent(), id: start.id))
+    }
+
+    private func stagedURL(in folder: URL, id: UUID) -> URL {
+        folder.appendingPathComponent(".\(id.uuidString.lowercased()).partial", isDirectory: false)
     }
 
     /// With the checked file there is something to keep again, and with both tracks there is
@@ -276,11 +321,12 @@ struct CallKeeping: Sendable {
         isFile(encodedURL(in: directory)) || CallTrack.allCases.allSatisfy { isFile(CallJournal.url(of: $0, in: directory)) }
     }
 
-    /// Deletes what is kept elsewhere (`isSafe`): the journal's audio, and last the encoder's
+    /// Deletes what is kept elsewhere (`kept`): the journal's audio, and last the encoder's
     /// file, which says until then what the kept one has to be.
     private func empty(_ directory: URL) {
         for url in CallTrack.allCases.map({ CallJournal.url(of: $0, in: directory) }) + ["encoding.m4a", "encoded.m4a"].map(directory.appendingPathComponent) {
             try? FileManager.default.removeItem(at: url)
+            reached(.emptying)
         }
     }
 
@@ -288,7 +334,7 @@ struct CallKeeping: Sendable {
     /// people's words, and from here the note is the truth. The note is written where it is or
     /// not at all, since a copy elsewhere would be a second truth.
     func finish(_ directory: URL, _ replay: CallJournalReplay) throws {
-        guard isSafe(directory, replay) else { throw CallError.notStopped }
+        guard kept(directory, replay) == .same else { throw CallError.notStopped }
         let start = replay.start!
         var home = home(of: start)
         if case .kept(let audio) = replay.stop { home.places = home.places.withAudio(named: audio.lastPathComponent) }
@@ -419,8 +465,8 @@ struct CallKeeping: Sendable {
         return languages.isEmpty ? nil : languages
     }
 
-    /// The name of the audio file this call's note names; nil when the note is another's, or
-    /// names none.
+    /// The name of the audio file this call's note names, whatever its user made of it; nil when
+    /// the note is another's, or names none.
     private func audioFile(in note: URL, of id: UUID) -> String? {
         guard let reading = (try? text(note)).map(NoteReading.init), reading.id == id else { return nil }
         return reading.audioFile
@@ -456,7 +502,8 @@ struct CallKeeping: Sendable {
         let kinds = (replay?.start).map { [$0.audio] } ?? NoteAudio.allCases
         let found = kinds.lazy.map { kind -> (choice: NoteAudio, places: NotePlaces) in
             let places = NotePlaces(note: source.lastPathComponent, audio: kind)
-            return (kind, NoteReading(text).audioFile.map(places.withAudio) ?? places)
+            let named = NoteReading(text).audioFile.flatMap { isOwn($0, base: places.name) ? $0 : nil }
+            return (kind, named.map(places.withAudio) ?? places)
         }.first { found in found.places.audio.map { isFile(waiting(id).appendingPathComponent($0)) } ?? false }
         let audio = found.map { waiting(id).appendingPathComponent($0.places.audio!) }
         var choices = choices
@@ -522,10 +569,12 @@ struct CallKeeping: Sendable {
     /// cloud folder not mounted, that would be another folder, which hides the real one's
     /// absence and is hidden by its return.
     private func reachable(_ home: Home) throws {
+        guard isDirectory(home.root) else { throw CocoaError(.fileNoSuchFile) }
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: home.root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw CocoaError(.fileNoSuchFile)
-        }
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
@@ -559,10 +608,12 @@ struct CallKeeping: Sendable {
 
     /// Copies the checked file into a call's home, under the call's name for it, and returns with
     /// it on the disk, its name included. A file already there is written over only when it is
-    /// this call's beyond doubt: the call's note names it (`named`), or it is the same file byte
-    /// for byte, put there by a stop that got no further. Any other — the user's, another call's,
-    /// there since after this call took its name — is left as it is and this one is called " 2",
-    /// " 3", as a second call in the same minute is; the note beside it names the file it has.
+    /// this call's: the same file byte for byte, put there by a stop that got no further, or one
+    /// under a name this call gives (`isOwn`) that the call's note names (`named`). The note's
+    /// word alone is no proof, since its user can have it name a file of theirs. Any other file —
+    /// the user's, another call's, there since after this call took its name — is left as it is
+    /// and this one is called " 2", " 3", as a second call in the same minute is; the note beside
+    /// it names the file it has.
     private func put(_ file: URL, in home: Home, of id: UUID, named: String?) throws -> Put {
         let first = home.audio!, folder = first.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -571,6 +622,7 @@ struct CallKeeping: Sendable {
         do {
             let base = first.deletingPathExtension().lastPathComponent
             var names = [first.lastPathComponent]
+            let named = named.flatMap { isOwn($0, base: base) ? $0 : nil }
             if let named, named != names[0] { names.insert(named, at: 0) }
             var count = 1
             while put == nil {
@@ -598,6 +650,15 @@ struct CallKeeping: Sendable {
         }
     }
 
+    /// Whether a file's name is one a call whose audio is called `base` gives it: that, or that
+    /// with " 2", " 3" and so on.
+    private func isOwn(_ name: String, base: String) -> Bool {
+        guard name != "\(base).m4a" else { return true }
+        guard name.hasPrefix("\(base) "), name.hasSuffix(".m4a") else { return false }
+        let count = name.dropFirst(base.count + 1).dropLast(4)
+        return Int(count).map { $0 > 1 && String($0) == count } ?? false
+    }
+
     /// Removes what a put made when the note could not be written to name it. Only what that put
     /// made, and only while it is still that file.
     private func takeBack(_ put: Put, like file: URL) {
@@ -609,10 +670,11 @@ struct CallKeeping: Sendable {
     /// own, its size checked. It gets its real name next, in one step.
     private func stage(_ file: URL, in folder: URL, id: UUID) throws -> URL {
         let files = FileManager.default
-        let staged = folder.appendingPathComponent(".\(id.uuidString.lowercased()).partial", isDirectory: false)
+        let staged = stagedURL(in: folder, id: id)
         try? files.removeItem(at: staged)
         do {
             try files.copyItem(at: file, to: staged)
+            reached(.staged)
             func size(_ url: URL) throws -> NSNumber? { try files.attributesOfItem(atPath: url.path)[.size] as? NSNumber }
             guard try size(staged) == size(file) else { throw CocoaError(.fileWriteUnknown) }
             try flush([staged])
@@ -620,7 +682,6 @@ struct CallKeeping: Sendable {
             try? files.removeItem(at: staged)
             throw error
         }
-        reached(.staged)
         return staged
     }
 
@@ -630,7 +691,8 @@ struct CallKeeping: Sendable {
         switch errno {
         case EEXIST: return false
         case ENOTSUP, EINVAL:
-            // A file system with no such rename, as some servers' are: the next best is to look.
+            // A file system with no such rename, as ExFAT is and some servers' are: the next best
+            // is to look, and a file that takes the name between the two calls is lost.
             var there = stat()
             if lstat(url.path, &there) == 0 { return false }
             try replace(url, with: file)
@@ -660,14 +722,20 @@ struct CallKeeping: Sendable {
     /// Returns once the drive holds these files and folders, which are on one volume. fsync(2)
     /// hands each to the drive, which may keep it in its own memory and write it out of order;
     /// F_FULLFSYNC, once at the end, has the drive write out everything fsync'd on that device
-    /// before (fcntl(2), which promises it for APFS, HFS, FAT and UDF). A server's volume takes
-    /// the fsync and promises no more than that.
+    /// before (fcntl(2), which promises it for APFS, HFS, FAT and UDF; ExFAT took it too). A
+    /// volume that has no such request says so — ENOTSUP, EINVAL, or ENOTTY, the kernel's own
+    /// answer for one that never heard of it — and gets the fsync alone, which promises no more
+    /// than the above. Any other error is a disk that did not do it, though its fsync may well
+    /// succeed after. Measured on macOS 27.0.1, 2026-12-15: APFS, HFS+, FAT and ExFAT return 0,
+    /// devfs ENOTSUP, autofs EINVAL; no server's volume was.
     private func flush(_ urls: [URL]) throws {
         for (index, url) in urls.enumerated() {
             let file = open(url.path, O_RDONLY | O_CLOEXEC)
             guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             defer { close(file) }
-            if index == urls.count - 1, fcntl(file, F_FULLFSYNC) == 0 { continue }
+            let isLast = index == urls.count - 1
+            if isLast, fcntl(file, F_FULLFSYNC) == 0 { continue }
+            if isLast, ![ENOTSUP, EINVAL, ENOTTY].contains(errno) { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             if fsync(file) != 0, ![ENOTSUP, EINVAL].contains(errno) { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
     }

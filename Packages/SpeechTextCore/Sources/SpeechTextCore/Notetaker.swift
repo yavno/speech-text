@@ -43,7 +43,6 @@ public final class Notetaker {
     private var isStarting = false
     /// Calls whose files are being worked on: a recovery started meanwhile leaves them out.
     private var busy: Set<UUID> = []
-    private var outcomes: [UUID: Task<CallOutcome, Never>] = [:]
 
     // A test's ways in: to a disk that fills up, and to the disk between two steps of a stop.
     var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
@@ -79,7 +78,7 @@ public final class Notetaker {
             throw error
         }
         call = session
-        outcomes[id] = Task {
+        session.outcome = Task {
             await session.waitUntilEnded()
             var outcome = await keeping.settle(keeping.journal(id), id: id, recovering: false) ?? CallOutcome(id: id, state: .leftAlone)
             outcome.trouble = session.trouble
@@ -122,7 +121,7 @@ public final class Notetaker {
     /// What became of a call, once its recording has ended and its file and note are written —
     /// or could not be. Returns whoever ended it: the recording stops itself on a full disk.
     public func outcome(of call: CallSession) async -> CallOutcome {
-        await outcomes[call.start.id]?.value ?? CallOutcome(id: call.start.id, state: .leftAlone)
+        await call.outcome?.value ?? CallOutcome(id: call.start.id, state: .leftAlone)
     }
 
     /// Goes through the journals on the disk, at launch and whenever a call is still owed its

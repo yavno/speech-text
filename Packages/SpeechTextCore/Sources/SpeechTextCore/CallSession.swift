@@ -52,6 +52,9 @@ public final class CallSession: @unchecked Sendable {
         var missing: Set<CallTrack> = []
         /// The timeline as it was at the last pause, resume or end, all that a time is read from.
         var timeline: CallTimeline
+        /// What becomes of the call (`Notetaker.outcome(of:)`), kept here so that it lasts as long
+        /// as someone can ask.
+        var outcome: Task<CallOutcome, Never>?
     }
 
     private let showing = NSLock()
@@ -70,7 +73,9 @@ public final class CallSession: @unchecked Sendable {
 
     public var phase: CallPhase { showing.withLock { shown.phase } }
 
-    /// What stopped the recording, when it was not asked to stop.
+    /// What went wrong with the recording: the write that failed and stopped it, or, once it has
+    /// ended, an end or a flush the disk did not take, after which a loss of power may cost some
+    /// of what was recorded last.
     public var trouble: CallTrouble? { showing.withLock { shown.trouble } }
 
     /// The tracks whose capture could not start: the call is recorded without them.
@@ -80,6 +85,11 @@ public final class CallSession: @unchecked Sendable {
     public var recorded: TimeInterval {
         let now = clock.hostTime()
         return showing.withLock { shown.timeline.time(at: now, now: now) }
+    }
+
+    var outcome: Task<CallOutcome, Never>? {
+        get { showing.withLock { shown.outcome } }
+        set { showing.withLock { shown.outcome = newValue } }
     }
 
     /// Called under `lock`, so that what is shown changes in the order it happened.
@@ -127,7 +137,11 @@ public final class CallSession: @unchecked Sendable {
         }
     }
 
-    /// Nothing is recorded from this moment until `resume`.
+    /// Nothing is recorded from this moment until `resume`: the moment of the call, however long
+    /// it then takes. It waits for a write to the journal that is under way, so on a slow disk it
+    /// can hold up whoever calls it, as no property here does. Call it off the main thread, and
+    /// show the pause once `phase` says it; one call after the other, since a pause and a resume
+    /// on two threads come in either order.
     public func pause() {
         let now = clock.hostTime()
         let paused = lock.withLock {
@@ -139,6 +153,7 @@ public final class CallSession: @unchecked Sendable {
         if paused { writeNote() }
     }
 
+    /// Recording goes on from this moment. It waits for the journal as `pause` does.
     public func resume() {
         let now = clock.hostTime()
         lock.withLock {
@@ -148,7 +163,8 @@ public final class CallSession: @unchecked Sendable {
         }
     }
 
-    /// Ends the recording and returns once its journal is closed and on the disk: the user's
+    /// Ends the recording and returns once its journal is closed and flushed, `trouble` saying so
+    /// when it was not: the user's
     /// stop, the Mac about to sleep, and a quit, logout or shutdown that goes ahead are all
     /// this. The file and the note come after it (`Notetaker.outcome(of:)`), and a process that
     /// ends before they do leaves them to the next launch.
@@ -174,7 +190,12 @@ public final class CallSession: @unchecked Sendable {
         }
         // Without this record the end is read off the files' times (`CallKeeping.ended`).
         do { try writer.record(.ended(date)) } catch { fail(error) }
-        do { try writer.synchronize() } catch { dlog("Notetaker", "the journal was not flushed: \(logged(error))", level: .error) }
+        do {
+            try writer.synchronize()
+        } catch {
+            fail(error)
+            dlog("Notetaker", "the journal was not flushed: \(logged(error))", level: .error)
+        }
         writer.close()
         show(.ended)
         let waiting = waiters

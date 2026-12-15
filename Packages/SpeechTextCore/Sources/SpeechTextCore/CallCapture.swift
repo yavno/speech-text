@@ -99,15 +99,20 @@ public protocol CallAudioEncoder: Sendable {
 
 // MARK: - What goes wrong, as values
 
-/// Why a recording stopped by itself, or is still owed its file. The app words it.
+/// Why a recording stopped by itself or may not all be on the disk, or why a call is still owed
+/// its file. The app words it.
 public enum CallTrouble: Equatable, Sendable {
     case diskFull
     /// A write that failed for any other reason.
     case writeFailed
     /// The encoder failed, or its file could not be read back.
     case encoderFailed
-    /// The encoder's file is not the recording: the wrong length, or not two channels.
+    /// The file is not the recording: the encoder's has the wrong length, not two channels or no
+    /// sound, or the kept one is not the one that was checked.
     case wrongFile
+    /// The folder the kept file is in is not there to look at: a drive unplugged, a cloud folder
+    /// not mounted.
+    case outOfReach
 
     init(writing error: Error) {
         self = Self.isDiskFull(error as NSError) ? .diskFull : .writeFailed

@@ -26,6 +26,8 @@ private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private var deliver: (@Sendable (CallAudioBuffer) -> Void)?
     private var held: [CallAudioBuffer] = []
+    /// What a capture that breaks its promise still has after its stop.
+    private var kept: (@Sendable (CallAudioBuffer) -> Void)?
     private(set) var stops = 0
     let refuses: Bool
 
@@ -33,7 +35,7 @@ private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
 
     func start(_ deliver: @escaping @Sendable (CallAudioBuffer) -> Void) throws {
         if refuses { throw CocoaError(.featureUnsupported) }
-        lock.withLock { self.deliver = deliver }
+        lock.withLock { (self.deliver, kept) = (deliver, deliver) }
     }
 
     func stop() {
@@ -47,6 +49,7 @@ private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
 
     func play(_ buffer: CallAudioBuffer) { lock.withLock { deliver }?(buffer) }
     func hold(_ buffer: CallAudioBuffer) { lock.withLock { held.append(buffer) } }
+    func playLate(_ buffer: CallAudioBuffer) { lock.withLock { kept }?(buffer) }
 }
 
 /// Which part of a scripted call it is: 0 recording, 1 pausing, 2 paused, 3 resuming, and round.
@@ -54,7 +57,7 @@ private final class Moment: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var now: Int { lock.withLock { count } }
-    func next() { lock.withLock { count += 1 } }
+    @discardableResult func next() -> Int { lock.withLock { count += 1; return count } }
 }
 
 /// A capture on a thread of its own, handing over numbered buffers as fast as they are taken,
@@ -299,6 +302,35 @@ private final class Mac {
 
     func files(_ suffix: String) throws -> [String] { try Self.tree(root).keys.filter { $0.hasSuffix(suffix) }.sorted() }
     func note(_ url: URL?) throws -> NoteReading { NoteReading(try String(contentsOf: XCTUnwrap(url), encoding: .utf8)) }
+}
+
+/// Copies of the disk, taken from whatever thread a step ends on.
+private final class Snapshots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken: [(name: String, url: URL)] = []
+    let disk: URL
+    let store: URL
+
+    init(disk: URL, store: URL) throws {
+        (self.disk, self.store) = (disk, store)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    }
+
+    func take(_ name: String) {
+        lock.withLock {
+            let url = store.appendingPathComponent("\(taken.count)")
+            do { try FileManager.default.copyItem(at: disk, to: url) } catch { XCTFail("\(error)") }
+            taken.append((name, url))
+        }
+    }
+
+    var all: [(name: String, url: URL)] { lock.withLock { taken } }
+
+    /// Puts the disk back as it was, at its own path, since a journal names whole paths.
+    func restore(_ url: URL) throws {
+        try FileManager.default.removeItem(at: disk)
+        try FileManager.default.copyItem(at: url, to: disk)
+    }
 }
 
 /// Every flush of a file failing as a bad disk's does, until `restore`: Foundation's own method,
@@ -700,6 +732,56 @@ final class CallSessionTests: XCTestCase {
         }
     }
 
+    /// A capture that still delivers once it has been stopped writes nothing and spoils nothing:
+    /// the recording has its length, and has no trouble.
+    func testABufferAfterTheEndIsNotWritten() async throws {
+        let mac = try Mac(root)
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        mac.session.stop()
+        for source in [mac.microphone, mac.call] { source.playLate(CallAudioBuffer(hostTime: .nan, samples: [1, 2, 3])) }
+        XCTAssertNil(mac.session.trouble)
+        XCTAssertEqual(try CallJournal.replay(directory: mac.journal).samples, [.microphone: 16_000, .call: 16_000])
+        let outcome = await mac.notetaker.outcome(of: mac.session)
+        XCTAssertNil(outcome.trouble)
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+    }
+
+    /// The journal cannot be flushed at the stop: the session says so, and the call is saved all
+    /// the same, since what was written is there to read.
+    func testAJournalThatCannotBeFlushedSaysSo() async throws {
+        let mac = try Mac(root)
+        let restored = DispatchSemaphore(value: 0)
+        mac.notetaker.reached = { if $0 == .noteWritten { restored.wait() } }
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let disk = try FailingFlushes(a: CallJournal.recordsURL(in: mac.journal))
+        mac.session.stop()
+        disk.restore()
+        restored.signal()
+        XCTAssertEqual(mac.session.trouble, .writeFailed)
+        let outcome = await mac.notetaker.outcome(of: mac.session)
+        XCTAssertEqual(outcome.trouble, .writeFailed)
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+    }
+
+    /// A call's outcome can be asked for as long as the call is held, however often.
+    func testAnOutcomeLastsAsLongAsItsCall() async throws {
+        let mac = try Mac(root)
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let outcome = await mac.stop()
+        let again = await mac.notetaker.outcome(of: mac.session)
+        XCTAssertEqual(again, outcome)
+        weak let session = mac.session
+        mac.session = nil
+        // The task that saved the call lets go of it as it ends, a moment after its answer.
+        for _ in 0..<200 where session != nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(session, "nothing holds a call that is over")
+    }
+
     /// A write that hangs on the disk holds up no one who only asks: a quit has its answer.
     func testAskingWaitsForNoWrite() async throws {
         let mac = try Mac(root)
@@ -743,7 +825,7 @@ final class CallSessionTests: XCTestCase {
     func testCapturesOnThreadsOfTheirOwn() async throws {
         for fails in [false, true] {
             let mac = try Mac(root.appendingPathComponent("\(fails)"))
-            let moment = Moment()
+            let moment = Moment(), failed = Moment()
             let (microphone, call) = (ThreadedSource(1, moment), ThreadedSource(-1, moment))
             if fails {
                 mac.notetaker.journalWrite = { handle, data in
@@ -751,6 +833,9 @@ final class CallSessionTests: XCTestCase {
                     // itself may fall into the pause.
                     if data.count == ThreadedSource.length * 2, data.withUnsafeBytes({ $0.loadUnaligned(as: Int16.self) }) <= -150 {
                         try handle.write(contentsOf: data.prefix(data.count / 2 + 1))
+                        // Whatever is handed over from here on comes after the failure.
+                        let at = moment.next()
+                        while failed.now < at { failed.next() }
                         throw CocoaError(.fileWriteOutOfSpace)
                     }
                     try handle.write(contentsOf: data)
@@ -792,7 +877,11 @@ final class CallSessionTests: XCTestCase {
                     }
                 }
             }
-            if fails { XCTAssertFalse(file.call.contains { $0.value <= -150 }, "written on after the failure") }
+            if fails {
+                XCTAssertFalse(file.call.contains { $0.value <= -150 }, "written on after the failure")
+                let late = microphone.deliveries.filter { $0.from >= failed.now }.map(\.number)
+                XCTAssertTrue(Set(late).isDisjoint(with: file.microphone.map { Int($0.value) }), "the other track written on after it")
+            }
         }
     }
 
@@ -818,35 +907,6 @@ final class CallRecoveryTests: XCTestCase {
 
     override func setUp() async throws { root = temporaryRoot() }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
-
-    /// Copies of the disk, taken from whatever thread a step ends on.
-    private final class Snapshots: @unchecked Sendable {
-        private let lock = NSLock()
-        private var taken: [(name: String, url: URL)] = []
-        let disk: URL
-        let store: URL
-
-        init(disk: URL, store: URL) throws {
-            (self.disk, self.store) = (disk, store)
-            try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        }
-
-        func take(_ name: String) {
-            lock.withLock {
-                let url = store.appendingPathComponent("\(taken.count)")
-                do { try FileManager.default.copyItem(at: disk, to: url) } catch { XCTFail("\(error)") }
-                taken.append((name, url))
-            }
-        }
-
-        var all: [(name: String, url: URL)] { lock.withLock { taken } }
-
-        /// Puts the disk back as it was, at its own path, since a journal names whole paths.
-        func restore(_ url: URL) throws {
-            try FileManager.default.removeItem(at: disk)
-            try FileManager.default.copyItem(at: url, to: disk)
-        }
-    }
 
     /// The app killed at every point of a call's life — recording, paused, in the middle of the
     /// encoder's file, and between each two steps of the stop — under every *Audio* choice, with
@@ -1052,23 +1112,109 @@ final class CallRecoveryTests: XCTestCase {
         }
     }
 
-    /// One track left and nothing to check the kept file against, or to make it from: whatever
-    /// there is stays.
-    func testHalfAJournalIsNeitherKeptNorDeleted() async throws {
+    /// The kept file goes wrong each time it is made: the call is said to be owed, not saved, its
+    /// audio stays whole in the journal, and the tries leave no pile of files behind them.
+    func testAKeptFileThatNeverMatchesIsOwed() async throws {
         let mac = try Mac(root)
-        try await disk(of: mac, at: .stopped) { mac in
-            try FileManager.default.removeItem(at: CallJournal.url(of: .microphone, in: mac.journal))
-            try FileManager.default.removeItem(at: mac.journal.appendingPathComponent("encoded.m4a"))
+        try await mac.start(folder: mac.folder)
+        await mac.session.notesWritten()
+        mac.play(2)
+        let again = try mac.relaunched(), kept = mac.folder.appendingPathComponent("2026/11/attachments/2026-11-25 14.02 Zoom.m4a")
+        again.reached = { if $0 == .linked { try? Data("garbage".utf8).write(to: kept) } }
+        for _ in 0..<3 {
+            let found = await again.recover(choices: mac.choices)
+            XCTAssertEqual(found.map(\.state), [.unsaved(.wrongFile)])
+            XCTAssertEqual(try mac.files(".pcm").count, 2)
+            XCTAssertEqual(try mac.files(".m4a").filter { $0.hasPrefix("Notes/") }.count, 1)
         }
-        let before = try Mac.tree(root)
-        let again = try mac.relaunched()
+        again.reached = { _ in }
         let found = await again.recover(choices: mac.choices)
         XCTAssertEqual(found.map(\.state), [.live])
-        do {
-            try await again.finish(found[0].id, choices: mac.choices)
-            XCTFail("finished over audio that was not checked")
-        } catch { XCTAssertEqual(error as? CallError, .notStopped) }
-        XCTAssertEqual(try Mac.tree(root), before)
+        XCTAssertEqual(try FakeEncoder.file(kept), mac.recorded)
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+        XCTAssertEqual(mac.encoder.encodings, 1)
+    }
+
+    /// At a launch after a stop was written, the notes folder is not there: nothing is said of
+    /// the file in it, so the journal stays as it is, nothing is kept a second time, and the
+    /// call is owed until the folder is back. With the folder there and the file not, it is kept
+    /// again.
+    func testAFolderOutOfReachIsNoEvidenceAgainstTheFileInIt() async throws {
+        for isGone in [false, true] {
+            let mac = try Mac(root.appendingPathComponent("\(isGone)/disk"))
+            let away = root.appendingPathComponent("\(isGone)/away")
+            try await disk(of: mac, at: .stopped) { mac in
+                if isGone { try FileManager.default.removeItem(at: mac.folder.appendingPathComponent("2026/11/attachments")) }
+                try FileManager.default.moveItem(at: mac.folder, to: away)
+            }
+            let before = try Mac.tree(mac.root)
+            let again = try mac.relaunched()
+            for _ in 0..<2 {
+                let found = await again.recover(choices: mac.choices)
+                XCTAssertEqual(found.map(\.state), [.unsaved(.outOfReach)])
+                XCTAssertEqual(try Mac.tree(mac.root), before)
+            }
+            try FileManager.default.moveItem(at: away, to: mac.folder)
+            let found = await again.recover(choices: mac.choices)
+            XCTAssertEqual(found.map(\.state), [.live])
+            XCTAssertEqual(found.first?.waits, false)
+            XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
+            XCTAssertEqual(try mac.files(".m4a").count, 1)
+            XCTAssertEqual(try mac.files(".md").count, 1)
+        }
+    }
+
+    /// The last flush before the deletes fails with the disk's own error, though a plain fsync
+    /// would have passed: nothing is deleted. The records' place is taken by the null device,
+    /// which answers F_FULLFSYNC with ENODEV and fsync with success.
+    func testAFullFlushThatFailsStopsTheDeletes() async throws {
+        let mac = try Mac(root)
+        let aside = root.appendingPathComponent("aside.jsonl")
+        let support = mac.support
+        mac.notetaker.reached = { step in
+            guard step == .stopped else { return }
+            let files = FileManager.default, journals = support.appendingPathComponent("Journals")
+            guard let call = try? files.contentsOfDirectory(atPath: journals.path).first else { return }
+            let records = CallJournal.recordsURL(in: journals.appendingPathComponent(call))
+            try? files.moveItem(at: records, to: aside)
+            try? files.createSymbolicLink(atPath: records.path, withDestinationPath: "/dev/null")
+        }
+        try await mac.start(folder: mac.folder)
+        mac.play(2)
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .unsaved(.writeFailed))
+        let records = CallJournal.recordsURL(in: mac.journal)
+        try FileManager.default.removeItem(at: records)
+        try FileManager.default.moveItem(at: aside, to: records)
+        XCTAssertEqual(try mac.files(".pcm").count, 2)
+        XCTAssertEqual(try mac.files("encoded.m4a").count, 1)
+        let found = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(found.map(\.state), [.live])
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+    }
+
+    /// One track left, and nothing to check the kept file against or to make it from, with its
+    /// stop or without: whatever there is stays, and half a call is not encoded as the whole.
+    func testHalfAJournalIsNeitherKeptNorDeleted() async throws {
+        for hasStop in [true, false] {
+            let mac = try Mac(root.appendingPathComponent("\(hasStop)"))
+            try await disk(of: mac, at: .stopped) { mac in
+                try FileManager.default.removeItem(at: CallJournal.url(of: .microphone, in: mac.journal))
+                try FileManager.default.removeItem(at: mac.journal.appendingPathComponent("encoded.m4a"))
+                if !hasStop { try CallJournal.reopen(mac.journal) }
+            }
+            let before = try Mac.tree(mac.root), encodings = mac.encoder.encodings
+            let again = try mac.relaunched()
+            let found = await again.recover(choices: mac.choices)
+            XCTAssertEqual(found.map(\.state), [.unsaved(.wrongFile)])
+            do {
+                try await again.finish(found[0].id, choices: mac.choices)
+                XCTFail("finished over audio that was not checked")
+            } catch { XCTAssertEqual(error as? CallError, .notStopped) }
+            XCTAssertEqual(try Mac.tree(mac.root), before)
+            XCTAssertEqual(mac.encoder.encodings, encodings)
+        }
     }
 
     /// The stop record cannot be written: every byte of the journal's audio is still there, so
@@ -1314,6 +1460,122 @@ final class CallWaitingNoteTests: XCTestCase {
         let moved = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
         XCTAssertEqual(try mac.files(".md"), ["Notes/\(place).md"])
         XCTAssertEqual(try mac.note(moved).status, .final)
+    }
+
+    /// The user has the note of a call that is still owed its file name a file of theirs: a note
+    /// is the user's to edit, so its word is no proof, and their file stays. So it does when the
+    /// name is nearly one the call would give.
+    func testAHandEditedLinkGivesNoFileAway() async throws {
+        for name in ["Mine.m4a", "2026-11-25 14.02 Zoom copy.m4a", "2026-11-25 14.02 Zoom 1.m4a", "2026-11-25 14.02 Zoom 02.m4a",
+                     "2026-11-25 14.02 Zoom 2.mp3"] {
+            let mac = try Mac(root.appendingPathComponent(name))
+            try await mac.start(folder: mac.folder)
+            let url = mac.folder.appendingPathComponent("\(place).md")
+            try await mac.noteWritten(url)
+            mac.play(2)
+            let mine = mac.folder.appendingPathComponent("2026/11/attachments/\(name)")
+            try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("mine".utf8).write(to: mine)
+            let text = try String(contentsOf: url, encoding: .utf8)
+            try Data(text.replacingOccurrences(of: "status: recording", with: "audio: \"[[\(name)]]\"\nstatus: recording").utf8).write(to: url)
+            let found = await (try mac.relaunched()).recover(choices: mac.choices)
+            XCTAssertEqual(found.map(\.state), [.live])
+            XCTAssertEqual(try Data(contentsOf: mine), Data("mine".utf8))
+            XCTAssertEqual(found.first?.audio?.lastPathComponent, "2026-11-25 14.02 Zoom.m4a")
+            XCTAssertEqual(try mac.note(url).audioFile, "2026-11-25 14.02 Zoom.m4a")
+            XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
+        }
+    }
+
+    /// The same in a note that waits: the move takes the call's audio, not the file the note was
+    /// made to name.
+    func testAHandEditedLinkInAWaitingNoteLosesNoAudio() async throws {
+        let mac = try Mac(root)
+        try await mac.start(folder: nil)
+        mac.play(1)
+        let outcome = await mac.stop()
+        let note = try XCTUnwrap(outcome.note), mine = try XCTUnwrap(outcome.audio).deletingLastPathComponent().appendingPathComponent("Mine.m4a")
+        try Data("mine".utf8).write(to: mine)
+        let text = try String(contentsOf: note, encoding: .utf8)
+        try Data(text.replacingOccurrences(of: "audio: \"[[2026-11-25 14.02 Zoom.m4a]]\"", with: "audio: \"[[Mine.m4a]]\"").utf8).write(to: note)
+        let moved = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
+        XCTAssertEqual(try mac.note(moved).audioFile, "2026-11-25 14.02 Zoom.m4a")
+        XCTAssertEqual(try FakeEncoder.file(mac.folder.appendingPathComponent("2026/11/attachments/2026-11-25 14.02 Zoom.m4a")), mac.recorded)
+        XCTAssertEqual(try Data(contentsOf: mine), Data("mine".utf8))
+    }
+
+    /// Every step of a stop with a file of the user's at the audio's name, the app killed there
+    /// and recovered twice: their file stays, the call has one of its own, and the second
+    /// recovery changes nothing.
+    func testKilledAtEveryPointWithTheNameTaken() async throws {
+        let theirs = Data("theirs".utf8)
+        for audio in [NoteAudio.attachmentsFolder, .besideNote, .deleteWhenFinal] {
+            let mac = try Mac(root.appendingPathComponent("\(audio)/disk"), audio: audio)
+            let snapshots = try Snapshots(disk: mac.root, store: root.appendingPathComponent("\(audio)/snapshots"))
+            mac.notetaker.reached = { snapshots.take("\($0)") }
+            try await mac.start(folder: mac.folder)
+            await mac.session.notesWritten()
+            mac.play(2)
+            let taken = mac.folder.appendingPathComponent("2026/11/\(audio == .besideNote ? "" : "attachments/")2026-11-25 14.02 Zoom.m4a")
+            try FileManager.default.createDirectory(at: taken.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try theirs.write(to: taken)
+            _ = await mac.stop()
+            XCTAssertEqual(Set(snapshots.all.map(\.name)).count, CallKeeping.Step.allCases.count - (audio == .deleteWhenFinal ? 1 : 0))
+            for (name, url) in snapshots.all {
+                let point = "\(audio) \(name)"
+                try snapshots.restore(url)
+                let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                XCTAssertEqual(found.count, 1, point)
+                XCTAssertEqual(try Data(contentsOf: taken), theirs, point)
+                XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded, point)
+                XCTAssertEqual(try mac.files(".m4a").count, 2, point)
+                let after = try Mac.tree(mac.root)
+                _ = await (try mac.relaunched()).recover(choices: mac.choices)
+                XCTAssertEqual(try Mac.tree(mac.root), after, point)
+            }
+        }
+    }
+
+    /// A crash leaves a copy half made in the notes folder, and the call then waits elsewhere:
+    /// the next launch that finds the folder there removes it. Another call's is not touched.
+    func testAHalfMadeCopyDoesNotStayInTheFolder() async throws {
+        let mac = try Mac(root.appendingPathComponent("disk")), away = root.appendingPathComponent("away")
+        let snapshots = try Snapshots(disk: mac.root, store: root.appendingPathComponent("snapshots"))
+        mac.notetaker.reached = { if $0 == .staged { snapshots.take("staged") } }
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        _ = await mac.stop()
+        try snapshots.restore(snapshots.all[0].url)
+        let other = mac.folder.appendingPathComponent("2026/11/attachments/.\(UUID().uuidString.lowercased()).partial")
+        try Data("another's".utf8).write(to: other)
+        XCTAssertEqual(try mac.files(".partial").count, 2)
+        try FileManager.default.moveItem(at: mac.folder, to: away)
+        let first = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(first.map(\.waits), [true])
+        try FileManager.default.moveItem(at: away, to: mac.folder)
+        let second = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(second.map(\.state), [.live])
+        XCTAssertEqual(try mac.files(".partial"), ["Notes/2026/11/attachments/\(other.lastPathComponent)"])
+    }
+
+    /// The copy into the folder comes out short: it gets no name there, and the call waits with
+    /// a whole one.
+    func testAShortCopyIsNotTaken() async throws {
+        let mac = try Mac(root)
+        let notes = mac.folder
+        mac.notetaker.reached = { step in
+            guard step == .staged, let path = try? FileManager.default.subpathsOfDirectory(atPath: notes.path).first(where: { $0.hasSuffix(".partial") })
+            else { return }
+            try? Data("short".utf8).write(to: notes.appendingPathComponent(path))
+        }
+        try await mac.start(folder: mac.folder)
+        mac.play(1)
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertTrue(outcome.waits)
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+        XCTAssertEqual(try mac.files(".partial"), [])
     }
 
     /// A file that is not this call's is at the audio's name by the time the call ends: it stays
