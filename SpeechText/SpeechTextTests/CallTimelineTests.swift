@@ -380,6 +380,26 @@ final class CallTimelineTests: XCTestCase {
         XCTAssertEqual(day.end(at: 1e15, now: 1e15), [.microphone: 86_400 * 16_000 - 16_000, .call: 86_400 * 16_000])
     }
 
+    /// No track is longer than a day, counted in samples, whatever a caller passes: silence gives
+    /// way to the audio after it, so a buffer that fits is kept whole, and only frames past the
+    /// day are left out — of a buffer with no time at all too.
+    func testNoTrackIsLongerThanADay() {
+        let day = 86_400 * 16_000
+        var far = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&far, .call, 1e15, now: 1e15), [.silence(day - buffer), .frames(0..<buffer)])
+        XCTAssertEqual(deliver(&far, .call, 1e15, now: 1e15), [])
+        XCTAssertEqual(deliver(&far, .call, .nan), [])
+        XCTAssertEqual(far.end(at: 1e15, now: 1e15), [.microphone: day, .call: 0])
+
+        var full = CallTimeline(start: t0)
+        XCTAssertEqual(deliver(&full, .microphone, t0, day - 1_000), [.frames(0..<day - 1_000)])
+        XCTAssertEqual(deliver(&full, .microphone, t0 + 86_399.97), [.silence(520), .frames(0..<buffer)])
+        XCTAssertEqual(deliver(&full, .microphone, t0 + 86_399.99), [.frames(0..<160)])
+        XCTAssertEqual(full.written[.microphone], day)
+        XCTAssertEqual(full.place(.call, hostTime: .nan, frameCount: .max, now: t0), [.frames(0..<day)])
+        XCTAssertEqual(full.end(at: t0 + 1, now: t0 + 1), [.microphone: 0, .call: 0])
+    }
+
     /// A pause and a resume are read as a buffer's time is: one stamped an hour ahead is
     /// brought to the present and its lead, so it owes no hour of silence and drops no hour
     /// of buffers; one with no time is the present.
@@ -497,6 +517,37 @@ final class CallTimelineTests: XCTestCase {
         let microphone = try Data(contentsOf: CallJournal.url(of: .microphone, in: directory))
         let read = stride(from: 0, to: 800, by: 2).map { Int16(bitPattern: UInt16(microphone[$0]) | UInt16(microphone[$0 + 1]) << 8) }
         XCTAssertEqual(read, samples + samples.prefix(80))
+    }
+
+    /// A write that throws ends the recording with what there is: the end closes the timeline,
+    /// the silence it counts as owed is not written — it is counted from samples that never
+    /// reached the file — and each file holds its own track from the start, in place, the two
+    /// of different lengths as a crash leaves them.
+    func testAWriteThatThrowsEndsTheRecordingWithWhatThereIs() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CallTimelineTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let start = CallJournalStart(id: UUID(), started: NoteDate(Date(), in: .current), app: "Zoom", audio: .doNotKeep)
+        let writer = try CallJournalWriter(directory: directory, start: start)
+        var timeline = CallTimeline(start: t0)
+        let samples = (0..<buffer).map { Int16($0 + 1) }
+        func write(_ track: CallTrack, _ hostTime: TimeInterval) throws {
+            let writes = deliver(&timeline, track, hostTime)
+            try samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
+        }
+        try write(.microphone, t0)
+        try write(.call, t0 + 0.5)
+        let disk = try WritersFile(CallJournal.url(of: .microphone, in: directory))
+        let refusing = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
+        disk.replace(with: refusing.fileDescriptor)
+        XCTAssertThrowsError(try write(.microphone, t0 + 1))
+        XCTAssertEqual(timeline.written, [.microphone: 16_320, .call: 8_320])
+        _ = timeline.end(at: t0 + 1.02, now: t0 + 1.02)
+        XCTAssertEqual(deliver(&timeline, .call, t0 + 1), [])
+        disk.restore()
+        try writer.stop(audio: nil)
+        XCTAssertEqual(try CallJournal.replay(directory: directory).samples, [.microphone: 320, .call: 8_320])
+        let microphone = try Data(contentsOf: CallJournal.url(of: .microphone, in: directory))
+        XCTAssertEqual(microphone, samples.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 }
 

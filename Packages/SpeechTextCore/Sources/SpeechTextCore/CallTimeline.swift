@@ -24,10 +24,11 @@ public enum TimelineWrite: Equatable, Sendable {
 ///   between the start and `now` plus `lead`, and brought to the nearer of the two outside
 ///   it; no time, the present included, reads later than `longest` after the start. Nothing
 ///   else is ever done to a time.
-/// - While recording, no frame is dropped or trimmed for its time: a buffer stamped behind
-///   its track's end is written straight on, whole, and one stamped ahead of it by more than
-///   `tolerance` has the gap written as silence first. So no silence carries a track past
-///   the present and its lead.
+/// - While recording, no frame is dropped or trimmed until its track is `longest`: a buffer
+///   stamped behind its track's end is written straight on, whole, and one stamped ahead of it
+///   by more than `tolerance` has the gap written as silence first — less of it where the gap
+///   and the buffer do not both fit in `longest`. So no silence carries a track past the
+///   present and its lead.
 /// - A pause is cut out of both tracks by host time: a buffer wholly inside one is left out,
 ///   and one across its edge keeps its frames on the recorded side.
 public struct CallTimeline: Equatable, Sendable {
@@ -47,10 +48,10 @@ public struct CallTimeline: Equatable, Sendable {
     static let lead: TimeInterval = 0.5
 
     /// The longest a recording can be, in seconds: no time a caller passes, the present
-    /// included, is read later than this after the start, so nothing passed can make the
-    /// tracks longer. The app asks whether a recording is still wanted once it reaches three
-    /// hours (docs/specs/2026-11-25-notetaker.md › A backstop for everything else); a day is
-    /// far past that.
+    /// included, is read later than this after the start, and no track is written past it
+    /// (`write`), so nothing passed can make the tracks longer. The app asks whether a recording
+    /// is still wanted once it reaches three hours (docs/specs/2026-11-25-notetaker.md › A
+    /// backstop for everything else); a day is far past that.
     static let longest: TimeInterval = 24 * 60 * 60
 
     /// The furthest a time is counted in samples, so that no host time, however wrong, traps
@@ -67,7 +68,8 @@ public struct CallTimeline: Equatable, Sendable {
     private var pauses: [Pause] = []
     private var pausedAt: TimeInterval?
     private var endedAt: TimeInterval?
-    /// How many samples each track's file holds.
+    /// How many samples each track's file holds, once every write `place` and `end` returned is
+    /// made: they count what they return as written.
     public private(set) var written: [CallTrack: Int] = [:]
 
     public init(start: TimeInterval) {
@@ -137,13 +139,22 @@ public struct CallTimeline: Equatable, Sendable {
     /// and silence before them when it is ahead of its track. A buffer with no time at all is
     /// written straight on, with no silence, unless the recording is paused. Nothing, once the
     /// recording has ended.
+    ///
+    /// The caller makes every write returned, in order, before it places the track's next
+    /// buffer. A write that throws ends the recording with what there is, since the counts here
+    /// are ahead of that file from then on: the caller stops both captures, calls `end` so that
+    /// a buffer still on its way places nothing, and writes neither the silence that returns
+    /// nor anything more to either track. Each file then holds its own track from the start to
+    /// its last whole sample, every sample in its place, and one may be shorter than the other,
+    /// as a crash leaves them: their lengths are the files' (`CallJournalReplay.samples`), not
+    /// `written`, and whatever reads the two as one recording takes the shorter for silent from
+    /// its end on. The journal's records are another file: the end, and the stop once the audio
+    /// is kept, are still written there, and a journal that cannot take them either is recovered
+    /// at launch as any with no stop is.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int, now: TimeInterval) -> [TimelineWrite] {
         guard frameCount > 0, endedAt == nil else { return [] }
-        let end = written[track] ?? 0
         guard !hostTime.isNaN else {
-            guard pausedAt == nil else { return [] }
-            written[track] = end + frameCount
-            return [.frames(0..<frameCount)]
+            return pausedAt == nil ? write([0..<frameCount], after: 0, to: track) : []
         }
         let at = reading(hostTime, now: now)
         let rate = Double(CallJournal.sampleRate)
@@ -155,15 +166,28 @@ public struct CallTimeline: Equatable, Sendable {
             if !frames.isEmpty { pieces.append((frames, Self.frames(span.elapsed + (from - span.from)))) }
         }
         guard let first = pieces.first else { return [] }
+        let gap = first.position - (written[track] ?? 0)
+        return write(pieces.map(\.frames), after: gap > Self.tolerance ? gap : 0, to: track)
+    }
+
+    /// The writes for a buffer's `frames` with `silence` before them, held to `longest`: where
+    /// the two do not fit in what is left of it the silence gives way, and only frames past it
+    /// are left out.
+    private mutating func write(_ frames: [Range<Int>], after silence: Int, to track: CallTrack) -> [TimelineWrite] {
+        let longest = Self.frames(Self.longest)
+        var left = longest - (written[track] ?? 0)
         var writes: [TimelineWrite] = []
-        if first.position > end + Self.tolerance { writes.append(.silence(first.position - end)) }
-        for piece in pieces { Self.add(.frames(piece.frames), to: &writes) }
-        written[track] = end + writes.reduce(0) { total, write in
-            switch write {
-            case .silence(let count): total + count
-            case .frames(let range): total + range.count
-            }
+        let silence = min(silence, left - frames.reduce(0) { $0 + $1.count })
+        if silence > 0 {
+            writes.append(.silence(silence))
+            left -= silence
         }
+        for range in frames where left > 0 {
+            let kept = range.prefix(left)
+            Self.add(.frames(kept), to: &writes)
+            left -= kept.count
+        }
+        written[track] = longest - left
         return writes
     }
 
@@ -174,6 +198,10 @@ public struct CallTimeline: Equatable, Sendable {
     /// The caller stops both captures and places everything they still hold before calling
     /// this: once the recording has ended, `place` writes nothing and returns no writes, since
     /// both tracks already have their length — so a buffer still on its way would be lost.
+    ///
+    /// The silence is counted from `written`, so it is owed only where every write was made.
+    /// After one that threw the caller drops it, and where the silence itself throws it writes
+    /// no more of it (`place`). A second end returns nothing.
     public mutating func end(at hostTime: TimeInterval, now: TimeInterval) -> [CallTrack: Int] {
         guard endedAt == nil else { return [:] }
         endedAt = pausedAt ?? max(reading(hostTime, now: now), pauses.last?.to ?? start)
@@ -217,7 +245,9 @@ public struct CallTimeline: Equatable, Sendable {
 }
 
 extension CallJournalWriter {
-    /// Writes what the timeline placed for one buffer of `samples` to `track`.
+    /// Writes what the timeline placed for one buffer of `samples` to `track`. One that throws
+    /// may have written the first of it, in whole samples and in their place; it is not made
+    /// again, and the recording ends there (`CallTimeline.place`).
     public func append(_ writes: [TimelineWrite], of samples: UnsafeBufferPointer<Int16>, to track: CallTrack) throws {
         for write in writes {
             switch write {
