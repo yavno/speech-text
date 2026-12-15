@@ -84,6 +84,7 @@
 		FB0000000000000000000017 /* ThirdPartyNoticesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000007 /* ThirdPartyNoticesTests.swift */; };
 		FB0000000000000000000018 /* TranscriptCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000008 /* TranscriptCleanupTests.swift */; };
 		FB0000000000000000000019 /* VocabularyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000009 /* VocabularyTests.swift */; };
+		CA1100020000000000000005 /* CallSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000005 /* CallSessionTests.swift */; };
 		CA1100020000000000000004 /* CallTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000004 /* CallTimelineTests.swift */; };
 		CA1100020000000000000003 /* CallJournalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000003 /* CallJournalTests.swift */; };
 		CA1100020000000000000002 /* NotePlacesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000002 /* NotePlacesTests.swift */; };
@@ -191,6 +192,7 @@
 		FB0000000000000000000007 /* ThirdPartyNoticesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThirdPartyNoticesTests.swift; sourceTree = "<group>"; };
 		FB0000000000000000000008 /* TranscriptCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptCleanupTests.swift; sourceTree = "<group>"; };
 		FB0000000000000000000009 /* VocabularyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyTests.swift; sourceTree = "<group>"; };
+		CA1100010000000000000005 /* CallSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSessionTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000004 /* CallTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTimelineTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000003 /* CallJournalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallJournalTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000002 /* NotePlacesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotePlacesTests.swift; sourceTree = "<group>"; };
@@ -395,6 +397,7 @@
 				FB0000000000000000000007 /* ThirdPartyNoticesTests.swift */,
 				FB0000000000000000000008 /* TranscriptCleanupTests.swift */,
 				FB0000000000000000000009 /* VocabularyTests.swift */,
+				CA1100010000000000000005 /* CallSessionTests.swift */,
 				CA1100010000000000000004 /* CallTimelineTests.swift */,
 				CA1100010000000000000003 /* CallJournalTests.swift */,
 				CA1100010000000000000002 /* NotePlacesTests.swift */,
@@ -661,6 +664,7 @@
 				FB0000000000000000000017 /* ThirdPartyNoticesTests.swift in Sources */,
 				FB0000000000000000000018 /* TranscriptCleanupTests.swift in Sources */,
 				FB0000000000000000000019 /* VocabularyTests.swift in Sources */,
+				CA1100020000000000000005 /* CallSessionTests.swift in Sources */,
 				CA1100020000000000000004 /* CallTimelineTests.swift in Sources */,
 				CA1100020000000000000003 /* CallJournalTests.swift in Sources */,
 				CA1100020000000000000002 /* NotePlacesTests.swift in Sources */,

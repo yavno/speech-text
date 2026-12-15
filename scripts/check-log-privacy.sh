@@ -16,13 +16,16 @@
 #   - `.prefix(` or `.suffix(` (a UUID's `uuidString.prefix(8)` excepted);
 #   - a value whose name says it is text — `text`, `transcript`, `partial`, `committed`,
 #     `delta`, `instruction`, `selection`, `record`, `reply`, `windowTitle`, the
-#     vocabulary's `terms` / `keyterms` / `keywords` / `vocabulary`, or any name ending
+#     vocabulary's `terms` / `keyterms` / `keywords` / `vocabulary`, a call's `title`,
+#     `folder`, `speakerNames`, `participants` and `invited`, or any name ending
 #     in `Text` / `Transcript` (`finalText`, `liveText`, `selection.text`, …) — unless it
 #     is only measured: `.count`, `.utf8.count`, `.utf16.count`, `.isEmpty`, `== nil`,
 #     `!= nil`, or `(x as NSString).length`.
 #
 # What it cannot see: a value passed through `String(format:)`'s `%@`, a message built
-# into a variable before the call, or a text-carrying value under an innocent name.
+# into a variable before the call, or a text-carrying value under an innocent name — a
+# URL, or a file error's `localizedDescription`, which names the file and, for a call's
+# note, the meeting; the notetaker logs an error's domain and code (`logged(_:)`).
 # Review those by hand.
 #
 # A reviewed exception — a vendor's error words, say — carries a comment on the line of
@@ -72,7 +75,8 @@ function judge(s,   rest, name, last, chain) {
         s = substr(s, RSTART + RLENGTH)
         last = chain
         sub(/.*\./, "", last)
-        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary)$/ \
+        if (chain == "action.title") continue   # a shortcut'"'"'s name, ours (HotkeyManager.swift)
+        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited)$/ \
             || (last ~ /[a-z](Text|Transcript)$/ && last !~ /^(is|has|shows|wants|should)[A-Z]/))
             return "text-shaped value `" chain "`"
     }
