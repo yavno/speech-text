@@ -19,17 +19,23 @@ public struct CallJournalStart: Codable, Equatable, Sendable {
     /// The *Audio* choice the call began with, so that a recovery does what was chosen then
     /// and not what a setting changed since says.
     public var audio: NoteAudio
-    /// The note's path in the notes folder when the call began.
+    /// The notes folder when the call began, so that a recovery writes where the call did and
+    /// not into a folder chosen since; nil when none was chosen yet.
+    public var folder: URL?
+    /// The note's path in the notes folder when the call began. Its audio's is made from it
+    /// (`NotePlaces.init(note:audio:)`), never searched for again: a search would meet the
+    /// call's own files and name them " 2".
     public var note: String?
 
-    public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, note: String? = nil,
-                format: Int = CallJournalStart.currentFormat) {
+    public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, folder: URL? = nil,
+                note: String? = nil, format: Int = CallJournalStart.currentFormat) {
         self.format = format
         self.id = id
         self.started = started
         self.app = app
         self.title = title
         self.audio = audio
+        self.folder = folder
         self.note = note
     }
 }
@@ -75,7 +81,7 @@ public enum CallJournalRecord: Equatable, Sendable {
 
 /// What a journal held when it was read back.
 public struct CallJournalReplay: Equatable, Sendable {
-    /// How far a call got. Each case is a different recovery, and slice (b) acts on it.
+    /// How far a call got. Each case is a different recovery (`CallKeeping`).
     public enum Stop: Equatable, Sendable {
         /// No stop record: the call did not end, or its stop did not get as far as writing
         /// one. Its audio is whole in the journal.
@@ -151,6 +157,28 @@ public enum CallJournal {
         try records.truncate(atOffset: UInt64(replay.recordBytes))
         try records.write(contentsOf: encode(.stop(audio: audio)))
         try records.synchronize()
+    }
+
+    /// The journal of a call whose note was moved to another folder: its start naming the new
+    /// place, and its stop the audio's new one when `audio` is given. Whoever opens the journal
+    /// next — a recovery, the note's last write — looks where it says. The one time records are
+    /// written over rather than added to, so the file is replaced whole: a crash leaves the old
+    /// one or the new one. Every line between the two is kept as it is.
+    static func moved(_ directory: URL, folder: URL, note: String, audio: URL?) throws {
+        let url = recordsURL(in: directory)
+        let records = try Data(contentsOf: url)
+        guard let first = records.firstIndex(of: 0x0A), case .record(.start(var start)) = decode(records[..<first]) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        (start.folder, start.note) = (folder, note)
+        var rest = records[(first + 1)...].prefix(try replay(directory: directory).recordBytes - first - 1)
+        if let audio {
+            let last = rest.dropLast().lastIndex(of: 0x0A).map { $0 + 1 } ?? rest.startIndex
+            if case .record(.stop(.some)) = decode(rest[last...].dropLast()) {
+                rest = rest[..<last] + (try encode(.stop(audio: audio)))
+            }
+        }
+        try (encode(.start(start)) + rest).write(to: url, options: .atomic)
     }
 
     /// A journal read back from its records and the length of each track's file. A record
@@ -338,10 +366,19 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// Each file's length in whole records or samples, what a write cut short is cut back to.
     private var lengths: [ObjectIdentifier: UInt64] = [:]
     private var stopped = false
+    private let write: Write
+
+    /// How bytes reach a file: a test's way to a disk that fills up.
+    typealias Write = @Sendable (FileHandle, Data) throws -> Void
 
     /// Opens a journal in `directory`, made if it is not there, and writes its start.
-    public init(directory: URL, start: CallJournalStart) throws {
+    public convenience init(directory: URL, start: CallJournalStart) throws {
+        try self.init(directory: directory, start: start) { try $0.write(contentsOf: $1) }
+    }
+
+    init(directory: URL, start: CallJournalStart, write: @escaping Write) throws {
         self.directory = directory
+        self.write = write
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         guard !files.fileExists(atPath: CallJournal.recordsURL(in: directory).path) else { throw CallJournalError.exists }
@@ -417,12 +454,13 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// A write cut short — by a full disk — leaves half a record, after which every record
     /// would be part of one line that is none, or half a sample, after which every sample
     /// would be read a byte off. So the file is cut back to its last whole one.
-    private func append(_ data: some DataProtocol, to handle: FileHandle) throws {
+    private func append(_ data: Data, to handle: FileHandle) throws {
         let length = lengths[ObjectIdentifier(handle)] ?? 0
         do {
-            try handle.write(contentsOf: data)
+            try write(handle, data)
             lengths[ObjectIdentifier(handle)] = length + UInt64(data.count)
         } catch {
+            // Sets the place the next write goes to as well.
             try? handle.truncate(atOffset: length)
             throw error
         }

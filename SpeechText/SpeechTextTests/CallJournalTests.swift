@@ -291,6 +291,51 @@ final class CallJournalTests: XCTestCase {
         XCTAssertEqual(replay.lines.count, 1)
     }
 
+    /// A write cut short is cut back to the last whole record or sample, and the next one goes
+    /// where it should.
+    func testAWriteCutShortIsCutBack() throws {
+        let writer = try CallJournalWriter(directory: directory, start: start) { handle, data in
+            if data.count == 6 || data.starts(with: Data("{\"id\"".utf8)) {
+                try handle.write(contentsOf: data.prefix(3))
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try handle.write(contentsOf: data)
+        }
+        for samples: [Int16] in [[1, 2], [3, 4, 5], [6]] {
+            try samples.withUnsafeBufferPointer { samples in
+                if samples.count == 3 { XCTAssertThrowsError(try writer.append(samples, to: .call)) } else { try writer.append(samples, to: .call) }
+            }
+        }
+        XCTAssertThrowsError(try writer.record(.lineRemoved(mine.id)))
+        try writer.record(.line(mine))
+        writer.close()
+        XCTAssertEqual(try Data(contentsOf: CallJournal.url(of: .call, in: directory)), Data([1, 0, 2, 0, 6, 0]))
+        let replay = try CallJournal.replay(directory: directory)
+        XCTAssertEqual(replay.lines, [mine])
+        XCTAssertEqual(replay.unread, 0)
+    }
+
+    /// A call whose note was moved: its start and its stop name the new places, and everything
+    /// between them is as it was, a line this version cannot read included. A journal with no
+    /// stop, or none with a file, gets none.
+    func testAMovedCallsJournalNamesItsNewPlace() throws {
+        let folder = URL(fileURLWithPath: "/Users/someone/Vault"), audio = folder.appendingPathComponent("Call.m4a")
+        let file = CallJournal.recordsURL(in: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let body = Array(records.dropFirst().dropLast())
+        let unreadable = Data("{\"kind\":\"later\"}\n".utf8)
+        var moved = start
+        (moved.folder, moved.note) = (folder, "Call.md")
+        for (stop, want) in [(CallJournalRecord?.none, CallJournalRecord?.none), (.stop(audio: nil), .stop(audio: nil)),
+                             (.stop(audio: kept), .stop(audio: audio))] {
+            let middle = unreadable + (try encoded(body))
+            try (encoded([.start(start)]) + middle + encoded([stop].compactMap { $0 })).write(to: file)
+            try CallJournal.moved(directory, folder: folder, note: "Call.md", audio: audio)
+            XCTAssertEqual(try Data(contentsOf: file), try encoded([.start(moved)]) + middle + encoded([want].compactMap { $0 }))
+            XCTAssertEqual(try CallJournal.replay(directory: directory).start, moved)
+        }
+    }
+
     /// A journal is never opened over another, and nothing is written after the stop.
     func testTheWriterKeepsToItsOrder() throws {
         let writer = try CallJournalWriter(directory: directory, start: start)

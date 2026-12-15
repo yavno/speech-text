@@ -37,13 +37,17 @@ public struct CallNote: Equatable, Sendable {
     public var engineFinal: String?
     /// The audio's link (`NotePlaces.audioLink`).
     public var audio: String?
+    /// The tracks that held any sound (`CallTrack`), written only when one of them held none:
+    /// `[microphone]` is a call whose other side was not recorded, because macOS gave no
+    /// permission for it or took it away. A note without the key has both.
+    public var tracks: [String]?
     /// What each section the app writes now holds between its markers.
     public var sections: [NoteSection: String]
 
     public init(id: UUID, status: NoteStatus, app: String? = nil, title: String? = nil, started: NoteDate? = nil,
                 ended: NoteDate? = nil, participants: [String]? = nil, invited: [String]? = nil,
                 languages: [String]? = nil, translation: String? = nil, translationOfMine: String? = nil,
-                engineLive: String? = nil, engineFinal: String? = nil, audio: String? = nil,
+                engineLive: String? = nil, engineFinal: String? = nil, audio: String? = nil, tracks: [String]? = nil,
                 sections: [NoteSection: String] = [:]) {
         self.id = id
         self.status = status
@@ -59,12 +63,13 @@ public struct CallNote: Equatable, Sendable {
         self.engineLive = engineLive
         self.engineFinal = engineFinal
         self.audio = audio
+        self.tracks = tracks
         self.sections = sections
     }
 
     /// The front matter keys the app writes, in the order a new note has them.
     static let keys = ["schema", "id", "type", "app", "title", "started", "ended", "participants", "invited", "languages",
-                       "translation", "translation_of_mine", "engine_live", "engine_final", "audio", "status", "tags"]
+                       "translation", "translation_of_mine", "engine_live", "engine_final", "audio", "tracks", "status", "tags"]
 
     /// The note's text once this write is made over `existing`, the file as it is now (nil
     /// for a note not written yet). The keys the app writes, and the sections in `sections`
@@ -109,6 +114,7 @@ public struct CallNote: Equatable, Sendable {
         set("engine_live", engineLive.map(FrontMatter.Value.text))
         set("engine_final", engineFinal.map(FrontMatter.Value.text))
         set("audio", audio.map(FrontMatter.Value.text))
+        set("tracks", tracks.map(FrontMatter.Value.list))
         set("status", .text(status.rawValue))
         // The user's tags are theirs: the app adds `call` to a list of plain text items, gives
         // a note with none — no key, nothing, or an unquoted null — `[call]`, and leaves any
@@ -190,7 +196,8 @@ public struct NoteReading: Sendable {
                         participants: frontMatter.list("participants"), invited: frontMatter.list("invited"),
                         languages: frontMatter.list("languages"), translation: text("translation"),
                         translationOfMine: text("translation_of_mine"), engineLive: text("engine_live"),
-                        engineFinal: text("engine_final"), audio: text("audio"), sections: sections)
+                        engineFinal: text("engine_final"), audio: text("audio"), tracks: frontMatter.list("tracks"),
+                        sections: sections)
     }
 }
 

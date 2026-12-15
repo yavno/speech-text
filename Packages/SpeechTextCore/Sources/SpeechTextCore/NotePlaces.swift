@@ -55,6 +55,15 @@ public struct NotePlaces: Equatable, Sendable {
         } while isTaken(note) || audio.map(isTaken) == true
     }
 
+    /// The places of a note that has its path already, as a call's journal names it, with no
+    /// search for a free name.
+    init(note: String, audio choice: NoteAudio) {
+        folder = (note as NSString).deletingLastPathComponent
+        name = ((note as NSString).lastPathComponent as NSString).deletingPathExtension
+        audioFromNote = Self.audio(choice, name: name)
+        audio = audioFromNote.map { [folder] in Self.join(folder, $0) }
+    }
+
     private static func audio(_ choice: NoteAudio, name: String) -> String? {
         switch choice {
         case .besideNote: name + ".m4a"
