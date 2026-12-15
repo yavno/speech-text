@@ -431,7 +431,7 @@ The call window holds an hour of text, two columns, a field and a summary; drawi
 
 - No recording starts that a person did not start or, in Settings, ask for beforehand (decision 1).
 - While a recording runs, the app shows it — the banner, not only the system's dot.
-- Before the first recording the app says plainly that many places require everyone's consent, offers a sentence to say to the other side, and waits for a button. Once is the default; a row in Settings › Notetaker changes how often it is asked (decision 35).
+- Before the first recording the app says plainly that many places require everyone's consent, offers a sentence to say to the other side, and waits for a button. Once is the default; a row in Settings › Notetaker changes how often it is asked (decision 35). A recording that starts by itself, for an app set to *Take notes*, cannot wait for a button: how the notice reaches that person, the first time and with the row set to more than once, is part of the proposal for the row (*Left open*).
 - Nothing leaves the Mac without the user's choice, and the call window says where each part went.
 - A voice is remembered only when the user asks, one person at a time, and its voiceprint stays on this Mac (decision 32).
 
