@@ -19,9 +19,14 @@ public enum CallPhase: Equatable, Sendable {
 /// Every call is synchronous and may come from any thread, so that a quit or the Mac going to
 /// sleep can close the journal before it lets go. `Notetaker` makes it and keeps it.
 ///
-/// `@unchecked Sendable`: `lock` guards every `var`; `stopping` is held through a whole stop, so
-/// that a second one returns only once the first has closed the journal. `stopping` is taken
-/// before `lock`, and no capture is stopped under `lock`, since it delivers its last buffers then.
+/// `@unchecked Sendable`: `lock` guards every `var` but `shown`, which has a lock of its own;
+/// `stopping` is held through a whole stop, so that a second one returns only once the first has
+/// closed the journal. `stopping` is taken before `lock` and `lock` before `showing`, and no
+/// capture is stopped under `lock`, since it delivers its last buffers then.
+///
+/// `lock` is held while a buffer is placed and written, which is what keeps a track's writes in
+/// the order the timeline placed them, and while the journal is flushed. So whoever only asks —
+/// the menu, the banner, a quit on the main thread — reads `shown`, which no disk holds up.
 public final class CallSession: @unchecked Sendable {
     /// What the journal opened with; `start.id` is the note's id.
     public let start: CallJournalStart
@@ -37,11 +42,20 @@ public final class CallSession: @unchecked Sendable {
     private let stopping = NSLock()
     private let lock = NSLock()
     private var timeline: CallTimeline
-    private var state = CallPhase.recording
     private var stopAsked = false
-    private var failure: CallTrouble?
-    private var silent: Set<CallTrack> = []
     private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    /// What the session shows of itself.
+    private struct Shown {
+        var phase = CallPhase.recording
+        var trouble: CallTrouble?
+        var missing: Set<CallTrack> = []
+        /// The timeline as it was at the last pause, resume or end, all that a time is read from.
+        var timeline: CallTimeline
+    }
+
+    private let showing = NSLock()
+    private var shown: Shown
 
     init(start: CallJournalStart, microphone: CallAudioSource, call: CallAudioSource, clock: CallClock,
          writer: CallJournalWriter, keeping: CallKeeping) {
@@ -51,20 +65,31 @@ public final class CallSession: @unchecked Sendable {
         self.writer = writer
         self.keeping = keeping
         timeline = CallTimeline(start: clock.hostTime())
+        shown = Shown(timeline: timeline)
     }
 
-    public var phase: CallPhase { lock.withLock { state } }
+    public var phase: CallPhase { showing.withLock { shown.phase } }
 
     /// What stopped the recording, when it was not asked to stop.
-    public var trouble: CallTrouble? { lock.withLock { failure } }
+    public var trouble: CallTrouble? { showing.withLock { shown.trouble } }
 
     /// The tracks whose capture could not start: the call is recorded without them.
-    public var missing: Set<CallTrack> { lock.withLock { silent } }
+    public var missing: Set<CallTrack> { showing.withLock { shown.missing } }
 
     /// How long the recording is, pauses cut out.
     public var recorded: TimeInterval {
         let now = clock.hostTime()
-        return lock.withLock { timeline.time(at: now, now: now) }
+        return showing.withLock { shown.timeline.time(at: now, now: now) }
+    }
+
+    /// Called under `lock`, so that what is shown changes in the order it happened.
+    private func show(_ phase: CallPhase) {
+        showing.withLock { (shown.phase, shown.timeline) = (phase, timeline) }
+    }
+
+    /// The first trouble is the one that ended the recording.
+    private func fail(_ error: Error) {
+        showing.withLock { shown.trouble = shown.trouble ?? CallTrouble(writing: error) }
     }
 
     /// Starts both captures. One that cannot start leaves the call to the other; with neither
@@ -75,7 +100,7 @@ public final class CallSession: @unchecked Sendable {
                 try source.start { [weak self] in self?.take($0, for: track) }
             } catch {
                 dlog("Notetaker", "the \(track.rawValue) track could not start: \(logged(error))", level: .error)
-                lock.withLock { _ = silent.insert(track) }
+                showing.withLock { _ = shown.missing.insert(track) }
             }
         }
         guard missing.count < sources.count else {
@@ -89,14 +114,14 @@ public final class CallSession: @unchecked Sendable {
         let now = clock.hostTime()
         lock.lock()
         defer { lock.unlock() }
-        guard state != .ended, failure == nil else { return }
+        guard phase != .ended, trouble == nil else { return }
         let writes = timeline.place(track, hostTime: buffer.hostTime, frameCount: buffer.samples.count, now: now)
         do {
             try buffer.samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
         } catch {
             // The recording ends here (`CallTimeline.place`): nothing more goes to either track.
             // The stop waits for this very delivery to return, so it is made from another thread.
-            failure = CallTrouble(writing: error)
+            fail(error)
             dlog("Notetaker", "the journal could not be written, stopping: \(logged(error))", level: .error)
             DispatchQueue.global(qos: .userInitiated).async { self.stop() }
         }
@@ -106,9 +131,9 @@ public final class CallSession: @unchecked Sendable {
     public func pause() {
         let now = clock.hostTime()
         let paused = lock.withLock {
-            guard state == .recording, !stopAsked else { return false }
+            guard phase == .recording, !stopAsked else { return false }
             timeline.pause(at: now, now: now)
-            state = .paused
+            show(.paused)
             return true
         }
         if paused { writeNote() }
@@ -117,9 +142,9 @@ public final class CallSession: @unchecked Sendable {
     public func resume() {
         let now = clock.hostTime()
         lock.withLock {
-            guard state == .paused, !stopAsked else { return }
+            guard phase == .paused, !stopAsked else { return }
             timeline.resume(at: now, now: now)
-            state = .recording
+            show(.recording)
         }
     }
 
@@ -140,18 +165,18 @@ public final class CallSession: @unchecked Sendable {
         // file, so it is dropped and the shorter track left as a crash would leave it, for the
         // encoder to fill (`CallTracks.samples`).
         let owed = timeline.end(at: asked, now: clock.hostTime())
-        if failure == nil {
+        if trouble == nil {
             do {
                 for (track, count) in owed { try writer.appendSilence(count, to: track) }
             } catch {
-                failure = CallTrouble(writing: error)
+                fail(error)
             }
         }
         // Without this record the end is read off the files' times (`CallKeeping.ended`).
-        do { try writer.record(.ended(date)) } catch { failure = failure ?? CallTrouble(writing: error) }
+        do { try writer.record(.ended(date)) } catch { fail(error) }
         do { try writer.synchronize() } catch { dlog("Notetaker", "the journal was not flushed: \(logged(error))", level: .error) }
         writer.close()
-        state = .ended
+        show(.ended)
         let waiting = waiters
         waiters = []
         lock.unlock()
@@ -164,18 +189,26 @@ public final class CallSession: @unchecked Sendable {
     func waitUntilEnded() async {
         await withCheckedContinuation { waiter in
             let ended = lock.withLock {
-                if state != .ended { waiters.append(waiter) }
-                return state == .ended
+                if phase != .ended { waiters.append(waiter) }
+                return phase == .ended
             }
             if ended { waiter.resume() }
         }
+        await notesWritten()
+    }
+
+    /// Returns once every write of the note asked for so far is done.
+    func notesWritten() async {
         await withCheckedContinuation { waiter in notes.async { waiter.resume() } }
     }
 
     /// The note while the call runs: at the start and at every pause, and the stop's writes come
     /// after. The write every 15 s is for lines that have settled, and there are none yet.
-    private func writeNote() {
-        notes.async { [keeping, start] in
+    func writeNote() {
+        notes.async { [self] in
+            // A pause held up past the stop asks for its write too late: the note is the stop's
+            // from then on. One that began before waits its turn in `waitUntilEnded`.
+            guard phase != .ended else { return }
             do {
                 _ = try keeping.write(CallJournalReplay(start: start), status: .recording, audio: false)
             } catch {
