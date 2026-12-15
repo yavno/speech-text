@@ -75,7 +75,10 @@ function judge(s,   rest, name, last, chain) {
         s = substr(s, RSTART + RLENGTH)
         last = chain
         sub(/.*\./, "", last)
-        if (chain == "action.title") continue   # a shortcut'"'"'s name, ours (HotkeyManager.swift)
+        # `title` is there for a call'"'"'s, which a calendar gave it and which may name people. This
+        # one is a shortcut'"'"'s, HotkeyManager'"'"'s `action.title`: one of four names written in our own
+        # code (ShortcutAction), which no one can type into. Named whole, so that any other `title` is still read.
+        if (chain == "action.title") continue
         if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited)$/ \
             || (last ~ /[a-z](Text|Transcript)$/ && last !~ /^(is|has|shows|wants|should)[A-Z]/))
             return "text-shaped value `" chain "`"
