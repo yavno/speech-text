@@ -143,18 +143,24 @@ public enum CallJournal {
     /// is cut away first, since a stop appended to it would be half of one line too, and
     /// never read; every whole line stays, whether this version can read it or not.
     ///
-    /// A journal that has its stop keeps it and throws `stopped`, once the disk holds that stop:
-    /// it may be one an earlier try wrote and could not flush, and the journal's audio is
-    /// deleted on the strength of it.
+    /// A journal that has its stop keeps it, whatever `audio` is given — where that stop says the
+    /// audio is, a replay says — and throws `stopped` once it is flushed: it may be one an
+    /// earlier try wrote and could not flush, and the journal's audio is deleted on the strength
+    /// of it. Any other error is a stop that could not be flushed, or not be written.
     public static func stop(_ directory: URL, audio: URL?) throws {
         let replay = try replay(directory: directory)
         if let format = replay.laterFormat { throw CallJournalError.laterFormat(format) }
-        let records = try FileHandle(forWritingTo: recordsURL(in: directory))
-        defer { try? records.close() }
         guard replay.stop == .none else {
+            // Opened for reading, so that records that can no longer be written are still flushed
+            // and said to be stopped: a flush is of the file, whoever wrote it and however it is
+            // open (fsync(2), and the kernel's `fsync_common`; measured on macOS 27.0.1, 2026-12-15).
+            let records = try FileHandle(forReadingFrom: recordsURL(in: directory))
+            defer { try? records.close() }
             try records.synchronize()
             throw CallJournalError.stopped
         }
+        let records = try FileHandle(forWritingTo: recordsURL(in: directory))
+        defer { try? records.close() }
         try records.truncate(atOffset: UInt64(replay.recordBytes))
         try records.write(contentsOf: encode(.stop(audio: audio)))
         try records.synchronize()
@@ -330,6 +336,10 @@ public enum CallJournalError: Error, Equatable {
     case exists
     /// The journal has its stop, and nothing is written after it.
     case stopped
+    /// A writer's stop tried again named another place for the audio than the one it had written,
+    /// which is this one, or none. The writer does not change a stop it wrote: the caller tries
+    /// again with this one, once the audio is there.
+    case otherAudio(URL?)
     /// The start names a format that is not this version's: a journal a later version wrote,
     /// which this one leaves alone, or one a writer was asked to begin and could not read back.
     case laterFormat(Int)
@@ -348,10 +358,11 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// The files a write cut short left longer than that, the cut having failed too.
     private var torn: Set<ObjectIdentifier> = []
 
-    private enum State {
+    private enum State: Equatable {
         case recording
-        /// The stop is written, and the disk not known to hold it: the last record all the same.
-        case stopping
+        /// The stop is written, naming this file or none, and not flushed: the last record all
+        /// the same.
+        case stopping(audio: URL?)
         case stopped
     }
 
@@ -394,6 +405,10 @@ public final class CallJournalWriter: @unchecked Sendable {
     deinit { close() }
 
     /// Samples at the end of a track, on the recording's timeline (`CallTimeline`).
+    ///
+    /// A write that throws leaves the writer open, and its file is cut back to its last whole
+    /// sample before it takes another. Whether another is made is the caller's to say, and a
+    /// call's recording makes none (`CallTimeline.place`).
     public func append(_ samples: UnsafeBufferPointer<Int16>, to track: CallTrack) throws {
         guard !samples.isEmpty else { return }
         try locked { try append(Data(buffer: samples), to: tracks[track]!) }
@@ -427,14 +442,21 @@ public final class CallJournalWriter: @unchecked Sendable {
     ///
     /// A stop that throws can be tried again. One that was written and could not be flushed is
     /// the last record from then on: nothing is written after it, and trying again flushes it
-    /// and writes no second one, whatever `audio` it is given.
+    /// and writes no second one. Tried again with another `audio` it throws `otherAudio` with the
+    /// one that is written, since the journal's audio would be deleted while the journal named a
+    /// place it is not.
     public func stop(audio: URL?) throws {
         lock.lock()
         defer { lock.unlock() }
-        guard state != .stopped else { throw CallJournalError.stopped }
-        if state == .recording {
+        switch state {
+        case .recording:
             try append(CallJournal.encode(.stop(audio: audio)), to: records)
-            state = .stopping
+            state = .stopping(audio: audio)
+        case .stopping(let written):
+            // Compared as the record holds it.
+            guard written?.absoluteString == audio?.absoluteString else { throw CallJournalError.otherAudio(written) }
+        case .stopped:
+            throw CallJournalError.stopped
         }
         try records.synchronize()
         state = .stopped

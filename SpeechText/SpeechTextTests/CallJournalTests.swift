@@ -247,10 +247,50 @@ final class CallJournalTests: XCTestCase {
         try data.write(to: file)
         XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
         XCTAssertEqual(try Data(contentsOf: file), data)
-        // `stopped` says the stop is on the disk, so one that cannot be flushed there is another error.
+        // Records that can only be read: a journal that has its stop still says so, and one that
+        // has none cannot be given it, which is another error.
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
-        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertNil($0 as? CallJournalError) }
+        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
         XCTAssertEqual(try Data(contentsOf: file), data)
+        try FileManager.default.removeItem(at: file)
+        try body.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertNil($0 as? CallJournalError, "\($0)") }
+        XCTAssertEqual(try Data(contentsOf: file), body)
+    }
+
+    /// `stopped` says the stop was flushed, since the journal's audio is deleted on the strength
+    /// of it: one that is there and cannot be flushed is the disk's error, until it can.
+    func testAStopThatCannotBeFlushedAtLaunchIsNotSaidToBeThere() throws {
+        let data = try encoded(records)
+        let file = CallJournal.recordsURL(in: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: file)
+        let flushes = try withFlushesFailing {
+            XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? POSIXError, POSIXError(.EIO)) }
+        }
+        XCTAssertEqual(flushes, 1)
+        XCTAssertThrowsError(try CallJournal.stop(directory, audio: nil)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
+        XCTAssertEqual(try Data(contentsOf: file), data)
+    }
+
+    /// Runs `body` with every flush of a file failing as a bad disk's does, and returns how many
+    /// there were. `CallJournal.stop` opens its file itself, which leaves no descriptor to put
+    /// another in the place of (`WritersFile`), and neither a pipe nor a device reads as a journal,
+    /// so it is Foundation's own method that fails while `body` runs.
+    private func withFlushesFailing(_ body: () throws -> Void) throws -> Int {
+        let handle = try FileHandle(forReadingFrom: CallJournal.recordsURL(in: directory))
+        let flush = try XCTUnwrap(class_getInstanceMethod(object_getClass(handle), #selector(FileHandle.synchronize)))
+        var flushes = 0
+        let fails: @convention(block) (AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool = { _, error in
+            flushes += 1
+            error?.pointee = POSIXError(.EIO) as NSError
+            return false
+        }
+        let foundations = method_setImplementation(flush, imp_implementationWithBlock(fails))
+        defer { imp_removeBlock(method_setImplementation(flush, foundations)) }
+        try body()
+        return flushes
     }
 
     /// A time that is no number is refused when it is written, and the journal goes on.
@@ -361,7 +401,8 @@ final class CallJournalTests: XCTestCase {
     }
 
     /// A stop that was written and not flushed is the last record all the same: nothing goes
-    /// after it, and stopping again flushes it and writes no second one.
+    /// after it, and stopping again flushes it and writes no second one. One that names another
+    /// file is refused with the one that is written, and neither flushes nor changes anything.
     func testAStopThatWasNotFlushedIsTheLastRecord() throws {
         let writer = try CallJournalWriter(directory: directory, start: start)
         let disk = try WritersFile(CallJournal.recordsURL(in: directory))
@@ -373,13 +414,20 @@ final class CallJournalTests: XCTestCase {
             XCTAssertThrowsError(try writer.appendSilence(1, to: .call)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
         }
         disk.restore()
-        try writer.stop(audio: kept)
+        for other in [nil, kept.deletingLastPathComponent().appendingPathComponent("Another call.m4a")] {
+            XCTAssertThrowsError(try writer.stop(audio: other)) { XCTAssertEqual($0 as? CallJournalError, .otherAudio(kept)) }
+        }
+        // The same file, named from its folder.
+        try writer.stop(audio: URL(fileURLWithPath: kept.lastPathComponent, relativeTo: kept.deletingLastPathComponent()))
         XCTAssertThrowsError(try writer.stop(audio: kept)) { XCTAssertEqual($0 as? CallJournalError, .stopped) }
         XCTAssertEqual(pipe.fileHandleForReading.availableData, try CallJournal.encode(.stop(audio: kept)))
     }
 
     /// A write cut short whose part cannot be cut away leaves half a sample in the file, and
     /// nothing is written after that until it can be: every later sample would be a byte off.
+    /// Once it is cut away the file is whole and the writer takes what comes next. That is the
+    /// writer's side of a write that throws; a call's recording does not go on after one, which
+    /// is its caller's to keep to (`CallTimeline.place`).
     func testNothingIsWrittenAfterAPartThatCouldNotBeCutAway() throws {
         let writer = try CallJournalWriter(directory: directory, start: start)
         let append = { (samples: [Int16]) in try samples.withUnsafeBufferPointer { try writer.append($0, to: .call) } }
