@@ -12,8 +12,9 @@ public struct CallOutcome: Equatable, Sendable {
         case final
         /// The note is `live`, its audio kept; `Notetaker.finish` makes it final.
         case live
-        /// The audio is still whole in the journal, and only there: the file or the note could
-        /// not be made. `Notetaker.recover` tries again, at the next launch or when asked.
+        /// The journal still holds the call's audio, whole: the file or the note could not be
+        /// made, or the disk did not take the stop that lets the audio go. `Notetaker.recover`
+        /// tries again, at the next launch or when asked.
         case unsaved(CallTrouble)
         /// The journal was left as it is: a later version's, or one whose start cannot be read.
         case leftAlone
@@ -105,11 +106,15 @@ struct CallKeeping: Sendable {
         do {
             if replay.stop == .none {
                 try await keep(directory, &replay)
+            } else {
+                // It may be a stop that was written and never reached the disk, and the journal's
+                // audio goes on the strength of it: `stopped` says the disk holds it now.
+                do { try CallJournal.stop(directory, audio: nil) } catch CallJournalError.stopped {}
             }
         } catch {
             let home = home(of: start)
             let trouble = (error as? Failed)?.trouble ?? CallTrouble(writing: error)
-            dlog("Notetaker", "a call is still only in its journal: \(trouble), \(logged(error))", level: .error)
+            dlog("Notetaker", "a call is still owed by its journal: \(trouble), \(logged(error))", level: .error)
             return CallOutcome(id: id, state: .unsaved(trouble), note: isFile(home.note) ? home.note : nil, waits: home.waits)
         }
         empty(directory)

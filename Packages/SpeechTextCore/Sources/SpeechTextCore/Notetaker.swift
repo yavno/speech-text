@@ -100,13 +100,20 @@ public final class Notetaker {
         let start = CallJournalStart(id: id, started: started, app: app, title: title, audio: keeping.choices.audio,
                                      folder: folder, note: places.note)
         let directory = keeping.journal(id)
+        let writer: CallJournalWriter
         do {
-            let writer = try CallJournalWriter(directory: directory, start: start, write: write)
+            writer = try CallJournalWriter(directory: directory, start: start, write: write)
+        } catch {
+            // The writer has taken its own files away.
+            rmdir(directory.path)
+            throw error
+        }
+        do {
             let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping)
             try session.begin()
             return session
         } catch {
-            // The folder is this call's alone, by its id, and nothing was recorded into it.
+            // Nothing was recorded into it.
             try? FileManager.default.removeItem(at: directory)
             throw error
         }

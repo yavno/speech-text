@@ -94,9 +94,8 @@ public final class CallSession: @unchecked Sendable {
         do {
             try buffer.samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
         } catch {
-            // Nothing more is written after the first failure: the timeline counts samples the
-            // file does not hold, so what came next would be placed early. The stop waits for
-            // this very delivery to return, so it is made from another thread.
+            // The recording ends here (`CallTimeline.place`): nothing more goes to either track.
+            // The stop waits for this very delivery to return, so it is made from another thread.
             failure = CallTrouble(writing: error)
             dlog("Notetaker", "the journal could not be written, stopping: \(logged(error))", level: .error)
             DispatchQueue.global(qos: .userInitiated).async { self.stop() }
@@ -137,8 +136,9 @@ public final class CallSession: @unchecked Sendable {
         for (track, source) in sources where !missing.contains(track) { source.stop() }
 
         lock.lock()
-        // After a failed write the timeline and the files disagree, so the shorter track is left
-        // as a crash would leave it, and the encoder fills it (`CallTracks.samples`).
+        // After a failed write the silence owed is counted from samples that never reached the
+        // file, so it is dropped and the shorter track left as a crash would leave it, for the
+        // encoder to fill (`CallTracks.samples`).
         let owed = timeline.end(at: asked, now: clock.hostTime())
         if failure == nil {
             do {

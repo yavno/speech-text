@@ -791,6 +791,31 @@ final class CallRecoveryTests: XCTestCase {
         }
     }
 
+    /// A journal found with its stop and its audio both: the audio goes only once the disk has
+    /// that stop, which may have been written and never flushed.
+    func testAStopThatCannotBeFlushedKeepsTheAudio() async throws {
+        let mac = try Mac(root)
+        let snapshots = try Snapshots(disk: root, store: temporaryRoot())
+        defer { try? FileManager.default.removeItem(at: snapshots.store) }
+        mac.notetaker.reached = { if $0 == .stopped { snapshots.take("stopped") } }
+        try await mac.start(folder: mac.folder)
+        mac.play(2)
+        _ = await mac.stop()
+        try snapshots.restore(snapshots.all[0].url)
+        let records = CallJournal.recordsURL(in: mac.journal)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: records.path)
+        let before = try Mac.tree(root)
+        let refused = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(refused.map(\.state), [.unsaved(.writeFailed)])
+        XCTAssertEqual(try Mac.tree(root), before)
+        XCTAssertEqual(try mac.files(".pcm").count, 2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: records.path)
+        let flushed = await (try mac.relaunched()).recover(choices: mac.choices)
+        XCTAssertEqual(flushed.map(\.state), [.live])
+        XCTAssertEqual(try mac.files(".pcm"), [])
+        XCTAssertEqual(mac.encoder.encodings, 1)
+    }
+
     /// What is no journal of this version's is not touched; what a crash left empty goes.
     func testWhatIsLeftAloneAndWhatGoes() async throws {
         let mac = try Mac(root)
