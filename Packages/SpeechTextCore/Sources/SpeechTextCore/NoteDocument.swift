@@ -209,9 +209,11 @@ public struct NoteReading: Sendable {
 /// and each changes the markers of the one section it writes and no others.
 public enum NoteEdit {
     /// `block` added at the end of a section — a question and its answer, to Questions —
-    /// with every line already there kept byte for byte: the block goes in above the closing
-    /// marker, with a blank line before it when there is none. A section the note lacks is
-    /// added in its place, under a heading in `words`' language; one switched off is refused.
+    /// with every line between its markers kept byte for byte: the block goes in above the
+    /// closing one, with a blank line before it when there is none. A marker of that section
+    /// that belongs to no pair, elsewhere in the note, has its line emptied as in any write of
+    /// it. A section the note lacks is added in its place, under a heading in `words`' language;
+    /// one switched off is refused.
     public static func appending(_ block: String, to section: NoteSection, in text: String, call: UUID,
                                  words: NoteWords, choices: NoteChoices) throws -> String {
         guard choices.sections.contains(section) else { throw NoteWriteRefusal.sectionOff(section) }

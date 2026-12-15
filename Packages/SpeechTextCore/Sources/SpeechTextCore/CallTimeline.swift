@@ -141,16 +141,20 @@ public struct CallTimeline: Equatable, Sendable {
     /// recording has ended.
     ///
     /// The caller makes every write returned, in order, before it places the track's next
-    /// buffer. A write that throws ends the recording with what there is, since the counts here
-    /// are ahead of that file from then on: the caller stops both captures, calls `end` so that
-    /// a buffer still on its way places nothing, and writes neither the silence that returns
-    /// nor anything more to either track. Each file then holds its own track from the start to
-    /// its last whole sample, every sample in its place, and one may be shorter than the other,
-    /// as a crash leaves them: their lengths are the files' (`CallJournalReplay.samples`), not
-    /// `written`, and whatever reads the two as one recording takes the shorter for silent from
-    /// its end on. The journal's records are another file: the end, and the stop once the audio
-    /// is kept, are still written there, and a journal that cannot take them either is recovered
-    /// at launch as any with no stop is.
+    /// buffer. A write that throws ends the recording with what there is. The journal's writer
+    /// would take more, its file cut back to a whole sample; but the counts here are ahead of
+    /// that file from then on, and what was placed next would be written early. So the caller
+    /// stops both captures and calls `end`, after which a buffer still on its way places
+    /// nothing. What was already placed on the other track is still written, whole and in its
+    /// place, and nothing else is: neither the rest of what threw nor the silence `end` returns.
+    ///
+    /// Each file then holds its own track from the start to its last whole sample, every sample
+    /// in its place, and one may be shorter than the other, as a crash leaves them. Their
+    /// lengths are the files' (`CallJournalReplay.samples`), not `written`, and whoever makes
+    /// one recording of the two has to take the shorter for silent from its end on. The
+    /// journal's records are another file: the end, and the stop once the audio is kept, are
+    /// still written there, and a journal that cannot take them either is recovered at launch as
+    /// any with no stop is.
     public mutating func place(_ track: CallTrack, hostTime: TimeInterval, frameCount: Int, now: TimeInterval) -> [TimelineWrite] {
         guard frameCount > 0, endedAt == nil else { return [] }
         guard !hostTime.isNaN else {
