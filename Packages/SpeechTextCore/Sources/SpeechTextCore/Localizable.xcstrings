@@ -3589,6 +3589,23 @@
         }
       }
     },
+    "The newer Scribe. Text appears when you stop." : {
+      "comment" : "Settings › Speech to text and setup: a speech model's row, the line under its name; it wraps. Scribe is a model's name.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Scribe más nuevo. El texto aparece cuando paras."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новіший Scribe. Текст з'являється, коли ви зупиняєтеся."
+          }
+        }
+      }
+    },
     "The previous Luna. Costs about twice as much." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Luna is a model's name.",
       "localizations" : {
@@ -4008,6 +4025,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Працює, з деякими помилками."
+          }
+        }
+      }
+    },
+    "Writes \"Так\" said on its own in Latin letters." : {
+      "comment" : "Settings › Speech to text and setup: a measured weakness added after a speech model's line, shown only to someone who speaks Ukrainian; it wraps. Так is the Ukrainian word for yes and stays as it is.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe «Так» en letras latinas cuando se dice solo."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Окреме слово «Так» пише латиницею."
           }
         }
       }

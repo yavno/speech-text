@@ -2027,7 +2027,7 @@ final class AppState {
                 self.editRemoval = .notRemovable
             case .cut(let items, let text):
                 guard SelectionEdit.cutMatches(text, selection: selection.text, selectionConfirmed: confirmed) else {
-                    dlog("Edit", "cut \(text.count) chars that are not the selection (read \(selection.record == nil ? "with ⌘C" : "through AX")), read \(selection.text.count) — putting them back", level: .notice)
+                    dlog("Edit", "cut \(text.count) chars that are not the selection (read \(selection.record == nil ? "with ⌘C" : "through AX"), \(confirmed ? "confirmed" : "unconfirmed")), read \(selection.text.count) — putting them back", level: .notice)
                     PasteService.pasteItems(items)
                     self.abortEdit(icon: "text.badge.xmark", title: String(localized: "Couldn't confirm the selection"),
                                    detail: String(localized: "What was cut wasn't the text that was read, so it was put back. Nothing was edited."))

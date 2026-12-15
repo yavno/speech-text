@@ -72,7 +72,10 @@ The rules are in `CONTRIBUTING.md` and `AGENTS.md`. This is the order to apply t
     One session follows a pull request's comments: a second one answers the same comment
     again and pushes to the same branch.
 11. **Follow the review to its end.** Use your tool's way of being woken by pull request
-    activity if it has one, rather than polling.
+    activity if it has one, rather than polling. In T3 Code that is `watch_pull_request`:
+    set it on the pull request as soon as it exists, then end the turn, and on every
+    wake-up continue from this step. A subagent cannot watch, so a subagent that opens a
+    pull request puts its link in its report, and the parent thread sets the watch.
     - **After each push**, start the local reviewer: a fresh agent that knows the pull
       request, not your reasoning (in T3 Code, a new `delegate_task`, preferably on
       another provider's model, so the review is not your own thinking again). Its brief
