@@ -461,6 +461,11 @@ final class NoteLineTests: XCTestCase {
         let latest = NoteLine(time: Int(Int32.max), speaker: "A", text: "b")
         XCTAssertEqual(latest.markdown, "[596523:14:07] **A:** b")
         XCTAssertEqual(NoteLine.lines(inTranscript: Substring(latest.markdown)), [latest])
+        // A line given a later time is written with the latest, so that it reads back as a line.
+        for time in [Int(Int32.max) + 1, Int.max] {
+            XCTAssertEqual(NoteLine.transcript([NoteLine(time: time, speaker: "A", text: "b")]), latest.markdown)
+        }
+        XCTAssertEqual(NoteLine.transcript([NoteLine(time: .min, speaker: "A", text: "b")]), "[00:00:00] **A:** b")
     }
 
     /// The transcript names people plainly; only the front matter links them, and only in
@@ -511,6 +516,24 @@ final class NoteLineTests: XCTestCase {
         }
         let lines = NoteLine.lines(odd, names: [:], choices: NoteChoices(style: .plain), words: NoteExample.english)
         XCTAssertEqual(Set(lines.map(\.time)), [0, Int(Int32.max)])
+    }
+
+    /// A start that is no number counts as zero where lines are put in order too, so the same
+    /// lines have one order whatever order they came in.
+    func testLinesHaveOneOrderWhateverTheirStarts() {
+        let plain = NoteChoices(style: .plain)
+        for odd in [TimeInterval.nan, .infinity, -.infinity] {
+            let lines = [2, odd, 1].enumerated().map { index, start in
+                CallLine(track: .call, speaker: index + 1, start: start, end: start, text: "\(index)")
+            }
+            for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                let shuffled = order.map { lines[$0] }
+                XCTAssertEqual(NoteLine.lines(shuffled, names: [:], choices: plain, words: NoteExample.english).map(\.time), [0, 1, 2],
+                               "\(odd) \(order)")
+                XCTAssertEqual(NoteName.participants(shuffled, names: [:], choices: plain, words: NoteExample.english),
+                               ["Speaker 2", "Speaker 3", "Speaker 1"], "\(odd) \(order)")
+            }
+        }
     }
 
     func testATranslationIsWrittenOnlyWhenChosen() {
