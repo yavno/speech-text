@@ -201,6 +201,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isSnapshotRun = false
         #endif
 
+        // Nothing of the Notetaker exists with its switch off.
+        if !isSnapshotRun, let notetaker = NotetakerController.ifSwitchedOn() {
+            appState.notetaker = notetaker
+            rebuildMenu()
+            notetaker.recover()
+        }
+
         if setupGate == .show {
             // Setup asks for the microphone and Accessibility itself, on a screen that
             // says what they are for — not in two unexplained alerts at launch.
@@ -391,6 +398,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dlog("Setup", "skipped from Home")
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        appState.notetaker?.shouldTerminate() ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // A copy on the disk image that moved itself never opened History.
         guard !AppInstaller.isLeaving else { return }
@@ -450,6 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static let recordingItemTag = 1
     private static let aiItemTag = 2
+    private static let notesItemTag = 3
 
     /// The two recording items say what a click does now. Retitled each time the menu
     /// opens, too: the phase moves on by itself (a rewrite finishing), and a menu built
@@ -477,8 +489,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.item(withTag: Self.aiItemTag).map { aiShortcut.apply(to: $0, title: aiTitle) }
     }
 
+    /// The notetaker's one item, there only with its switch on. What it does is set with what it
+    /// says, so that a click on Stop Taking Notes after the recording ended by itself (a full
+    /// disk) does not start another.
+    private func updateNotesItem(in menu: NSMenu) {
+        guard let notetaker = appState.notetaker?.notetaker, let item = menu.item(withTag: Self.notesItemTag) else { return }
+        if notetaker.isRecording {
+            item.title = String(localized: "Stop Taking Notes")
+            item.action = #selector(stopTakingNotes)
+            let recorded = Duration.seconds(notetaker.call?.recorded ?? 0)
+            item.badge = NSMenuItemBadge(string: recorded.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2))))
+        } else {
+            item.title = String(localized: "Take Notes")
+            item.action = #selector(takeNotes)
+            item.badge = nil
+        }
+    }
+
+    /// Counts the recording's time on while the menu is open.
+    private var notesTimer: Timer?
+
+    @objc private func takeNotes() {
+        Task {
+            do {
+                try await appState.notetaker?.start()
+            } catch CallStartError.nothingToRecord {
+                appState.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record yet"),
+                                    detail: String(localized: "This version of SpeechText can't hear a call."), tint: .orange, duration: 8)
+            } catch {
+                let detail = switch (error as? CallStartError, CallTrouble(writing: error)) {
+                case (.recording?, _): String(localized: "A call is being recorded already.")
+                case (_, .diskFull): String(localized: "This Mac's disk is full.")
+                default: String(localized: "SpeechText couldn't make the recording's files on this Mac.")
+                }
+                appState.showStatus(icon: "exclamationmark.triangle.fill", title: String(localized: "Couldn't start taking notes"),
+                                    detail: detail, tint: .orange, duration: 8)
+            }
+        }
+    }
+
+    @objc private func stopTakingNotes() {
+        Task { await appState.notetaker?.stop() }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         updateRecordingItemTitles(in: menu)
+        updateNotesItem(in: menu)
     }
 
     /// Whether the status menu is open, so the pause and resume below stay paired even
@@ -493,11 +549,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !isMenuOpen else { return }
         isMenuOpen = true
         appState.hotkeyManager.pause()
+        if appState.notetaker?.notetaker.isRecording == true {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let menu = self.statusItem.menu else { return }
+                    self.updateNotesItem(in: menu)
+                }
+            }
+            // An open menu runs the loop in a mode of its own, which a scheduled timer is not in.
+            RunLoop.main.add(timer, forMode: .common)
+            notesTimer = timer
+        }
     }
 
     func menuDidClose(_ menu: NSMenu) {
         guard isMenuOpen else { return }
         isMenuOpen = false
+        notesTimer?.invalidate()
+        notesTimer = nil
         appState.hotkeyManager.resume()
     }
 
@@ -534,6 +603,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         StoredShortcut.recordWindow.apply(to: recordItem, title: String(localized: "Record Window"))
         recordItem.target = self
         menu.addItem(recordItem)
+
+        if appState.notetaker != nil {
+            menu.addItem(.separator())
+            let notesItem = NSMenuItem()
+            notesItem.target = self
+            notesItem.tag = Self.notesItemTag
+            menu.addItem(notesItem)
+            updateNotesItem(in: menu)
+        }
 
         menu.addItem(.separator())
 
@@ -844,6 +922,9 @@ final class AppState {
     /// True while the LLM is rewriting the transcription — keeps the overlay spinning.
     private(set) var isRefining = false
 
+    /// The Notetaker; nil unless its hidden switch is on.
+    @ObservationIgnored var notetaker: NotetakerController?
+
     private var restartPending = false
 
     /// Restarts for a change only a launch can apply, once nothing is lost by it. What is
@@ -872,11 +953,19 @@ final class AppState {
     /// Whether a restart would cost the user words: a dictation or its rewrite under way,
     /// an edit whose selection is cut and not yet put back, or the Record Window open,
     /// whose text and own rewrite live only in the window, or closed with its recording
-    /// still on its way to History.
+    /// still on its way to History. Or a call being recorded, whose rest would be lost: a quit
+    /// and Sparkle's own window ask about that one instead (`NotetakerController`).
     var isHoldingWords: Bool {
         speechEngine.phase != .idle || speechEngine.isTranscribing || isRefining || isEditMode
             || editDeliveriesWaiting > 0 || directRecordingPanel != nil
             || releasedRecordWindowEngines.contains { $0.phase != .idle || $0.isTranscribing }
+            || notetaker?.notetaker.isRecording == true
+    }
+
+    /// What ends `isHoldingWords`: the tooltip of a button that waits for it. Empty when none does.
+    var holdingWordsHelp: Text {
+        if notetaker?.notetaker.isRecording == true { return Text("Stop taking notes first.") }
+        return isHoldingWords ? Text("Finish the dictation and close the Record Window first.") : Text(verbatim: "")
     }
     private var refinementTask: Task<Void, Never>?
     /// The task parked in `waitForTranscription()`. Cancelling the inline flow cancels

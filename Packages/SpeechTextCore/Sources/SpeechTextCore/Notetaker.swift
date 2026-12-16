@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import Observation
 
 // MARK: - The calls, one at a time
 
@@ -31,8 +32,9 @@ public struct WaitingNote: Equatable, Sendable {
 /// encoder and the clock are handed to it once; the captures and the notes folder with each call.
 ///
 /// On the main actor, so that a menu and a quit can ask `isRecording` and have the answer at
-/// once; everything that touches the disk runs off it.
-@MainActor
+/// once; everything that touches the disk runs off it. Observable, for a button that waits while a
+/// call is recorded.
+@MainActor @Observable
 public final class Notetaker {
     /// The call under way, and until its note is written, the one that has just ended.
     public private(set) var call: CallSession?
@@ -40,13 +42,17 @@ public final class Notetaker {
     private let support: URL
     private let encoder: CallAudioEncoder
     private let clock: CallClock
-    private var isStarting = false
+    /// The start under way, if any.
+    private var opening: Opening?
+    private var isStarting: Bool { opening != nil }
+    /// Whoever waits for a start under way to have its call, or to fail (`started`).
+    @ObservationIgnored private var starts: [CheckedContinuation<Void, Never>] = []
     /// Calls whose files are being worked on: a recovery started meanwhile leaves them out.
-    private var busy: Set<UUID> = []
+    @ObservationIgnored private var busy: Set<UUID> = []
 
     // A test's ways in: to a disk that fills up, and to the disk between two steps of a stop.
-    var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
-    var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
+    @ObservationIgnored var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
+    @ObservationIgnored var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
 
     /// `support` is the notetaker's own folder under Application Support.
     public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system) {
@@ -65,14 +71,19 @@ public final class Notetaker {
     public func start(app: String, title: String? = nil, folder: URL?, choices: NoteChoices,
                       microphone: CallAudioSource, call source: CallAudioSource) async throws -> CallSession {
         guard !isRecording else { throw CallStartError.recording }
-        isStarting = true
-        defer { isStarting = false }
+        let opening = Opening()
+        self.opening = opening
+        defer {
+            self.opening = nil
+            for waiter in starts { waiter.resume() }
+            starts = []
+        }
         let id = UUID(), keeping = keeping(choices)
         busy.insert(id)
         let session: CallSession
         do {
             session = try await Self.open(id: id, app: app, title: title, folder: folder, keeping: keeping, clock: clock,
-                                          microphone: microphone, call: source, write: journalWrite)
+                                          microphone: microphone, call: source, write: journalWrite, opening: opening)
         } catch {
             busy.remove(id)
             throw error
@@ -89,9 +100,41 @@ public final class Notetaker {
         return session
     }
 
+    /// Returns once no start is under way.
+    private func started() async {
+        guard isStarting else { return }
+        await withCheckedContinuation { starts.append($0) }
+    }
+
+    /// Ends the call being recorded, one that is only starting included, and returns once its
+    /// journal is closed and flushed, or at once when none is recorded. The stop waits for the
+    /// captures and the disk, so it is made on a thread that may wait: not this one, which draws
+    /// the menu, and none of Swift's own.
+    public func stop() async {
+        await started()
+        guard let call else { return }
+        await withCheckedContinuation { waiter in
+            DispatchQueue.global(qos: .userInitiated).async {
+                call.stop()
+                waiter.resume()
+            }
+        }
+    }
+
+    /// Ends the call being recorded before it returns, on the thread that asks: for the Mac about
+    /// to sleep, which waits for that and for nothing handed on. A call that is only starting is
+    /// waited for, off this thread as its start is, and ended. `limit` is for a start that hangs
+    /// on its device: past it this returns, and the start ends the call itself once it can. The
+    /// system gives whoever it tells of the sleep 30 s (IORegisterForSystemPower, IOPMLib.h).
+    public func stopBeforeSleep(limit: TimeInterval = 10) {
+        (opening.map { $0.end(within: limit) } ?? call)?.stop()
+    }
+
     private nonisolated static func open(id: UUID, app: String, title: String?, folder: URL?, keeping: CallKeeping, clock: CallClock,
                                          microphone: CallAudioSource, call: CallAudioSource,
-                                         write: @escaping CallJournalWriter.Write) async throws -> CallSession {
+                                         write: @escaping CallJournalWriter.Write, opening: Opening) async throws -> CallSession {
+        var opened: CallSession?
+        defer { opening.isOver(opened) }
         let started = NoteDate(clock.date(), in: clock.timeZone())
         let places = NotePlaces(started: started, app: app, title: title, choices: keeping.choices) { path in
             folder.map { keeping.exists($0.appendingPathComponent(path)) } ?? false
@@ -110,6 +153,7 @@ public final class Notetaker {
         do {
             let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping)
             try session.begin()
+            opened = session
             return session
         } catch {
             // Nothing was recorded into it.
@@ -127,11 +171,20 @@ public final class Notetaker {
     /// Goes through the journals on the disk, at launch and whenever a call is still owed its
     /// file: each is saved as far as it goes and returned with what became of it. Made twice,
     /// the second time changes nothing.
+    ///
+    /// No journal is begun on while a call is recorded: it waits for that call's end. A call
+    /// started while one is being saved waits for nothing, and the two go on side by side.
     public func recover(choices: NoteChoices) async -> [CallOutcome] {
         let keeping = keeping(choices)
         var found: [CallOutcome] = []
-        for id in await Self.ids(in: keeping.journals) where !busy.contains(id) {
-            busy.insert(id)
+        // Those worked on now are left out of the list: one that is done by the time its turn
+        // comes has no journal any more.
+        for id in await Self.ids(in: keeping.journals).filter({ !busy.contains($0) }) {
+            while isRecording {
+                await started()
+                await call?.waitUntilEnded()
+            }
+            guard busy.insert(id).inserted else { continue }
             let outcome = await keeping.settle(keeping.journal(id), id: id, recovering: true)
             busy.remove(id)
             if let outcome { found.append(outcome) }
@@ -183,5 +236,35 @@ public final class Notetaker {
     /// The calls with a folder in `directory`. Anything else in there is not the app's.
     private nonisolated static func ids(in directory: URL) async -> [UUID] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted().compactMap { UUID(uuidString: $0) }
+    }
+}
+
+/// A start under way, for a Mac that goes to sleep in the middle of it: the one thing the thread
+/// that starts the call and the main thread both hold.
+private final class Opening: @unchecked Sendable {
+    /// Guards everything here.
+    private let lock = NSCondition()
+    private var session: CallSession?
+    private var isOver = false
+    private var endsAtOnce = false
+
+    /// The start's own thread says it is over, with its call or, when it failed, without.
+    func isOver(_ session: CallSession?) {
+        lock.lock()
+        (self.session, isOver) = (session, true)
+        let endsAtOnce = endsAtOnce
+        lock.broadcast()
+        lock.unlock()
+        if endsAtOnce { session?.stop() }
+    }
+
+    /// The call to end, waited for until `limit` is over; nil when there is none by then.
+    func end(within limit: TimeInterval) -> CallSession? {
+        lock.lock()
+        defer { lock.unlock() }
+        let until = Date(timeIntervalSinceNow: limit)
+        while !isOver, lock.wait(until: until) {}
+        endsAtOnce = !isOver
+        return session
     }
 }

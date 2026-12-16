@@ -169,6 +169,12 @@ public enum SettingsKeys {
     /// Machine-local.
     public static let modelNoticesShown = "modelNoticesShown"
 
+    /// The Notetaker, half built: no screen shows this switch, and with it off none of the
+    /// Notetaker runs (docs/decisions.md › Notetaker). Read once, at launch. Not in `portable`,
+    /// so that an app under a new identifier starts without it, and because any key in there
+    /// tells a first launch that the app was used before (`OnboardingGate`).
+    public static let notetaker = "notetaker"
+
     // Debug
     /// Whether inline dictations are written to `Traces/` for `DictationReplay`. Machine-
     /// local, like the traces themselves, so not in `portable`.

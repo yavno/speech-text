@@ -1428,7 +1428,7 @@ private struct UpdateInstallRow: View {
                 Button("Install and Relaunch") { updates.installReadyUpdate() }
                     .buttonStyle(SetupButtonStyle(kind: .primary, height: 28))
                     .disabled(holdingWords)
-                    .help(holdingWords ? Text("Finish the dictation and close the Record Window first.") : Text(verbatim: ""))
+                    .help(AppState.current?.holdingWordsHelp ?? Text(verbatim: ""))
             }
             SettingsDivider()
         case .installing:
@@ -1463,7 +1463,7 @@ private struct AppLanguageRow: View {
                     Button("Restart") { AppState.current?.restartWhenSettled() }
                         .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
                         .disabled(holdingWords)
-                        .help(holdingWords ? Text("Finish the dictation and close the Record Window first.") : Text(verbatim: ""))
+                        .help(AppState.current?.holdingWordsHelp ?? Text(verbatim: ""))
                 }
                 Picker("App language", selection: $choice) {
                     Text("System language").tag("")

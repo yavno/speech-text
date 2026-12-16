@@ -51,21 +51,20 @@ struct CallKeeping: Sendable {
     }
     var reached: @Sendable (Step) -> Void = { _ in }
 
-    /// How much shorter than the recording, in samples, the kept file may read back: 0.2 s. What
-    /// it lacks is gone for good once the journal's audio is, so this is to be as small as a
-    /// whole file allows. A starting point, as is `mayBeLonger`: the encoder's own slice measures
-    /// what its files read back as and replaces both.
-    static let mayBeShorter = CallJournal.sampleRate / 5
+    /// How loud, of 32,768, a channel with no sound of its own may read back: 27, -62 dB. Stereo
+    /// AAC codes the two channels together, so a loud one leaves a little of itself in one that
+    /// was handed nothing but zeros: 14 at the most, from clicks at half of full scale, over
+    /// clicks, tones, noise, bursts, square waves, an offset and generated speech at every level
+    /// (64 kbit/s, macOS 27.0.1, 2026-12-15). Were only zeros taken for silence, a call's track
+    /// lost beside a loud microphone would pass for one that was heard.
+    static let leak: Int16 = 27
 
-    /// How much longer it may read back: 0.2 s. An AAC encoder adds up to 2,112 samples before
-    /// the sound and fills its last packet of 1,024, and a decoder that does not take them off
-    /// reports up to 3,135 more. It costs nothing but silence at the end.
-    static let mayBeLonger = CallJournal.sampleRate / 5
-
-    /// How loud, of 32,768, a track has to be somewhere before a channel that reads back as
-    /// nothing but zeros is refused for it: 1%, -40 dB. A track of fainter noise than that may
-    /// well be encoded as silence. A starting point.
-    static let audible: Int16 = 328
+    /// How loud, of 32,768, a track has to be somewhere before a channel that reads back with no
+    /// sound is refused for it: 104, -50 dB. What AAC takes away altogether is a click of one
+    /// sample: the loudest that came back as nothing was 44, and one of 104 came back as 53 or
+    /// more at each of 300 places, beside silence, noise and a tone. Anything longer than a click
+    /// keeps its level down to 2 (the same run as `leak`).
+    static let audible: Int16 = 104
 
     // MARK: Folders
 
@@ -221,11 +220,10 @@ struct CallKeeping: Sendable {
             dlog("Notetaker", "the encoder failed: \(logged(error))", level: .error)
             throw Failed(trouble: CallTrouble.isDiskFull(error as NSError) ? .diskFull : .encoderFailed)
         }
-        let length = (tracks.samples - Self.mayBeShorter)...(tracks.samples + Self.mayBeLonger)
         let lost = file.silent.filter { isAudible($0 == .microphone ? tracks.microphone : tracks.call) }
-        guard file.channels == 2, file.samples > 0, length.contains(file.samples), lost.isEmpty else {
+        guard file.channels == 2, file.isWhole(tracks.samples), lost.isEmpty else {
             try? FileManager.default.removeItem(at: made)
-            dlog("Notetaker", "the encoded file is not the recording: \(file.channels) channels, \(file.samples) samples of \(tracks.samples), \(lost.count) silent", level: .error)
+            dlog("Notetaker", "the encoded file is not the recording: \(file.channels) channels, \(file.samples) samples, \(file.recorded.valid) recorded, of \(tracks.samples), \(lost.count) silent", level: .error)
             throw Failed(trouble: .wrongFile)
         }
         try flush([made])
