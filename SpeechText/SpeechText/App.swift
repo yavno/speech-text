@@ -202,11 +202,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
 
         // Nothing of the Notetaker exists with its switch off.
-        if !isSnapshotRun, let notetaker = NotetakerController.ifSwitchedOn() {
+        if let notetaker = NotetakerController.ifSwitchedOn() {
             appState.notetaker = notetaker
             notetaker.recordingChanged = { [weak self] in self?.updateIcon() }
             rebuildMenu()
-            notetaker.recover()
+            // A snapshot run draws its page and its strips, and saves nothing.
+            if !isSnapshotRun { notetaker.recover() }
         }
 
         if setupGate == .show {
@@ -3007,7 +3008,7 @@ struct ObservedOverlay: View {
 #if DEBUG
 /// `-SPTSnapshots <folder>`: an end-to-end build (its own preferences and data, see
 /// `E2EMode`) opens each window the user reads — Setup's steps, the main window's pages,
-/// Settings' categories, the Record Window — draws each into `<folder>/<name>.png`, and
+/// Settings' categories, the notetaker's strip, the Record Window — draws each into `<folder>/<name>.png`, and
 /// quits. `scripts/window-snapshots.sh` runs it once per language, so the localized
 /// windows can be looked over side by side (docs/specs/2026-11-04-localization.md ›
 /// Stages, *test*). Drawn with `cacheDisplay`, which needs no Screen Recording grant;
@@ -3022,12 +3023,29 @@ enum WindowSnapshots {
     /// Every window a run draws, by the name of its picture, in the order drawn.
     static let names: [String] =
         (OnboardingStep.named + [.done]).map(setupName) + MainPage.rail.map(mainName)
-        + SettingsCategory.allCases.map(settingsName) + [recordWindowName]
+        + SettingsCategory.shown.map(settingsName) + strips.map(\.name) + [recordWindowName]
 
     nonisolated static func setupName(_ step: OnboardingStep) -> String { "setup-\(step.rawValue)" }
     nonisolated static func mainName(_ page: MainPage) -> String { "main-\(page.rawValue)" }
     nonisolated static func settingsName(_ category: SettingsCategory) -> String { "settings-\(category.rawValue)" }
     static let recordWindowName = "record-window"
+
+    /// The notetaker's strip in each of its states and in both skins, `strip-recording-techno`;
+    /// none with its switch off. What each shows is made up, so no call is recorded for it.
+    static var strips: [(name: String, skin: AppSkin, strip: NotetakerStrip)] {
+        guard AppState.current?.notetaker != nil else { return [] }
+        let note = URL(fileURLWithPath: "/")
+        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked) -> NotetakerStrip {
+            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note))
+        }
+        let states: [(String, NotetakerStrip)] = [
+            ("consent", .consent), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("saved", banner(.saved)), ("folder", banner(.asksForFolder)), ("kept-here", banner(.keptHere(folderIsThere: false))),
+            ("waits", banner(.waitsToMove)),
+            ("slept", banner(.saved, .sleep)), ("unsaved", banner(.unsaved(.diskFull), .trouble(.diskFull))),
+        ]
+        return AppSkin.allCases.flatMap { skin in states.map { ("strip-\($0.0)-\(skin.rawValue)", skin, $0.1) } }
+    }
 
     /// Read from the launch arguments, as `-SPTSnapshots` is: through `UserDefaults` the
     /// argument domain would parse the value as an old-style property list.
@@ -3076,9 +3094,9 @@ enum WindowSnapshots {
     /// (`screencapture -l`, that one window and nothing else on screen). Drawn here only
     /// when no script answers: `cacheDisplay` needs no Screen Recording grant, but it
     /// leaves the main window's clipped, shadowed page blank.
-    static func capture(_ window: NSWindow?, _ name: String, into folder: URL) async {
+    static func capture(_ window: NSWindow?, _ name: String, into folder: URL, settling: Duration = .seconds(2)) async {
         // Long enough for a window's entrance animations to settle.
-        try? await Task.sleep(for: .seconds(2))
+        try? await Task.sleep(for: settling)
         guard let window, window.contentView != nil else {
             dlog("Snapshots", "\(name): no window", level: .error)
             // The script reports the run as incomplete.
@@ -3174,12 +3192,24 @@ extension AppDelegate {
             await WindowSnapshots.capture(mainWindow, WindowSnapshots.mainName(page), into: folder)
         }
 
-        for category in SettingsCategory.allCases where selection.includes(WindowSnapshots.settingsName(category)) {
+        for category in SettingsCategory.shown where selection.includes(WindowSnapshots.settingsName(category)) {
             showSettings(category: category)
             await WindowSnapshots.capture(settingsWindow, WindowSnapshots.settingsName(category), into: folder)
         }
         settingsWindow?.close()
         mainWindow?.close()
+
+        // The skin is written into this run's own settings, which the script deletes after it.
+        let skin = UserDefaults.standard.string(forKey: SettingsKeys.appSkin)
+        for strip in WindowSnapshots.strips where selection.includes(strip.name) {
+            UserDefaults.standard.set(strip.skin.rawValue, forKey: SettingsKeys.appSkin)
+            let panel = NotetakerStripPanel()
+            panel.show(strip.strip, press: { _ in }, answer: { _ in })
+            // It has no entrance, and there are twenty of them in a run that is given 180 s.
+            await WindowSnapshots.capture(panel, strip.name, into: folder, settling: .milliseconds(500))
+            panel.close()
+        }
+        UserDefaults.standard.set(skin, forKey: SettingsKeys.appSkin)
 
         guard selection.includes(WindowSnapshots.recordWindowName) else { return }
         // Opened on text, as from History's "Open in Record Window": a Record Window opened
