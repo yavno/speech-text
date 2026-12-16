@@ -119,11 +119,12 @@ final class CallBannerTests: XCTestCase {
     private let folder = URL(fileURLWithPath: "/Notes"), note = URL(fileURLWithPath: "/Notes/a.md")
 
     private func ended(_ state: CallOutcome.State = .final, _ ending: CallEnding = .asked, trouble: CallTrouble? = nil, waits: Bool = false, note: Bool = true,
-                       callFolder: Bool = true, folder: Bool = true, isThere: Bool = true,
+                       callFolder: Bool = true, folder: Bool = true, isThere: Bool = true, wasLate: Bool = false,
                        isMoving: Bool = false) -> CallBanner {
         CallBanner(callName: "Zoom", ending: ending,
                    outcome: CallOutcome(id: UUID(), state: state, note: note ? self.note : nil, waits: waits, trouble: trouble),
-                   callFolder: callFolder ? self.folder : nil, folder: folder ? self.folder : nil, folderIsThere: isThere, isMoving: isMoving)
+                   callFolder: callFolder ? self.folder : nil, folder: folder ? self.folder : nil, folderIsThere: isThere,
+                   folderWasLate: wasLate, isMoving: isMoving)
     }
 
     private func assertSays(_ banner: CallBanner, _ title: String, time: String? = nil, _ detail: String?, _ buttons: [CallBanner.Button],
@@ -168,6 +169,26 @@ final class CallBannerTests: XCTestCase {
         assertSays(ended(waits: true, isThere: false), "Notes saved on this Mac · Zoom", away, [.open, .close])
         assertSays(ended(waits: true), "Notes saved on this Mac · Zoom", refused, [.open, .close])
         assertSays(ended(waits: true, callFolder: false), "Notes saved on this Mac · Zoom", refused, [.open, .close])
+    }
+
+    /// A folder that did not answer as the call began refused nothing: nothing was written to it.
+    /// Still away at the end, it is away like any other; a call that had its folder says what
+    /// became of the write, late or not.
+    func testAFolderThatWasLateIsNotSaidToHaveRefused() {
+        let late = "Your notes folder wasn't available when the call began. You can move them there in Settings › Notetaker."
+        assertSays(ended(waits: true, wasLate: true), "Notes saved on this Mac · Zoom", late, [.open, .close])
+        XCTAssertEqual(ended(waits: true, isThere: false, wasLate: true).state, .keptHere(folderIsThere: false))
+        XCTAssertEqual(ended(waits: true).state, .keptHere(folderIsThere: true))
+        XCTAssertEqual(ended(wasLate: true).state, .saved)
+        // Moved from Settings, its line says so; tried and refused, it says that.
+        let (id, other) = (UUID(), UUID())
+        var banners = CallBanners()
+        banners.show(ended(waits: true, wasLate: true), for: id)
+        banners.moved([other: note], folderIsThere: true)
+        XCTAssertEqual(banners.shown?.state, .keptHere(folderIsThere: true))
+        banners.show(ended(waits: true, wasLate: true), for: id)
+        banners.moved([id: note], folderIsThere: true)
+        XCTAssertEqual(banners.shown?.state, .saved)
     }
 
     /// A note that goes into the folder after another's says where it is meanwhile; one that waits

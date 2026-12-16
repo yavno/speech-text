@@ -3041,7 +3041,7 @@ enum WindowSnapshots {
         let states: [(String, NotetakerStrip)] = [
             ("consent", .consent), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
             ("saved", banner(.saved)), ("folder", banner(.asksForFolder)), ("kept-here", banner(.keptHere(folderIsThere: false))),
-            ("waits", banner(.waitsToMove)),
+            ("late", banner(.folderWasLate)), ("waits", banner(.waitsToMove)),
             ("slept", banner(.saved, .sleep)), ("unsaved", banner(.unsaved(.diskFull), .trouble(.diskFull))),
         ]
         return AppSkin.allCases.flatMap { skin in states.map { ("strip-\($0.0)-\(skin.rawValue)", skin, $0.1) } }

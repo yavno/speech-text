@@ -4663,6 +4663,9 @@
     },
     "Your notes folder isn't available. When it's back, move them there in Settings › Notetaker." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the drive or cloud folder is not there. 'Them' is the notes. Settings › Notetaker is a page of the app's Settings."
+    },
+    "Your notes folder wasn't available when the call began. You can move them there in Settings › Notetaker." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the drive or cloud folder did not answer when the call began and is there now, so nothing was written to it. 'Them' is the notes. Settings › Notetaker is a page of the app's Settings."
     }
   },
   "version" : "1.0"

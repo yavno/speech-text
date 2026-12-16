@@ -2539,6 +2539,7 @@ final class CallWaitingNoteTests: XCTestCase {
         mac.session = try await mac.notetaker.start(app: "Zoom", settings: { settings }, consents: { true }, microphone: mac.microphone, call: mac.call)
         XCTAssertNil(mac.session.start.folder)
         XCTAssertEqual(mac.session.chosenFolder?.path, mac.folder.path)
+        XCTAssertTrue(mac.session.beganWithoutItsFolder)
         mac.play(2)
         let outcome = await mac.stop()
         XCTAssertEqual(outcome.state, .final)

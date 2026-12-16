@@ -26,6 +26,9 @@ public struct CallBanner: Equatable, Sendable {
         /// On this Mac because the notes folder did not take the note: it is not there, or it is
         /// and refused.
         case keptHere(folderIsThere: Bool)
+        /// On this Mac because the notes folder did not answer as the call began, and it is
+        /// there now: nothing was written to it, so it refused nothing.
+        case folderWasLate
         /// On this Mac while another note is being moved, and into the folder after it.
         case waitsToMove
         /// Still owed by its journal (`CallOutcome.State.unsaved`).
@@ -69,15 +72,18 @@ public struct CallBanner: Equatable, Sendable {
     /// `folder` the one chosen now: a call started without one asks where its note should go
     /// only while there still is none. `isMoving` is another note's move under way, which this
     /// one's waits for and its line does not.
+    /// `folderWasLate` is a call that began without the folder chosen for it
+    /// (`CallSession.beganWithoutItsFolder`).
     public init(callName: String, ending: CallEnding, outcome: CallOutcome, callFolder: URL?, folder: URL?, folderIsThere: Bool,
-                isMoving: Bool = false) {
+                folderWasLate: Bool = false, isMoving: Bool = false) {
         let state: State = switch outcome.state {
         case .unsaved(let trouble): .unsaved(trouble)
         // Nothing the app reads is left of it, which after a stop is a disk that lost the journal.
         case .leftAlone: .unsaved(.writeFailed)
         case _ where isMoving && outcome.goes(into: folder, chosenAtStart: callFolder): .waitsToMove
         case .final, .live:
-            !outcome.waits ? .saved : callFolder == nil && folder == nil ? .asksForFolder : .keptHere(folderIsThere: folderIsThere)
+            !outcome.waits ? .saved : callFolder == nil && folder == nil ? .asksForFolder
+                : folderWasLate && folderIsThere ? .folderWasLate : .keptHere(folderIsThere: folderIsThere)
         }
         var lateTrouble = outcome.trouble
         if case .trouble = ending { lateTrouble = nil }
@@ -96,7 +102,7 @@ public struct CallBanner: Equatable, Sendable {
         case .saving: []
         case .saved: goesByItself ? open : open + [.close]
         case .asksForFolder: [.chooseFolder, .close]
-        case .keptHere, .waitsToMove: open + [.close]
+        case .keptHere, .folderWasLate, .waitsToMove: open + [.close]
         case .unsaved: [.tryAgain, .close]
         }
     }
@@ -110,7 +116,7 @@ public struct CallBanner: Equatable, Sendable {
         case .saving: localized("Saving notes…")
         case .saved: localized("Notes saved · \(callName)")
         case .asksForFolder: localized("Where should these notes go?")
-        case .keptHere, .waitsToMove: localized("Notes saved on this Mac · \(callName)")
+        case .keptHere, .folderWasLate, .waitsToMove: localized("Notes saved on this Mac · \(callName)")
         case .unsaved: localized("Notes not saved yet · \(callName)")
         }
     }
@@ -150,6 +156,8 @@ public struct CallBanner: Equatable, Sendable {
             sentences.append(localized("Your notes folder isn't available. When it's back, move them there in Settings › Notetaker."))
         case .keptHere(folderIsThere: true):
             sentences.append(localized("SpeechText couldn't write to your notes folder. You can move them there in Settings › Notetaker."))
+        case .folderWasLate:
+            sentences.append(localized("Your notes folder wasn't available when the call began. You can move them there in Settings › Notetaker."))
         case .waitsToMove:
             sentences.append(localized("They go into your notes folder once the notes before them have been moved."))
         case .unsaved(let trouble):
@@ -261,7 +269,7 @@ public struct CallBanners: Equatable, Sendable {
     public mutating func moved(_ moved: [UUID: URL], folderIsThere: Bool) {
         let waiting = ended.filter { entry in
             switch entry.banner.state {
-            case .asksForFolder, .keptHere: true
+            case .asksForFolder, .keptHere, .folderWasLate: true
             // Its own move is still ahead of it.
             case .waitsToMove: moved[entry.id] != nil
             default: false

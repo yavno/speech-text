@@ -43,6 +43,10 @@ public final class CallSession: @unchecked Sendable {
     /// The notes folder that was chosen when the call began. `start.folder` is nil where this is
     /// not when the folder did not answer in time: the call then goes on as with one away.
     public let chosenFolder: URL?
+    /// Whether the call began without the folder chosen for it. Its note waits as with a folder
+    /// that is away, but nothing was written to that folder, so nothing is said to have failed
+    /// there.
+    public var beganWithoutItsFolder: Bool { start.folder == nil && chosenFolder != nil }
 
     private let sources: [(track: CallTrack, source: CallAudioSource)]
     private let clock: CallClock

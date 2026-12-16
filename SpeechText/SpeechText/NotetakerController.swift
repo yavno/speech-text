@@ -125,7 +125,8 @@ final class NotetakerController {
         // Its own move is no wait to speak of; somebody else's may be, and the line does not wait.
         let says = { (outcome: CallOutcome, isMoving: Bool) in
             CallBanner(callName: Self.callName(call), ending: call.ending ?? .asked, outcome: outcome, callFolder: call.chosenFolder,
-                       folder: Self.settings.folder, folderIsThere: self.folderStatus?.isThere == true, isMoving: isMoving)
+                       folder: Self.settings.folder, folderIsThere: self.folderStatus?.isThere == true,
+                       folderWasLate: call.beganWithoutItsFolder, isMoving: isMoving)
         }
         let first = says(outcome, notetaker.isMoving)
         let isEarly = first.state == .waitsToMove

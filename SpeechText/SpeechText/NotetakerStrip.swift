@@ -182,7 +182,7 @@ struct NotetakerStripView: View {
             .environment(\.colorScheme, skin == .techno ? .dark : colorScheme)
         case .saved: symbol("checkmark", ink)
         case .asksForFolder, .waitsToMove: symbol("folder", ink)
-        case .keptHere, .unsaved: symbol("exclamationmark.triangle.fill", .orange)
+        case .keptHere, .folderWasLate, .unsaved: symbol("exclamationmark.triangle.fill", .orange)
         }
     }
 
