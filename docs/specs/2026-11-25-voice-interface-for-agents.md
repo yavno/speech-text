@@ -251,7 +251,7 @@ Decided: the Notetaker through its stage 2, then A0 and A1, then the rest of bot
 
 The Notetaker's stage 1 writes the whole shape of a note, with empty sections, so A5 and A6 are built against it; `get_call` returns empty sections until the Notetaker's stage 5. What A4 and A6 do in a call is shown to a user only when the Notetaker's switch comes off, after its stage 5; until then `current_transcript` returns nothing and `offer_notes` says the Notetaker is off.
 
-A1 needs nothing from the Notetaker beyond the order. Like the Notetaker it is built in slices merged to `main` behind a switch no screen shows: first the client and its tests, then the shortcut and the recording, then the window. Each slice is a pull request in the project's usual way (the Notetaker's decision 7).
+A1 needs nothing from the Notetaker beyond the order. Like the Notetaker it is built in slices behind a switch no screen shows: first the client and its tests, then the shortcut and the recording, then the window. Each slice is a pull request in the project's usual way (the Notetaker's decision 7), and like the Notetaker's it is merged to `main` once the owner has run a build that holds it (the Notetaker's decision 13).
 
 ## Tried on an installed assistant
 
