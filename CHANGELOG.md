@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Scribe v3, ElevenLabs' newer speech model**, beside Scribe v2 under ElevenLabs in Settings › Models. It costs the same, $0.20 an hour plus $0.05 an hour for your Dictionary's words, and like Scribe v2 its text appears when you stop. Nothing you picked changes, and Scribe v2 stays the one marked Recommended. In our tests the two were about equally accurate, with Scribe v3 slightly slower. If Ukrainian is one of the languages you speak, its row warns that it writes "Так" said on its own in Latin letters.
+
 ### Changed
 
 - **Usage and Home estimate at the prices vendors listed on 2 December 2026**, and say that date. AI Rewrite on Groq's GPT-OSS 120B and GPT-OSS 20B is now estimated at about twice what it was before, and on GPT-5.6 Sol at $5 in and $30 out per million tokens instead of $4 and $20; Sol's line in the model list now says it costs about three times as much as the current Sol, not twice. ElevenLabs Scribe v2 is estimated at $0.20 an hour instead of $0.22, and Scribe v2 Realtime at $0.22 instead of $0.39, with your Dictionary's words adding $0.05 an hour to either.
