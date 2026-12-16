@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Vladyslav Husakov
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AVFoundation
 import XCTest
 @testable import SpeechTextCore
 
@@ -261,4 +262,143 @@ final class CallAudioTests: XCTestCase {
             XCTFail("encoded without its call")
         } catch {}
     }
+}
+
+// MARK: - A scripted call (ScriptedCall.swift)
+
+@MainActor
+final class ScriptedCallTests: XCTestCase {
+
+    private var root: URL!
+    private var folder: URL { root.appendingPathComponent("Scripted") }
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("ScriptedCallTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    /// A file a person might put there: any rate, any number of channels.
+    private func write(_ name: String, rate: Double, _ channels: [[Int16]]) throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: AVAudioChannelCount(channels.count), interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(channels[0].count)))
+        buffer.frameLength = buffer.frameCapacity
+        for (index, samples) in channels.enumerated() {
+            for (at, sample) in samples.enumerated() { buffer.int16ChannelData![index][at] = sample }
+        }
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        try AVAudioFile(forWriting: folder.appendingPathComponent(name), settings: settings, commonFormat: .pcmFormatInt16, interleaved: false).write(from: buffer)
+    }
+
+    /// The file's samples in their order, each buffer stamped with when its first one was due,
+    /// silence after the file's end, and at the stop everything up to that moment.
+    func testAFilePlaysInRealTime() throws {
+        let sound = noise(6_000, 20_000)
+        try write("microphone.wav", rate: 16_000, [sound])
+        let clock = HandClock()
+        let source = ScriptedCallSource(.microphone, in: folder, clock: clock.clock)
+        let heard = Heard()
+        try source.start { heard.add($0) }
+        for _ in 0..<15 { clock.advance(0.1) }
+        clock.advance(0.0125)
+        source.stop()
+        let buffers = heard.buffers
+        XCTAssertEqual(buffers.flatMap(\.samples), sound + silence(24_200 - 20_000))
+        var at = 0
+        for buffer in buffers {
+            XCTAssertEqual(buffer.hostTime, 5_000 + Double(at) / 16_000, accuracy: 0.000_01)
+            at += buffer.samples.count
+        }
+        clock.advance(1)
+        Thread.sleep(forTimeInterval: 0.06)
+        XCTAssertEqual(heard.buffers.count, buffers.count, "nothing after the stop")
+    }
+
+    /// Two files as they come, of other rates and channels, through the whole of it on the Mac's
+    /// own clock: each on its own channel, and as far apart in the kept file as their own host
+    /// times and their places in their files say, however late a busy Mac started either.
+    func testACallOfTwoFiles() async throws {
+        let microphone = click(20_000, at: 22_050, of: 44_100), call = click(20_000, at: 12_000, of: 24_000)
+        try write("microphone.wav", rate: 44_100, [microphone])
+        try write("call.aiff", rate: 48_000, [call, call])
+        let notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: AACCallEncoder())
+        let sources = [CallTrack.microphone, .call].map { Stamped(ScriptedCallSource($0, in: folder)) }
+        let session = try await notetaker.start(app: "Scripted call", folder: nil, choices: NoteChoices(style: .markdown),
+                                                microphone: sources[0], call: sources[1])
+        // Both files are over a second after the later one began: what is due is handed over at
+        // the stop, whenever that comes.
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(notetaker.isRecording)
+        await notetaker.stop()
+        let outcome = await notetaker.outcome(of: session)
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertTrue(outcome.waits)
+        let heard = try decoded(XCTUnwrap(outcome.audio))
+        XCTAssertTrue(heard.allSatisfy { loudest($0).level > 2_000 })
+        let due = [try XCTUnwrap(sources[0].began) + 0.5, try XCTUnwrap(sources[1].began) + 0.25]
+        let apart = Double(loudest(heard[0]).at - loudest(heard[1]).at)
+        // Each track's first buffer may be written where the track stands when it is no further
+        // ahead than the timeline's tolerance; and a sample for each rounding.
+        XCTAssertEqual(apart, (due[0] - due[1]) * 16_000, accuracy: Double(CallTimeline.tolerance + 4))
+    }
+
+    /// With nothing set up there is nothing to record, and nothing is left on the disk; with one
+    /// of the two files the call is recorded without the other.
+    func testWithNoFilesNothingStarts() async throws {
+        for missing in [folder, root.appendingPathComponent("nowhere")] {
+            let support = root.appendingPathComponent("Support")
+            let notetaker = Notetaker(support: support, encoder: AACCallEncoder())
+            do {
+                _ = try await notetaker.start(app: "Scripted call", folder: nil, choices: NoteChoices(style: .markdown),
+                                              microphone: ScriptedCallSource(.microphone, in: missing), call: ScriptedCallSource(.call, in: missing))
+                XCTFail("started")
+            } catch { XCTAssertEqual(error as? CallStartError, .nothingToRecord) }
+            XCTAssertFalse(notetaker.isRecording)
+            // The folder the journals go in stays, empty.
+            XCTAssertEqual((try? FileManager.default.subpathsOfDirectory(atPath: support.path)) ?? [], ["Journals"])
+        }
+        try write("call.wav", rate: 16_000, [noise(6_000, 1_600)])
+        let notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: AACCallEncoder())
+        let session = try await notetaker.start(app: "Scripted call", folder: nil, choices: NoteChoices(style: .markdown),
+                                                microphone: ScriptedCallSource(.microphone, in: folder), call: ScriptedCallSource(.call, in: folder))
+        XCTAssertEqual(session.missing, [.microphone])
+        await notetaker.stop()
+        _ = await notetaker.outcome(of: session)
+    }
+}
+
+/// A clock that moves when a test says so.
+private final class HandClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: TimeInterval = 5_000
+    func advance(_ by: TimeInterval) { lock.withLock { seconds += by } }
+    var clock: CallClock { CallClock(hostTime: { self.lock.withLock { self.seconds } }, date: { Date() }, timeZone: { .current }) }
+}
+
+/// A source, with the time it stamped its first buffer.
+private final class Stamped: CallAudioSource, @unchecked Sendable {
+    private let source: CallAudioSource
+    private let heard = Heard()
+    var began: TimeInterval? { heard.buffers.first?.hostTime }
+
+    init(_ source: CallAudioSource) { self.source = source }
+
+    func start(_ deliver: @escaping @Sendable (CallAudioBuffer) -> Void) throws {
+        try source.start { [heard] in
+            heard.add($0)
+            deliver($0)
+        }
+    }
+
+    func stop() { source.stop() }
+}
+
+/// What a source handed over, from its own thread.
+private final class Heard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [CallAudioBuffer] = []
+    var buffers: [CallAudioBuffer] { lock.withLock { list } }
+    func add(_ buffer: CallAudioBuffer) { lock.withLock { list.append(buffer) } }
 }
