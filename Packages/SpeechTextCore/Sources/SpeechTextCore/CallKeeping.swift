@@ -32,6 +32,13 @@ public struct CallOutcome: Equatable, Sendable {
     public var waits = false
     /// What went wrong with the recording itself (`CallSession.trouble`).
     public var trouble: CallTrouble?
+
+    /// Whether the note, once the call is saved, goes by itself into the notes folder there is
+    /// now: when it waited for nothing but a folder, none being chosen as the call began. One that
+    /// waits because a folder was away stays until the user moves it.
+    public func goes(into folder: URL?, chosenAtStart: URL?) -> Bool {
+        waits && folder != nil && chosenAtStart == nil && (state == .final || state == .live)
+    }
 }
 
 /// What becomes of a closed journal: the kept file, the note, the stop record, the journal's
@@ -48,8 +55,16 @@ struct CallKeeping: Sendable {
     /// The places between two steps, so that a test can look at the disk at each.
     enum Step: CaseIterable, Sendable {
         case noteWritten, encoded, staged, kept, linked, stopping, stopped, emptying, emptied, finalWritten
+        // Of a move: the audio is in the folder under the name chosen; so is the note; the journal,
+        // if there is one, says so; the waiting audio is marked; the waiting note is deleted; and
+        // its audio is.
+        case audioMoved, noteMoved, moveRecorded, moveMarked, movedNoteDeleted, movedAudioDeleted
     }
     var reached: @Sendable (Step) -> Void = { _ in }
+    /// Between the look that found a note's name free and the claim of it.
+    var beforeClaim: @Sendable () -> Void = {}
+    /// After a claim that failed, before the next look.
+    var nameLost: @Sendable () -> Void = {}
 
     /// How loud, of 32,768, a channel with no sound of its own may read back: 27, -62 dB. Stereo
     /// AAC codes the two channels together, so a loud one leaves a little of itself in one that
@@ -307,6 +322,11 @@ struct CallKeeping: Sendable {
         guard let folder = start.folder, let note = start.note,
               let audio = Home(root: folder, places: NotePlaces(note: note, audio: start.audio), waits: false).audio else { return }
         try? FileManager.default.removeItem(at: stagedURL(in: audio.deletingLastPathComponent(), id: start.id))
+        try? FileManager.default.removeItem(at: stagedNoteURL(in: folder.appendingPathComponent(note).deletingLastPathComponent(), id: start.id))
+    }
+
+    private func stagedNoteURL(in folder: URL, id: UUID) -> URL {
+        folder.appendingPathComponent(".\(id.uuidString.lowercased()).note.partial", isDirectory: false)
     }
 
     private func stagedURL(in folder: URL, id: UUID) -> URL {
@@ -426,7 +446,9 @@ struct CallKeeping: Sendable {
         if existing?.isEmpty == false { note.sections = note.sections.filter { $0.key == .transcript } }
         let written = try note.written(over: existing, words: words, choices: choices)
         guard written != existing else { return }
-        try save(written, to: home)
+        guard existing == nil else { return try save(written, to: home) }
+        // Something took the name since it was looked at: another call's note, moved here.
+        guard try create(written, at: home, of: note.id) else { throw CocoaError(.fileWriteFileExists) }
     }
 
     private func note(_ replay: CallJournalReplay, status: NoteStatus, home: Home, audio: Bool, tracks: [String]?) -> (CallNote, NoteWords) {
@@ -488,8 +510,10 @@ struct CallKeeping: Sendable {
     /// Moves a waiting note and its audio into `folder`, under the names and with the links they
     /// would have had there. A note of the same call that the folder still holds, from before it
     /// went out of reach, is written over, unless the waiting one holds words of the user's that
-    /// it lacks; then, as for any name taken, this one gets " 2". Copies first and deletes last,
-    /// so a crash leaves the note where it waited, and the move can be made again.
+    /// it lacks; then, as for any name taken, this one gets " 2". A name something takes after it
+    /// was looked at is a name taken, too. Copies first and deletes last, and deletes nothing
+    /// before both have been read back where they went: a crash leaves the note where it waited,
+    /// and the move can be made again.
     func move(_ id: UUID, to folder: URL) throws -> URL {
         guard let source = waitingNote(id), let text = try text(source) else { throw CocoaError(.fileNoSuchFile) }
         guard let note = NoteReading(text).note, note.id == id, let started = note.started else { throw NoteWriteRefusal.notACallNote }
@@ -525,9 +549,11 @@ struct CallKeeping: Sendable {
 
         // The text of this call's note at a path in the folder, when the write can be made over it.
         func ours(_ path: String) -> String? {
-            let places = NotePlaces(note: path, audio: choices.audio)
-            guard let there = try? self.text(folder.appendingPathComponent(path)), NoteReading(there).id == id,
-                  (try? moved(to: places, over: there)) != nil else { return nil }
+            var places = NotePlaces(note: path, audio: choices.audio)
+            guard let there = try? self.text(folder.appendingPathComponent(path)), NoteReading(there).id == id else { return nil }
+            // The audio may have found another name than the note's.
+            if let named = NoteReading(there).audioFile, isOwn(named, base: places.name) { places = places.withAudio(named: named) }
+            guard (try? moved(to: places, over: there)) != nil else { return nil }
             if NoteReading(there).status == .final {
                 // Final is the truth, so only what an interrupted move wrote.
                 return (try? moved(to: places, over: text)) == there ? there : nil
@@ -536,29 +562,109 @@ struct CallKeeping: Sendable {
             return words.isEmpty || words == NoteText(there).usersText ? there : nil
         }
         var base: String?
-        let places = NotePlaces(started: started, app: note.app ?? "", title: note.title, choices: choices) { path in
+        func free() -> NotePlaces { NotePlaces(started: started, app: note.app ?? "", title: note.title, choices: choices) { path in
             let url = folder.appendingPathComponent(path)
             if path.hasSuffix(".md") {
                 base = ours(path)
-                return base == nil && exists(url)
+                return base == nil && isTaken(url)
             }
             // With this call's note there, the audio finds its own name beside it (`put`).
-            return base == nil && exists(url) && !(audio.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: url.path) } ?? false)
-        }
-        var home = Home(root: folder, places: places, waits: false)
+            return base == nil && isTaken(url) && !(audio.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: url.path) } ?? false)
+        } }
+        var home = Home(root: folder, places: free(), waits: false), written = "", lost: Set<String> = []
         try reachable(home)
-        if let audio { home = try put(audio, in: home, of: id, named: base.flatMap { NoteReading($0).audioFile }).home }
-        try save(moved(to: home.places, over: base ?? text), to: home)
+        while true {
+            let put = try audio.map { try self.put($0, in: home, of: id, named: base.flatMap { NoteReading($0).audioFile }) }
+            if let put { home = put.home }
+            reached(.audioMoved)
+            do {
+                written = try moved(to: home.places, over: base ?? text)
+                if base != nil {
+                    try save(written, to: home)
+                    break
+                }
+                if try create(written, at: home, of: id) { break }
+            } catch {
+                if let put, let audio { takeBack(put, like: audio) }
+                throw error
+            }
+            // The name went to another between the look and the claim: look again. Each turn
+            // copies the recording, so a name that cannot be had and is offered again ends it.
+            if let put, let audio { takeBack(put, like: audio) }
+            lost.insert(home.places.note)
+            nameLost()
+            home.places = free()
+            guard !lost.contains(home.places.note) else { throw CocoaError(.fileWriteFileExists) }
+        }
+        let places = home.places
+        reached(.noteMoved)
+        guard try self.text(home.note) == written,
+              audio.map({ FileManager.default.contentsEqual(atPath: $0.path, andPath: home.audio!.path) }) ?? true
+        else { throw CocoaError(.fileWriteUnknown) }
         if replay != nil {
             try CallJournal.moved(directory, folder: folder, note: places.note, audio: audio == nil ? nil : home.audio)
             try flush([CallJournal.recordsURL(in: directory), directory])
+            reached(.moveRecorded)
         }
 
-        for file in [audio, source].compactMap({ $0 }) { try FileManager.default.removeItem(at: file) }
-        // Whatever else is in there is not the app's to delete, and a folder that is not empty stays.
-        if let audio, audio.deletingLastPathComponent() != waiting(id) { rmdir(audio.deletingLastPathComponent().path) }
-        rmdir(waiting(id).path)
+        // Deleting the note is the one step that ends its wait. Until then all that waited is
+        // whole, and the move can be made again; from then on a mark says where the audio went, so
+        // that what is left of it can be told from a recording nobody has. Were the audio deleted
+        // before the note, a crash between them would leave a note that the next move links to
+        // whatever has its audio's name.
+        if let audio { try mark(MovedMark(waited: audio.path, audio: home.audio!.path), id: id) }
+        reached(.moveMarked)
+        try FileManager.default.removeItem(at: source)
+        reached(.movedNoteDeleted)
+        do {
+            // On the disk before the audio goes, so that no loss of power brings the note back alone.
+            try flush([waiting(id)])
+            clearMoved(id)
+            rmdir(waiting(id).path)
+        } catch {
+            dlog("Notetaker", "what a moved note left stays for the next launch: \(logged(error))", level: .error)
+        }
         return home.note
+    }
+
+    // MARK: What a move leaves
+
+    /// Says of a waiting note's audio where its copy is. It means something once the note it lies
+    /// beside is gone; beside a note that still waits it is from a move that got no further.
+    private struct MovedMark: Codable {
+        var waited: String
+        var audio: String
+    }
+
+    private func markURL(_ id: UUID) -> URL { waiting(id).appendingPathComponent(".moved", isDirectory: false) }
+
+    private func mark(_ mark: MovedMark, id: UUID) throws {
+        try JSONEncoder().encode(mark).write(to: markURL(id), options: .atomic)
+        try flush([markURL(id), waiting(id)])
+    }
+
+    /// Deletes what a move left of a note that waited: at the end of the move, and at a launch
+    /// after a crash. The audio goes only for a copy that is the same byte for byte where the mark
+    /// says; with the folder away, or the copy moved or changed by its user, it stays, as large as
+    /// the recording, and is looked at again at the next launch. Whatever else is in there is not
+    /// the app's to delete, and a folder that is not empty stays.
+    func clearMoved(_ id: UUID) {
+        guard waitingNote(id) == nil else { return }
+        let files = FileManager.default
+        if let data = try? Data(contentsOf: markURL(id)), let mark = try? JSONDecoder().decode(MovedMark.self, from: data) {
+            let waited = URL(fileURLWithPath: mark.waited, isDirectory: false)
+            guard isUnder(waiting(id), waited) else { return }
+            if isTaken(waited) {
+                guard files.contentsEqual(atPath: waited.path, andPath: mark.audio), (try? files.removeItem(at: waited)) != nil else {
+                    dlog("Notetaker", "a moved note's audio could not be found where it went, what waited of it stays", level: .error)
+                    return
+                }
+            }
+            reached(.movedAudioDeleted)
+            try? files.removeItem(at: markURL(id))
+            if waited.deletingLastPathComponent() != waiting(id) { rmdir(waited.deletingLastPathComponent().path) }
+            rmdir(waiting(id).path)
+        }
     }
 
     // MARK: Files
@@ -570,12 +676,19 @@ struct CallKeeping: Sendable {
         guard isDirectory(home.root) else { throw CocoaError(.fileNoSuchFile) }
     }
 
-    private func isDirectory(_ url: URL) -> Bool {
+    func isDirectory(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
-    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// Whether something has a name, a link that leads nowhere included: what a claim of the name
+    /// goes by (`claim`). To `exists`, which follows a link, such a name is free.
+    func isTaken(_ url: URL) -> Bool {
+        var there = stat()
+        return lstat(url.path, &there) == 0
+    }
 
     private func isFile(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
@@ -590,6 +703,22 @@ struct CallKeeping: Sendable {
         let text = String(decoding: data, as: UTF8.self)
         guard text.utf8.elementsEqual(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         return text
+    }
+
+    /// Writes a note that is not there yet, under a name that only one writer can have: false
+    /// when something has it, which is then left as it is. Looking first and writing after would
+    /// put two calls into one file, the second over the first.
+    private func create(_ text: String, at home: Home, of id: UUID) throws -> Bool {
+        let folder = home.note.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staged = stagedNoteURL(in: folder, id: id)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try Data(text.utf8).write(to: staged)
+        try flush([staged])
+        beforeClaim()
+        guard try claim(home.note, with: staged) else { return false }
+        try flush(home.note, in: home)
+        return true
     }
 
     private func save(_ text: String, to home: Home) throws {
@@ -626,6 +755,8 @@ struct CallKeeping: Sendable {
             while put == nil {
                 if names.isEmpty {
                     count += 1
+                    // More than anyone has of one name: something answers "taken" to all of them.
+                    guard count < 10_000 else { throw CocoaError(.fileWriteFileExists) }
                     names.append("\(base) \(count).m4a")
                 }
                 let name = names.removeFirst(), url = folder.appendingPathComponent(name, isDirectory: false)
@@ -691,8 +822,7 @@ struct CallKeeping: Sendable {
         case ENOTSUP, EINVAL:
             // A file system with no such rename, as ExFAT is and some servers' are: the next best
             // is to look, and a file that takes the name between the two calls is lost.
-            var there = stat()
-            if lstat(url.path, &there) == 0 { return false }
+            if isTaken(url) { return false }
             try replace(url, with: file)
             return true
         default: throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

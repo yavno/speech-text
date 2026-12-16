@@ -12,6 +12,16 @@ public enum CallPhase: Equatable, Sendable {
     case ended
 }
 
+/// Who ended a recording.
+public enum CallEnding: Equatable, Sendable {
+    /// The user: a stop, or a quit or an update they agreed to.
+    case asked
+    /// The Mac going to sleep.
+    case sleep
+    /// A write that failed (`CallSession.trouble`).
+    case trouble(CallTrouble)
+}
+
 /// One call while it is recorded: its two captures go through the timeline into the journal,
 /// and its note is written as `recording`. It ends by closing the journal and no more; what
 /// becomes of the journal is `CallKeeping`'s, the same after a stop as after a crash.
@@ -30,11 +40,14 @@ public enum CallPhase: Equatable, Sendable {
 public final class CallSession: @unchecked Sendable {
     /// What the journal opened with; `start.id` is the note's id.
     public let start: CallJournalStart
+    /// The notes folder that was chosen when the call began. `start.folder` is nil where this is
+    /// not when the folder did not answer in time: the call then goes on as with one away.
+    public let chosenFolder: URL?
 
     private let sources: [(track: CallTrack, source: CallAudioSource)]
     private let clock: CallClock
     private let writer: CallJournalWriter
-    private let keeping: CallKeeping
+    let keeping: CallKeeping
     /// The note's writes, in order and off the audio's way: a notes folder on a slow volume
     /// holds up neither a buffer nor a pause.
     private let notes = DispatchQueue(label: "SpeechText.CallSession.notes", qos: .utility)
@@ -50,6 +63,7 @@ public final class CallSession: @unchecked Sendable {
         var phase = CallPhase.recording
         var trouble: CallTrouble?
         var missing: Set<CallTrack> = []
+        var ending: CallEnding?
         /// The timeline as it was at the last pause, resume or end, all that a time is read from.
         var timeline: CallTimeline
         /// What becomes of the call (`Notetaker.outcome(of:)`), kept here so that it lasts as long
@@ -61,8 +75,9 @@ public final class CallSession: @unchecked Sendable {
     private var shown: Shown
 
     init(start: CallJournalStart, microphone: CallAudioSource, call: CallAudioSource, clock: CallClock,
-         writer: CallJournalWriter, keeping: CallKeeping) {
+         writer: CallJournalWriter, keeping: CallKeeping, chosenFolder: URL?) {
         self.start = start
+        self.chosenFolder = chosenFolder
         sources = [(.microphone, microphone), (.call, call)]
         self.clock = clock
         self.writer = writer
@@ -77,6 +92,9 @@ public final class CallSession: @unchecked Sendable {
     /// ended, an end or a flush the disk did not take, after which a loss of power may cost some
     /// of what was recorded last.
     public var trouble: CallTrouble? { showing.withLock { shown.trouble } }
+
+    /// Who ended the recording; nil until a stop begins.
+    public var ending: CallEnding? { showing.withLock { shown.ending } }
 
     /// The tracks whose capture could not start: the call is recorded without them.
     public var missing: Set<CallTrack> { showing.withLock { shown.missing } }
@@ -168,11 +186,15 @@ public final class CallSession: @unchecked Sendable {
     /// stop, the Mac about to sleep, and a quit, logout or shutdown that goes ahead are all
     /// this. The file and the note come after it (`Notetaker.outcome(of:)`), and a process that
     /// ends before they do leaves them to the next launch.
-    public func stop() {
+    ///
+    /// `ending` is who asks. A write that failed before they did has ended the recording already,
+    /// and its own stop may come second.
+    public func stop(_ ending: CallEnding = .asked) {
         let asked = clock.hostTime(), date = clock.date()
         stopping.lock()
         defer { stopping.unlock() }
         guard phase != .ended else { return }
+        showing.withLock { shown.ending = shown.trouble.map { .trouble($0) } ?? ending }
         lock.withLock { stopAsked = true }
         for (track, source) in sources where !missing.contains(track) { source.stop() }
 

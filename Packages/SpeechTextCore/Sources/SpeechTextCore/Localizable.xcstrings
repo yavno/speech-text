@@ -1279,6 +1279,9 @@
         }
       }
     },
+    "Before you take notes" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: its title."
+    },
     "Built into macOS, nothing to download. Words appear as you speak." : {
       "comment" : "Settings › Speech to text and setup: a speech model's row, the line under its name. For Apple's recognizer.",
       "localizations" : {
@@ -1312,6 +1315,9 @@
           }
         }
       }
+    },
+    "Cancel" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: button that closes it and records nothing."
     },
     "ChatGPT's models, paid. Its key works for speech too." : {
       "comment" : "Settings and setup: what the OpenAI AI service is. ChatGPT is a name.",
@@ -1432,6 +1438,9 @@
         }
       }
     },
+    "Choose Folder…" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button under 'Where should these notes go?'; opens the panel for choosing a folder. Title case in English."
+    },
     "Claude. Careful writing, paid." : {
       "comment" : "Settings and setup: what the Anthropic AI service is. Claude is its name.",
       "localizations" : {
@@ -1465,6 +1474,15 @@
           }
         }
       }
+    },
+    "Close" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: tooltip and VoiceOver name of the × button. A verb."
+    },
+    "Copied" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: what Copy says for a moment after a click."
+    },
+    "Copy" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: button that copies the sentence beside it to the clipboard."
     },
     "Copy the key." : {
       "comment" : "Setup and Settings, getting an API key: the step after pressing the vendor's 'Create' button on its website.",
@@ -2040,6 +2058,9 @@
         }
       }
     },
+    "I'm taking notes on this call with an app that records it. Is that OK with everyone?" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: a sentence the user can say to the others on the call, or paste into the meeting's chat. First person, polite, spoken to a group."
+    },
     "Inline Recording" : {
       "comment" : "A dictation shortcut's name in Settings › Shortcuts and the overlay's menu: dictation pasted where you type.",
       "localizations" : {
@@ -2397,6 +2418,9 @@
         }
       }
     },
+    "Many places require everyone on a call to agree to being recorded. Tell the others first." : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: why it asks. 'Many places' means countries and states with such a law."
+    },
     "Me" : {
       "comment" : "A call's note: how the user is named in the transcript when they gave no name of their own. One short word."
     },
@@ -2690,6 +2714,15 @@
         }
       }
     },
+    "Notes not saved yet · %@" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording is safe, but its note and audio file could not be made. %@ is the call's app or title."
+    },
+    "Notes saved · %@" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the note is in the user's folder. %@ is the call's app or title."
+    },
+    "Notes saved on this Mac · %@" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the note could not be put into the user's folder and is kept by the app. %@ is the call's app or title."
+    },
     "Nothing was changed." : {
       "comment" : "Notice after a canceled selection edit.",
       "localizations" : {
@@ -2826,6 +2859,9 @@
         }
       }
     },
+    "Open" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that opens the saved note. A verb, not the state of being open."
+    },
     "OpenAI · Paid" : {
       "comment" : "Setup: under 'ChatGPT' on the AI card. OpenAI is the vendor's name.",
       "localizations" : {
@@ -2928,6 +2964,12 @@
         }
       }
     },
+    "Pause" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that pauses the recording. A verb."
+    },
+    "Paused · %@" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording is paused. %@ is the call's app or title; the time recorded follows it."
+    },
     "Permissions" : {
       "comment" : "Setup: the permissions step's name in the step bar.",
       "localizations" : {
@@ -2998,6 +3040,9 @@
           }
         }
       }
+    },
+    "Resume" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that goes on recording after a pause. A verb."
     },
     "Retired" : {
       "comment" : "A model picker row: the vendor has switched this model off.",
@@ -3083,6 +3128,9 @@
           }
         }
       }
+    },
+    "Saving notes…" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording has ended and its file is being made."
     },
     "Set your server's address in Settings › Models" : {
       "comment" : "Error shown when AI Rewrite is set to the user's own server but no address is stored. Settings › Models is a place in Settings.",
@@ -3291,6 +3339,24 @@
         }
       }
     },
+    "SpeechText couldn't make the audio file." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', the reason."
+    },
+    "SpeechText couldn't write to this Mac's disk." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', the reason."
+    },
+    "SpeechText couldn't write to this Mac's disk as the recording ended, so its last moments may be missing." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when writing to the disk failed while the recording was being stopped. 'Its' is the recording's."
+    },
+    "SpeechText couldn't write to your notes folder. You can move them there in Settings › Notetaker." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the folder is there, but the write failed. 'Them' is the notes."
+    },
+    "Start Taking Notes" : {
+      "comment" : "The notetaker's floating strip, before a call is recorded: the button that starts the recording. Title case in English."
+    },
+    "Stop" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that ends the recording. A verb."
+    },
     "Strongest on accents and noise. Can show words as you speak." : {
       "comment" : "Settings and setup: what the ElevenLabs speech service is good at.",
       "localizations" : {
@@ -3379,6 +3445,9 @@
         }
       }
     },
+    "Taking notes · %@" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: a call is being recorded. %@ is the call's app or title (FaceTime, Weekly sync); the time recorded follows it."
+    },
     "Text appears when you stop." : {
       "comment" : "Settings › Speech to text and setup: a speech model's row, the line under its name. The text is pasted when recording stops.",
       "localizations" : {
@@ -3395,6 +3464,9 @@
           }
         }
       }
+    },
+    "The audio file didn't match the recording." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', the reason: the file made from the recording failed its check."
     },
     "The best in our rewrite test. Clean text in 2–4 seconds." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. A model on this Mac.",
@@ -3725,6 +3797,18 @@
         }
       }
     },
+    "The recording ended early: SpeechText couldn't write to this Mac's disk." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when writing to the disk failed during a call."
+    },
+    "The recording ended early: this Mac's disk is full." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when the disk filled up during a call."
+    },
+    "The recording ended when your Mac went to sleep." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when the Mac went to sleep during a call."
+    },
+    "The recording is kept on this Mac, and SpeechText tries again the next time it opens." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', after the reason."
+    },
     "The rewrite failed: %@ (HTTP %lld)" : {
       "comment" : "AI Rewrite error. %@ is a sentence saying why (the service's own words, or one of the reasons below); %lld is the HTTP status code.",
       "localizations" : {
@@ -3781,6 +3865,12 @@
           }
         }
       }
+    },
+    "They go into your notes folder once the notes before them have been moved." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac', while another call's note is being moved into the user's folder. 'They' and 'them' are this call's notes."
+    },
+    "They're kept on this Mac until you choose a folder." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Where should these notes go?'. They are the notes."
     },
     "This Mac has an Intel processor: a model runs on it alone, and a rewrite can take a minute or more. An online service is much faster." : {
       "comment" : "Settings › AI Rewrite and setup, on an Intel Mac: the warning under the local models.",
@@ -4471,6 +4561,12 @@
         }
       }
     },
+    "This Mac's disk filled up as the recording ended, so its last moments may be missing." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when the disk filled up while the recording was being stopped. 'Its' is the recording's."
+    },
+    "This Mac's disk is full." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', the reason."
+    },
     "this session's dictations" : {
       "comment" : "Usage page: completes 'Counted from %@, as History keeps them' when History keeps only this session.",
       "localizations" : {
@@ -4504,6 +4600,9 @@
           }
         }
       }
+    },
+    "Try Again" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that tries once more to save a recording that could not be saved. Title case in English."
     },
     "uh email to Sarah running late start without me sorry" : {
       "comment" : "Home: the intro animation's AI example, as said: rough, unpunctuated speech. Write it the way someone would say it in your language.",
@@ -4555,6 +4654,15 @@
           }
         }
       }
+    },
+    "Where should these notes go?" : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: asked after a call when no notes folder was ever chosen."
+    },
+    "Your notes folder isn't available." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', the reason: the drive or cloud folder is not there."
+    },
+    "Your notes folder isn't available. When it's back, move them there in Settings › Notetaker." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the drive or cloud folder is not there. 'Them' is the notes. Settings › Notetaker is a page of the app's Settings."
     }
   },
   "version" : "1.0"

@@ -64,6 +64,14 @@ across a bundle-identifier rename.
 | `microphoneNoticeShown` | The one-time notice that Automatic recorded with the Mac's microphone instead of Bluetooth headphones was shown. Machine-local | `false` |
 | `overlayOrigin` | Where the user dragged the inline overlay: the strip's bottom-left corner as `"x,y"` in screen coordinates; empty means the bottom-right corner. Machine-local, not in `portable` | `""` |
 | `notetaker` | The Notetaker, half built: no screen shows this switch, and with it off nothing of the Notetaker runs. Read once, at launch. Machine-local, not in `portable` | `false` |
+| `notesFolder` | The folder call notes are saved in, as its path; absent until one is chosen, and notes wait on this Mac meanwhile. In `portable`, as the six rows below: the user's own choices. Read and written only with `notetaker` on, as they all are | absent |
+| `noteStyle` | How a note is written (`NoteStyle`: `"obsidian"`, `"markdown"`, `"plain"`); empty is *Automatic*, Obsidian when the folder or one above it is a vault and Markdown otherwise | `""` |
+| `noteLayout` | Where a note goes in the folder (`NoteLayout`: `"oneFolder"`, `"byYear"`, `"byYearAndMonth"`) | `"byYearAndMonth"` |
+| `noteFileName` | The pattern a note's file is named by, from `{date}`, `{time}`, `{app}` and `{title}`; empty is the default one | `""` (`{date} {time} {title}`) |
+| `callAudio` | What becomes of a call's audio (`NoteAudio`: `"besideNote"`, `"attachmentsFolder"`, `"deleteWhenFinal"`, `"doNotKeep"`). Settings offers the first two, and the other two read as the default, until a call has a transcript (`NoteAudio.offered`). A call keeps the choice it began with | `"attachmentsFolder"` |
+| `yourNameInNotes` | How notes name the user; empty is "Me", in the note's language | `""` |
+| `consentReminder` | How often the user is asked to tell the others before a call is recorded (`ConsentReminder`: `"once"`, `"beforeEveryRecording"`) | `"once"` |
+| `consentGiven` | The button of that question was pressed; *Cancel* stores nothing. Not in `portable`: an app under a new identifier asks once more | `false` |
 | `recordDictationTraces` | Debug Log › Record traces: save each streamed inline dictation to `Traces/` (dictated text in plain text); machine-local, not in `portable` | `false` |
 | `hasRegisteredLaunchAtLogin` | One-shot marker: on the launch it is not set, the app registers itself as a login item (default ON) and sets it, so a user who later switches it off is not re-registered. While setup is showing, its Permissions step does this instead | `false` |
 | `onboardingCompleted` | Setup was finished, or the install predates it. Absent on a new install until its first launch decides: `false` while setup is unfinished; not in `portable` | absent |
