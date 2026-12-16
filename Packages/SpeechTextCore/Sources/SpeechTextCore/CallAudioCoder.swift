@@ -151,17 +151,21 @@ final class CallAudioReader {
         var opened: ExtAudioFileRef?
         try check(ExtAudioFileOpenURL(url as CFURL, &opened))
         file = opened!
+        // `channels` is set only once nothing more can throw: an initializer that throws with
+        // every property set runs `deinit`, which would dispose of the file a second time.
+        let count: Int
         do {
             var format = AudioStreamBasicDescription()
             var formatSize = size(format)
             try check(ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileDataFormat, &formatSize, &format))
-            channels = Int(format.mChannelsPerFrame)
-            var client = samplesFormat(rate: Double(CallJournal.sampleRate), channels: channels)
+            count = Int(format.mChannelsPerFrame)
+            var client = samplesFormat(rate: Double(CallJournal.sampleRate), channels: count)
             try check(ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, size(client), &client))
         } catch {
             ExtAudioFileDispose(opened!)
             throw error
         }
+        channels = count
     }
 
     deinit { ExtAudioFileDispose(file) }
