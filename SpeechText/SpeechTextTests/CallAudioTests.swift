@@ -253,6 +253,24 @@ final class CallAudioTests: XCTestCase {
         }
     }
 
+    /// A file the Mac opens and cannot decode: its container is read and its codec is nobody's.
+    /// It is the one way into the reader's second failure, after the file's format is known, and
+    /// that is an error like any other. Seen on macOS 27.0, 2026-12-16: it opens, gives two
+    /// channels, and refuses the samples' format with 'fmt?'.
+    func testAFileNothingDecodesIsNotTheRecording() async throws {
+        func bigEndian<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+        var caf = Data("caff".utf8) + bigEndian(UInt16(1)) + bigEndian(UInt16(0))
+        caf += Data("desc".utf8) + bigEndian(Int64(32)) + bigEndian(Float64(16_000).bitPattern) + Data("zzzz".utf8)
+        caf += [0, 64, 1_024, 2, 0].map { bigEndian(UInt32($0)) }.joined()
+        caf += Data("data".utf8) + bigEndian(Int64(4 + 640)) + bigEndian(UInt32(0)) + Data(count: 640)
+        try caf.write(to: file)
+        do {
+            _ = try await encoder.read(file)
+            XCTFail("read a file of no known codec")
+        } catch {}
+        XCTAssertThrowsError(try CallAudioReader(file))
+    }
+
     /// A track that cannot be read is an error, never silence.
     func testATrackThatIsNotThereIsNoSilence() async throws {
         let tracks = try tracks(bytes(noise(6_000, 16_000)), bytes(noise(6_000, 16_000)))
