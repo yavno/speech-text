@@ -181,6 +181,33 @@ means something else took the front, or when the build had no Accessibility.
 Verdicts are structural. The owner rejected a WER threshold for the corpus, so WER against the
 clip's `expected` is shown in the summary as information only.
 
+## A scripted call
+
+Not part of a run yet: the notetaker is started from the menu, and the scenarios press
+shortcuts and judge a paste. By hand, in any build, until the notetaker can hear a real call:
+
+1. Put two audio files where the app looks for them, named `microphone` and `call`, with any
+   extension, rate and number of channels the Mac plays. An e2e build looks under
+   `SpeechText-e2e` instead.
+
+   ```sh
+   d="$HOME/Library/Application Support/SpeechText/Notetaker/Scripted"
+   mkdir -p "$d"
+   cp me.wav "$d/microphone.wav"; cp them.m4a "$d/call.m4a"
+   ```
+
+2. Switch the notetaker on and restart the app: `defaults write app.speech-text.SpeechText notetaker -bool YES`.
+3. *Take Notes* in the menu bar menu plays the two files in real time, as what the microphone
+   and the call would have given, and then silence. Nothing is heard, and neither the
+   microphone nor any permission is used.
+4. After *Stop Taking Notes* the note and its `.m4a`, the microphone on the left and the call
+   on the right, are in a folder of their own under `Notetaker/Waiting`, since there is no
+   notes folder to choose yet.
+
+`defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again. With
+one of the two files missing the call is recorded without that track, and with neither the app
+says there is nothing to record.
+
 ## What it cannot see
 
 - The overlay: whether it draws, grows or tints. The Debug Log shows that it was asked to.

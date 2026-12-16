@@ -1890,6 +1890,9 @@
         }
       }
     },
+    "A call is being recorded already." : {
+      "comment" : "Notice text under 'Couldn't start taking notes'."
+    },
     "A dictation being typed into %@" : {
       "comment" : "Home page: VoiceOver label of the animated example of a dictation. %@ is an app name.",
       "localizations" : {
@@ -4797,6 +4800,9 @@
           }
         }
       }
+    },
+    "Couldn't start taking notes" : {
+      "comment" : "Notice title: Take Notes was chosen in the menu bar menu and the recording's files could not be made. Short: it is one line."
     },
     "Couldn't understand the instruction" : {
       "comment" : "Notice beside the dictation overlay: title, one short line. Edit Selection with AI (rewrites the text selected in another app): ",
@@ -9785,6 +9791,9 @@
         }
       }
     },
+    "Nothing to record yet" : {
+      "comment" : "Notice title: Take Notes was chosen in the menu bar menu, and this version has no way to hear a call. Short: it is one line."
+    },
     "Nothing was selected when the instruction ended. Nothing was edited." : {
       "comment" : "Notice beside the dictation overlay: text under the title. Edit Selection with AI (rewrites the text selected in another app): ",
       "localizations" : {
@@ -13354,6 +13363,9 @@
         }
       }
     },
+    "SpeechText couldn't make the recording's files on this Mac." : {
+      "comment" : "Notice text under 'Couldn't start taking notes': the disk refused, for a reason other than being full."
+    },
     "SpeechText Debug Log" : {
       "comment" : "Debug Log window: window title.",
       "localizations" : {
@@ -13370,6 +13382,12 @@
           }
         }
       }
+    },
+    "SpeechText is taking notes on a call. Install the update anyway?" : {
+      "comment" : "Alert title, when an update is installed while SpeechText records a call. Buttons: Install and Relaunch, and Cancel."
+    },
+    "SpeechText is taking notes on a call. Quit anyway?" : {
+      "comment" : "Alert title, when SpeechText is quit while it records a call. Buttons: Quit and Cancel."
     },
     "SpeechText Settings" : {
       "comment" : "Title of the Settings window (shown in the Window menu and Mission Control). SpeechText is the app's name.",
@@ -13915,6 +13933,12 @@
         }
       }
     },
+    "Stop Taking Notes" : {
+      "comment" : "Menu bar menu: ends the call's recording; its elapsed time is drawn on the right. Title case."
+    },
+    "Stop taking notes first." : {
+      "comment" : "Tooltip on Settings › General's disabled Restart and Install and Relaunch buttons and on Setup's disabled language button, while a call is being recorded."
+    },
     "Style" : {
       "comment" : "Settings › Appearance: group heading over the overlay styles.",
       "localizations" : {
@@ -14084,6 +14108,9 @@
           }
         }
       }
+    },
+    "Take Notes" : {
+      "comment" : "Menu bar menu: starts recording a call and taking notes on it. The Notetaker, behind a hidden switch for now. Title case."
     },
     "Talk instead of typing" : {
       "comment" : "Setup window, welcome step: the large title.",
@@ -15069,6 +15096,9 @@
         }
       }
     },
+    "The recording ends, and what was recorded is kept." : {
+      "comment" : "Alert text under 'SpeechText is taking notes on a call. Quit anyway?' and the same question about an update."
+    },
     "The request timed out. Retry from History." : {
       "comment" : "Error text when the speech provider didn't answer in time.",
       "localizations" : {
@@ -15443,6 +15473,9 @@
         }
       }
     },
+    "This Mac's disk is full." : {
+      "comment" : "Notice text under 'Couldn't start taking notes'."
+    },
     "This Mac." : {
       "comment" : "Settings › Your server: where the address leads",
       "localizations" : {
@@ -15629,6 +15662,9 @@
           }
         }
       }
+    },
+    "This version of SpeechText can't hear a call." : {
+      "comment" : "Notice text under 'Nothing to record yet'."
     },
     "Three quick settings" : {
       "comment" : "Setup window, permissions: title when Dictation must be turned on too.",

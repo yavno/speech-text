@@ -63,6 +63,7 @@ across a bundle-identifier rename.
 | `modelNoticesShown` | The IDs of lifecycle notices already shown (`ModelNotice.id`, such as `moved:<key>:<old model>`), so each is told once. Machine-local | absent |
 | `microphoneNoticeShown` | The one-time notice that Automatic recorded with the Mac's microphone instead of Bluetooth headphones was shown. Machine-local | `false` |
 | `overlayOrigin` | Where the user dragged the inline overlay: the strip's bottom-left corner as `"x,y"` in screen coordinates; empty means the bottom-right corner. Machine-local, not in `portable` | `""` |
+| `notetaker` | The Notetaker, half built: no screen shows this switch, and with it off nothing of the Notetaker runs. Read once, at launch. Machine-local, not in `portable` | `false` |
 | `recordDictationTraces` | Debug Log › Record traces: save each streamed inline dictation to `Traces/` (dictated text in plain text); machine-local, not in `portable` | `false` |
 | `hasRegisteredLaunchAtLogin` | One-shot marker: on the launch it is not set, the app registers itself as a login item (default ON) and sets it, so a user who later switches it off is not re-registered. While setup is showing, its Permissions step does this instead | `false` |
 | `onboardingCompleted` | Setup was finished, or the install predates it. Absent on a new install until its first launch decides: `false` while setup is unfinished; not in `portable` | absent |
