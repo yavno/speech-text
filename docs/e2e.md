@@ -197,14 +197,18 @@ shortcuts and judge a paste. By hand, in any build, until the notetaker can hear
    ```
 
 2. Switch the notetaker on and restart the app: `defaults write app.speech-text.SpeechText notetaker -bool YES`.
-3. *Take Notes* in the menu bar menu plays the two files in real time, as what the microphone
-   and the call would have given, and then silence. Nothing is heard, and neither the
+3. *Take Notes* in the menu bar menu asks, the first time, whether the others were told; *Start
+   Taking Notes* then plays the two files in real time, as what the microphone and the call
+   would have given, and then silence. Nothing is heard, and neither the
    microphone nor any permission is used.
-4. After *Stop Taking Notes* the note and its `.m4a`, the microphone on the left and the call
-   on the right, are in a folder of their own under `Notetaker/Waiting`, since there is no
-   notes folder to choose yet.
+4. After *Stop*, on the strip or in the menu, the note and its `.m4a`, the microphone on the
+   left and the call on the right, are in the folder chosen in Settings › Notetaker. With none
+   chosen they are in a folder of their own under `Notetaker/Waiting`, and the strip asks where
+   they should go.
 
-`defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again. With
+`defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again;
+`consentGiven` and `notesFolder`, deleted the same way, bring back the two questions of a first
+call. With
 one of the two files missing the call is recorded without that track, and with neither the app
 says there is nothing to record.
 

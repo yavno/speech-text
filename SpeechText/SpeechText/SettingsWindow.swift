@@ -111,17 +111,21 @@ enum SettingsAnchor: String {
 
 /// The sidebar's entries, in the order the sidebar lists them.
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, dictation, models, privacy, apiKeys
+    case general, appearance, dictation, models, notetaker, privacy, apiKeys
 
     var id: String { rawValue }
 
     /// Three runs in the sidebar: the app itself; a dictation — how you give it, and the
-    /// models that turn it into text and rewrite it; and what is kept, sent and allowed.
-    static let groups: [[SettingsCategory]] = [
-        [.general, .appearance],
-        [.dictation, .models],
-        [.privacy, .apiKeys],
-    ]
+    /// models that turn it into text and rewrite it, with the notes taken on a call, which
+    /// borrow both; and what is kept, sent and allowed.
+    @MainActor static var groups: [[SettingsCategory]] {
+        [[.general, .appearance], [.dictation, .models, .notetaker], [.privacy, .apiKeys]].map { $0.filter(shown.contains) }
+    }
+
+    /// The categories there are: Notetaker only with its hidden switch on, read once at launch.
+    @MainActor static var shown: [SettingsCategory] {
+        allCases.filter { $0 != .notetaker || AppState.current?.notetaker != nil }
+    }
 
     var title: LocalizedStringResource {
         switch self {
@@ -130,6 +134,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .dictation: "Dictation"
         // One page for both models, since a dictation passes through them in turn (#247).
         case .models: "Models"
+        case .notetaker: "Notetaker"
         case .privacy: "Privacy & Data"
         case .apiKeys: "API Keys"
         }
@@ -141,6 +146,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: "paintpalette"
         case .dictation: "mic"
         case .models: "cpu"
+        case .notetaker: "person.wave.2"
         case .privacy: "hand.raised"
         case .apiKeys: "key"
         }
@@ -153,6 +159,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: "How the recording overlay and the Record Window look."
         case .dictation: "How you dictate: the shortcuts, the microphone, your languages and how the text is written."
         case .models: "What turns your voice into text, and what rewrites it — on this Mac, online or on your own server."
+        case .notetaker: "Where the notes on a call go, what they look like, and what happens before one is recorded."
         case .privacy: "What is kept on this Mac, what is sent, and what macOS allows."
         case .apiKeys: "Every key SpeechText holds. The ones your choices use come first."
         }

@@ -337,6 +337,9 @@
         }
       }
     },
+    "%@ — not available now. New notes are kept on this Mac." : {
+      "comment" : "Settings › Notetaker: under Folder, when the chosen folder is not there (a drive unplugged). %@ is its path."
+    },
     "%@ of %@ left" : {
       "comment" : "Usage page, Limits: what is left of a rate limit, e.g. 13,999 of 14,400 left.",
       "localizations" : {
@@ -1074,6 +1077,98 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld записи"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld notes can be moved once your folder is available." : {
+      "comment" : "Settings › Notetaker: under 'Notes kept on this Mac'. %lld is their number.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld note can be moved once your folder is available."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld notes can be moved once your folder is available."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld notes can be moved to your folder." : {
+      "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', beside the Move to Folder button. %lld is their number.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld note can be moved to your folder."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld notes can be moved to your folder."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld notes couldn't be moved and are still on this Mac." : {
+      "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', after a move that failed for some. %lld is how many are left.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld note couldn't be moved and is still on this Mac."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld notes couldn't be moved and are still on this Mac."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld notes wait here until you choose a folder." : {
+      "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', when no folder was chosen. %lld is their number.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld note waits here until you choose a folder."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld notes wait here until you choose a folder."
                 }
               }
             }
@@ -2011,6 +2106,9 @@
           }
         }
       }
+    },
+    "A note made today goes into %@." : {
+      "comment" : "Settings › Notetaker: under Layout. %@ is a folder inside the notes folder, such as 2026/12."
     },
     "A retry from History is sent to Groq, since Apple can't transcribe a saved recording." : {
       "comment" : "Settings › Privacy & Data › What leaves this Mac › Your voice: second sentence when Apple Dictation is in use and a Groq key is stored. Groq is a company name.",
@@ -2950,6 +3048,9 @@
         }
       }
     },
+    "All notes are in the folder itself." : {
+      "comment" : "Settings › Notetaker: under Layout, when notes go into no subfolders."
+    },
     "Allow" : {
       "comment" : "Button that asks macOS for a permission (the microphone).",
       "localizations" : {
@@ -3375,6 +3476,9 @@
         }
       }
     },
+    "Audio" : {
+      "comment" : "Settings › Notetaker: row: what becomes of a call's recording."
+    },
     "Audio engine failed to start: %@" : {
       "comment" : "Error when the microphone can't start. %@ is the system's error message.",
       "localizations" : {
@@ -3585,6 +3689,12 @@
         }
       }
     },
+    "Before every recording" : {
+      "comment" : "Settings › Notetaker: choice of 'Consent reminder': asked each time."
+    },
+    "Beside the note" : {
+      "comment" : "Settings › Notetaker: choice of Audio: the file goes into the note's own folder."
+    },
     "Best quality" : {
       "comment" : "Settings › Speech to text / AI Rewrite: badge on the local model with the best quality this Mac can run.",
       "localizations" : {
@@ -3686,6 +3796,12 @@
           }
         }
       }
+    },
+    "By year" : {
+      "comment" : "Settings › Notetaker: choice of Layout: a subfolder for each year."
+    },
+    "By year and month" : {
+      "comment" : "Settings › Notetaker: choice of Layout: a subfolder for each year, and in it one for each month."
     },
     "Can be used for %@" : {
       "comment" : "Settings › API Keys: VoiceOver label of a grey role tag. %@ is a Settings page name: Speech to text or AI Rewrite.",
@@ -4010,6 +4126,9 @@
         }
       }
     },
+    "Choose…" : {
+      "comment" : "Settings › Notetaker: button that opens the panel for choosing the notes folder."
+    },
     "Choose a %@ model in Settings to edit text with AI." : {
       "comment" : "Notice beside the dictation overlay: text under the title. Edit Selection with AI (rewrites the text selected in another app): %@ is the AI provider's name, e.g. Ollama.",
       "localizations" : {
@@ -4145,6 +4264,9 @@
           }
         }
       }
+    },
+    "Choose the folder for your call notes." : {
+      "comment" : "The panel for choosing the notetaker's folder: the sentence at its top."
     },
     "Chosen for %lld dictations in History" : {
       "comment" : "Prompts page: tooltip on a prompt's use count. %lld is how many dictations in History AI Rewrite chose this prompt for.",
@@ -4460,6 +4582,9 @@
           }
         }
       }
+    },
+    "Consent reminder" : {
+      "comment" : "Settings › Notetaker: row: how often the app reminds the user to ask the others for their consent to being recorded."
     },
     "Continue" : {
       "comment" : "Setup window: footer button that goes to the next step.",
@@ -6347,6 +6472,9 @@
         }
       }
     },
+    "File name" : {
+      "comment" : "Settings › Notetaker: row: the pattern notes are named by."
+    },
     "Fill in:" : {
       "comment" : "Settings › Your server: before the names that fill in a server's default address",
       "localizations" : {
@@ -6449,6 +6577,9 @@
         }
       }
     },
+    "Folder" : {
+      "comment" : "Settings › Notetaker: row: the folder call notes are saved in."
+    },
     "Follow SpeechText" : {
       "comment" : "Settings › General: row with links to the website and GitHub. SpeechText is the app's name.",
       "localizations" : {
@@ -6466,6 +6597,12 @@
         }
       }
     },
+    "Follows the folder: Obsidian in an Obsidian vault, Markdown anywhere else." : {
+      "comment" : "Settings › Notetaker: under Note style, when it is Automatic. Obsidian is an app; a vault is its word for a folder of notes."
+    },
+    "Follows the folder, which isn't available now." : {
+      "comment" : "Settings › Notetaker: under Note style, when it is Automatic and the notes folder is not there (a drive unplugged). What follows the folder is the style."
+    },
     "For %@" : {
       "comment" : "Home and History: a row's tag for a dictation saved offline. %@ is the app it was for.",
       "localizations" : {
@@ -6482,6 +6619,9 @@
           }
         }
       }
+    },
+    "For example, %@.md" : {
+      "comment" : "Settings › Notetaker: under File name: a name the pattern gives. %@ is that name, such as 2026-12-16 14.02 FaceTime."
     },
     "For your %@" : {
       "comment" : "Settings › Speech to text / AI Rewrite › Models on this Mac: note after the heading. %@ is the chip and memory, e.g. M1 Pro, 32 GB.",
@@ -7135,6 +7275,9 @@
         }
       }
     },
+    "How notes name you. Left empty, you are “Me”." : {
+      "comment" : "Settings › Notetaker: under Your name. “Me” is the word the note uses for the user."
+    },
     "How the long dash speech models write is drawn, in dictations and AI output alike." : {
       "comment" : "Settings › Dictation › Text › Dashes: row text.",
       "localizations" : {
@@ -7296,6 +7439,9 @@
           }
         }
       }
+    },
+    "In an attachments folder" : {
+      "comment" : "Settings › Notetaker: choice of Audio: the file goes into a folder named attachments beside the note."
     },
     "In any app, your words would be typed as you said them." : {
       "comment" : "Setup window, Try it step: when AI could not answer — what happens then in real use.",
@@ -8136,6 +8282,9 @@
         }
       }
     },
+    "Layout" : {
+      "comment" : "Settings › Notetaker: row: which subfolders notes go into."
+    },
     "Leave yourself a quick note — by voice or by keyboard — and SpeechText sorts it into categories for you." : {
       "comment" : "The Notepad page (not built yet): its lead under the title.",
       "localizations" : {
@@ -8340,6 +8489,9 @@
         }
       }
     },
+    "Many places require everyone on a call to agree to being recorded, so SpeechText reminds you to tell the others before it records." : {
+      "comment" : "Settings › Notetaker: under Consent reminder."
+    },
     "Mark setup as done. Everything it asks is in Settings." : {
       "comment" : "Home page: tooltip on Skip in the setup card.",
       "localizations" : {
@@ -8356,6 +8508,12 @@
           }
         }
       }
+    },
+    "Markdown now, because the folder isn't in an Obsidian vault." : {
+      "comment" : "Settings › Notetaker: under Note style, when it is Automatic. Markdown is a text format, Obsidian an app, a vault its word for a folder of notes."
+    },
+    "Me" : {
+      "comment" : "Settings › Notetaker: gray text in the empty Your name field: how notes name the user then."
     },
     "Measure again…" : {
       "comment" : "Usage page, How this is counted: button that opens the typing test again.",
@@ -8680,6 +8838,9 @@
         }
       }
     },
+    "Move to Folder" : {
+      "comment" : "Settings › Notetaker: button that moves notes kept by the app into the user's notes folder. Title case in English."
+    },
     "Name" : {
       "comment" : "Prompts page, editing a prompt: placeholder of the prompt's name field.",
       "localizations" : {
@@ -8696,6 +8857,9 @@
           }
         }
       }
+    },
+    "Names and files are written out, with no links." : {
+      "comment" : "Settings › Notetaker: under Note style, for Plain."
     },
     "Names and terms you add there are spelled exactly as you write them." : {
       "comment" : "Prompts page, What else AI Rewrite is told: tile text when the Dictionary is empty. 'There' is the Dictionary page.",
@@ -9309,6 +9473,9 @@
         }
       }
     },
+    "Not chosen yet. Notes are kept on this Mac, and SpeechText asks where they go after a call." : {
+      "comment" : "Settings › Notetaker: under Folder, before one is chosen."
+    },
     "Not chosen yet. Say something that fits its “When to use” with %@, and it shows up here." : {
       "comment" : "Prompts page, Last chosen for: shown when no dictation used this prompt. %@ is the AI Rewrite keyboard shortcut, e.g. ⌃⇧Q.",
       "localizations" : {
@@ -9479,6 +9646,9 @@
         }
       }
     },
+    "Note style" : {
+      "comment" : "Settings › Notetaker: row: how notes are written (Obsidian, Markdown or Plain)."
+    },
     "Notepad" : {
       "comment" : "The Notepad page's name (not built yet) — in the window's sidebar.",
       "localizations" : {
@@ -9495,6 +9665,12 @@
           }
         }
       }
+    },
+    "Notes" : {
+      "comment" : "Settings › Notetaker: heading of the group about notes: the folder, the style, the file name."
+    },
+    "Notes kept on this Mac" : {
+      "comment" : "Settings › Notetaker: row shown when some notes are not in the user's folder yet."
     },
     "Notetaker" : {
       "comment" : "The Notetaker page's name (not built yet) — in the window's sidebar.",
@@ -9913,6 +10089,9 @@
         }
       }
     },
+    "Obsidian now, because the folder is in an Obsidian vault." : {
+      "comment" : "Settings › Notetaker: under Note style, when it is Automatic. Obsidian is an app; a vault is its word for a folder of notes."
+    },
     "Off" : {
       "comment" : "State of a switch: off.",
       "localizations" : {
@@ -10134,6 +10313,9 @@
         }
       }
     },
+    "Once" : {
+      "comment" : "Settings › Notetaker: choice of 'Consent reminder': asked only before the first recording."
+    },
     "Once AI Rewrite has a provider — a key, or a model on this Mac — it reads what you said, or what you asked for, and picks the prompt whose “When to use” fits." : {
       "comment" : "Prompts page: text at the top when AI Rewrite has no provider. “When to use” is the name of a field.",
       "localizations" : {
@@ -10224,6 +10406,12 @@
           }
         }
       }
+    },
+    "One file a call, with you on the left and the others on the right." : {
+      "comment" : "Settings › Notetaker: under Audio: one stereo recording for each call, left and right being its channels."
+    },
+    "One folder" : {
+      "comment" : "Settings › Notetaker: choice of Layout: every note in the folder itself."
     },
     "One key, used for both." : {
       "comment" : "Settings › API Keys: note under a key used for both Speech to text and AI Rewrite.",
@@ -10876,6 +11064,9 @@
           }
         }
       }
+    },
+    "Plain" : {
+      "comment" : "Settings › Notetaker: choice of Note style: plain text with no links."
     },
     "Plain HTTP: anyone on this network can read what's sent. Use https:// if the server has it." : {
       "comment" : "Settings › Your server: warning for an unencrypted address off this Mac",
@@ -16329,6 +16520,9 @@
         }
       }
     },
+    "Use {date}, {time}, {app} and {title}. The title is the call's when it has one, and the app's name when it doesn't." : {
+      "comment" : "Settings › Notetaker: under File name. Keep the words in braces as they are: they are typed into the field."
+    },
     "Use the AI Rewrite server?" : {
       "comment" : "Settings › Your server: offers the address already set for AI Rewrite",
       "localizations" : {
@@ -19431,6 +19625,21 @@
           }
         }
       }
+    },
+    "When a call starts" : {
+      "comment" : "Settings › Notetaker: heading of the group about what happens before a call is recorded."
+    },
+    "Where the notes on a call go, what they look like, and what happens before one is recorded." : {
+      "comment" : "Settings › Notetaker: the line under the page's title."
+    },
+    "With a link to the audio that any Markdown app opens." : {
+      "comment" : "Settings › Notetaker: under Note style, for Markdown."
+    },
+    "With links to people and the audio playing inside the note, as Obsidian has them." : {
+      "comment" : "Settings › Notetaker: under Note style, for Obsidian, an app."
+    },
+    "Your name" : {
+      "comment" : "Settings › Notetaker: row: how notes name the user."
     }
   },
   "version" : "1.0"

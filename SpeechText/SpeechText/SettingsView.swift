@@ -180,6 +180,7 @@ struct SettingsView: View {
         case .appearance: appearancePage
         case .dictation: dictationPage
         case .models: ModelsPage(openPresets: openPresets)
+        case .notetaker: if let notetaker = AppState.current?.notetaker { NotetakerSettingsPage(notetaker: notetaker, window: window) }
         case .privacy: privacyPage
         case .apiKeys: apiKeysPage
         }

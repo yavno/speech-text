@@ -204,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Nothing of the Notetaker exists with its switch off.
         if !isSnapshotRun, let notetaker = NotetakerController.ifSwitchedOn() {
             appState.notetaker = notetaker
+            notetaker.recordingChanged = { [weak self] in self?.updateIcon() }
             rebuildMenu()
             notetaker.recover()
         }
@@ -449,10 +450,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return icon
     }
 
+    /// Red while something is listening: a dictation, or a call being recorded or paused. One
+    /// meaning for both, so a dictation that ends during a call leaves it on.
     private func updateIcon() {
-        statusItem.button?.image = Self.menuBarIcon(recording: appState.speechEngine.isRecording)
+        let isListening = appState.speechEngine.isRecording || appState.notetaker?.notetaker.isRecording == true
+        statusItem.button?.image = Self.menuBarIcon(recording: isListening)
         statusItem.button?.appearsDisabled = false
-        if appState.speechEngine.isRecording {
+        if isListening {
             statusItem.button?.contentTintColor = .red
         } else {
             statusItem.button?.contentTintColor = nil
@@ -497,8 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if notetaker.isRecording {
             item.title = String(localized: "Stop Taking Notes")
             item.action = #selector(stopTakingNotes)
-            let recorded = Duration.seconds(notetaker.call?.recorded ?? 0)
-            item.badge = NSMenuItemBadge(string: recorded.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2))))
+            item.badge = NSMenuItemBadge(string: recordedTime(notetaker.call?.recorded ?? 0))
         } else {
             item.title = String(localized: "Take Notes")
             item.action = #selector(takeNotes)
