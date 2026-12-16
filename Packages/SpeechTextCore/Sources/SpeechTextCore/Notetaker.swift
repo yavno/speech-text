@@ -50,9 +50,27 @@ public final class Notetaker {
     /// Calls whose files are being worked on: a recovery started meanwhile leaves them out.
     @ObservationIgnored private var busy: Set<UUID> = []
 
-    // A test's ways in: to a disk that fills up, and to the disk between two steps of a stop.
+    /// The moves, one after the other whoever asks: two at once could choose one name.
+    @ObservationIgnored private var lane: Task<Void, Never>?
+    /// Moves asked for and not done.
+    @ObservationIgnored private var movesAhead = 0
+    /// Where this process has moved notes, for whoever still knows one as waiting.
+    @ObservationIgnored private var movedNotes: [UUID: URL] = [:]
+
+    /// How long a start waits for the notes folder to answer, in seconds. A folder on a server
+    /// that is gone may take minutes to, and the call is under way. A first guess, with no
+    /// measurement behind it: long for a disk that has to wake, short for a greeting lost.
+    public nonisolated static let folderPatience: TimeInterval = 2
+
+    // A test's ways in: to the folder as it is asked, to a disk that fills up, and to the disk between two steps of a stop.
     @ObservationIgnored var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
+    @ObservationIgnored var folderAsked: @Sendable () -> Void = {}
+    @ObservationIgnored var folderPatience = Notetaker.folderPatience
     @ObservationIgnored var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
+    @ObservationIgnored var beforeClaim: @Sendable () -> Void = {}
+    @ObservationIgnored var nameLost: @Sendable () -> Void = {}
+    /// Where what a crash left of a move is cleared away, one after the other.
+    @ObservationIgnored let clearing = DispatchQueue(label: "SpeechText.Notetaker.clearing", qos: .utility)
 
     /// `support` is the notetaker's own folder under Application Support.
     public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system) {
@@ -65,11 +83,34 @@ public final class Notetaker {
     /// count: its audio is safe in its journal, and the next launch saves it.
     public var isRecording: Bool { isStarting || (call.map { $0.phase != .ended } ?? false) }
 
+    /// Starts recording a call, once the user has agreed to tell the others where that is due
+    /// (`NotetakerSettings.isConsentDue`): `consents` asks, nothing begins until it has answered,
+    /// and nil is returned for a no. The settings are read again after it, since it may stand for
+    /// as long as it likes. Whether the folder is in a vault, which decides the style, is asked
+    /// within the start, so that from the yes on there is a start to stop.
+    public func start(app: String, title: String? = nil, settings read: () -> NotetakerSettings, consents: () async -> Bool,
+                      microphone: CallAudioSource, call source: CallAudioSource) async throws -> CallSession? {
+        guard !isRecording else { throw CallStartError.recording }
+        if read().isConsentDue, !(await consents()) { return nil }
+        let settings = read()
+        return try await start(app: app, title: title, folder: settings.folder, choosing: { settings.choices(isDirectory: $0) },
+                        microphone: microphone, call: source)
+    }
+
     /// Starts recording a call. `folder` is the notes folder, nil while none is chosen: that and
-    /// a folder out of reach hold up nothing, and the note waits under Application Support.
-    /// `choices` are the call's to its end, whatever Settings says meanwhile.
+    /// a folder out of reach hold up nothing, one that does not answer holds it up for
+    /// `folderPatience`, and the note waits under Application Support. `choices` are the call's to
+    /// its end, whatever Settings says meanwhile.
     public func start(app: String, title: String? = nil, folder: URL?, choices: NoteChoices,
                       microphone: CallAudioSource, call source: CallAudioSource) async throws -> CallSession {
+        try await start(app: app, title: title, folder: folder, choosing: { _ in choices }, microphone: microphone, call: source)
+    }
+
+    /// The choices, given what tells whether a folder is there.
+    private typealias Choosing = @Sendable ((URL) -> Bool) -> NoteChoices
+
+    private func start(app: String, title: String?, folder: URL?, choosing: @escaping Choosing,
+                       microphone: CallAudioSource, call source: CallAudioSource) async throws -> CallSession {
         guard !isRecording else { throw CallStartError.recording }
         let opening = Opening()
         self.opening = opening
@@ -78,17 +119,23 @@ public final class Notetaker {
             for waiter in starts { waiter.resume() }
             starts = []
         }
-        let id = UUID(), keeping = keeping(choices)
+        let id = UUID(), asked = folderAsked
         busy.insert(id)
         let session: CallSession
         do {
-            session = try await Self.open(id: id, app: app, title: title, folder: folder, keeping: keeping, clock: clock,
+            session = try await Self.open(id: id, app: app, title: title, folder: folder, keeping: keeping(choosing { _ in false }),
+                                          choosing: { isDirectory in
+                                              asked()
+                                              return choosing(isDirectory)
+                                          },
+                                          patience: folderPatience, clock: clock,
                                           microphone: microphone, call: source, write: journalWrite, opening: opening)
         } catch {
             busy.remove(id)
             throw error
         }
         call = session
+        let keeping = session.keeping
         session.outcome = Task {
             await session.waitUntilEnded()
             var outcome = await keeping.settle(keeping.journal(id), id: id, recovering: false) ?? CallOutcome(id: id, state: .leftAlone)
@@ -127,17 +174,31 @@ public final class Notetaker {
     /// on its device: past it this returns, and the start ends the call itself once it can. The
     /// system gives whoever it tells of the sleep 30 s (IORegisterForSystemPower, IOPMLib.h).
     public func stopBeforeSleep(limit: TimeInterval = 10) {
-        (opening.map { $0.end(within: limit) } ?? call)?.stop()
+        (opening.map { $0.end(within: limit) } ?? call)?.stop(.sleep)
     }
 
-    private nonisolated static func open(id: UUID, app: String, title: String?, folder: URL?, keeping: CallKeeping, clock: CallClock,
+    private nonisolated static func open(id: UUID, app: String, title: String?, folder chosen: URL?, keeping: CallKeeping,
+                                         choosing: @escaping Choosing, patience: TimeInterval, clock: CallClock,
                                          microphone: CallAudioSource, call: CallAudioSource,
                                          write: @escaping CallJournalWriter.Write, opening: Opening) async throws -> CallSession {
         var opened: CallSession?
         defer { opening.isOver(opened) }
         let started = NoteDate(clock.date(), in: clock.timeZone())
-        let places = NotePlaces(started: started, app: app, title: title, choices: keeping.choices) { path in
-            folder.map { keeping.exists($0.appendingPathComponent(path)) } ?? false
+        // `keeping` came with the choices of a call that has no folder, which it stays with when
+        // there is none or it does not answer.
+        var keeping = keeping
+        var folder: URL?
+        var places = NotePlaces(started: started, app: app, title: title, choices: keeping.choices) { _ in false }
+        if let chosen {
+            let asking = keeping
+            let answer = await Self.answer(of: chosen, within: patience) {
+                let choices = choosing { asking.isDirectory($0) }
+                return (choices, NotePlaces(started: started, app: app, title: title, choices: choices) { path in
+                    asking.isTaken(chosen.appendingPathComponent(path))
+                })
+            }
+            if let answer { (folder, keeping.choices, places) = (chosen, answer.0, answer.1) }
+            else { dlog("Notetaker", "the notes folder did not answer in time, the call goes on without it", level: .error) }
         }
         let start = CallJournalStart(id: id, started: started, app: app, title: title, audio: keeping.choices.audio,
                                      folder: folder, note: places.note)
@@ -151,7 +212,7 @@ public final class Notetaker {
             throw error
         }
         do {
-            let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping)
+            let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping, chosenFolder: chosen)
             try session.begin()
             opened = session
             return session
@@ -160,6 +221,46 @@ public final class Notetaker {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+
+    /// What `work` learns from a folder, or nil when it has not by then. It is asked on a thread
+    /// that may stay behind with it: a question to a volume that is gone cannot be taken back.
+    /// So a folder that has let one go past its limit is asked nothing more until that one is
+    /// answered, and is out of reach at once. Within the limit two may ask at a time: Settings
+    /// looking is no reason for a call to go without its folder.
+    nonisolated static func answer<T: Sendable>(of folder: URL, within limit: TimeInterval, _ work: @escaping @Sendable () -> T) async -> T? {
+        guard !silent.has(folder) else { return nil }
+        let first = First()
+        return await withCheckedContinuation { waiter in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let answer = work()
+                if first.isFirst() { waiter.resume(returning: answer) } else { silent.remove(folder) }
+            }
+            limits.asyncAfter(deadline: .now() + limit) {
+                // Before the race is decided, since the answer takes the folder out again after.
+                silent.add(folder)
+                if first.isFirst() { waiter.resume(returning: nil) } else { silent.remove(folder) }
+            }
+        }
+    }
+
+    /// The folders that owe an answer past its limit.
+    private nonisolated static let silent = SilentFolders()
+    /// Of its own, so that questions that fill the shared queue's threads do not hold up the
+    /// limit they are held to.
+    private nonisolated static let limits = DispatchQueue(label: "SpeechText.Notetaker.limits", qos: .userInitiated)
+
+    /// Looks at the notes folder for Settings and for a call's closing line: whether it is there,
+    /// and the style that follows it. One that does not answer is not there.
+    public nonisolated static func look(_ settings: NotetakerSettings) async -> (isThere: Bool, style: NoteStyle) {
+        guard let folder = settings.folder else { return (false, .markdown) }
+        return await answer(of: folder, within: folderPatience) {
+            func isDirectory(_ url: URL) -> Bool {
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+            }
+            return (isDirectory(folder), settings.folderStyle(isDirectory: isDirectory))
+        } ?? (false, .markdown)
     }
 
     /// What became of a call, once its recording has ended and its file and note are written —
@@ -187,7 +288,14 @@ public final class Notetaker {
             guard busy.insert(id).inserted else { continue }
             let outcome = await keeping.settle(keeping.journal(id), id: id, recovering: true)
             busy.remove(id)
+            // Settled again, its note may be somewhere else than a move left it.
+            movedNotes[id] = nil
             if let outcome { found.append(outcome) }
+        }
+        // What a crash left of notes that were moved. It may ask a folder that does not answer,
+        // and nobody waits for it.
+        for id in await Self.ids(in: keeping.waiting).filter({ !busy.contains($0) }) {
+            clearing.async { keeping.clearMoved(id) }
         }
         dlog("Notetaker", "recovery: \(found.count) journal(s)")
         return found
@@ -209,20 +317,92 @@ public final class Notetaker {
     public func waitingNotes() async -> [WaitingNote] {
         // Only its folders are asked for, which no choice moves.
         let keeping = keeping(NoteChoices(style: .markdown))
-        return await Self.ids(in: keeping.waiting).filter { !busy.contains($0) }.compactMap { id in
-            keeping.waitingNote(id).map { WaitingNote(id: id, url: $0) }
+        return await Self.notes(waitingIn: keeping).filter { !busy.contains($0.id) }
+    }
+
+    private nonisolated static func notes(waitingIn keeping: CallKeeping) async -> [WaitingNote] {
+        await ids(in: keeping.waiting).compactMap { id in keeping.waitingNote(id).map { WaitingNote(id: id, url: $0) } }
+    }
+
+    /// What became of the notes that waited when their move was asked for.
+    public struct Moved: Equatable, Sendable {
+        /// Where each that went is now.
+        public var notes: [UUID: URL] = [:]
+        /// Those that could not be moved, and wait on.
+        public var left: Set<UUID> = []
+
+        public init(notes: [UUID: URL] = [:], left: Set<UUID> = []) {
+            (self.notes, self.left) = (notes, left)
         }
     }
 
-    /// Moves a waiting note, with its audio, into the notes folder, and returns where it is now.
-    /// `choices` are the folder's, so the note's names and links are what they would have been.
+    /// Moves every note that waits into the notes folder. One that cannot be moved stays where it
+    /// waited and stops none of the others.
+    public func moveWaitingNotes(to folder: URL, choices: NoteChoices) async -> Moved {
+        var moved = Moved()
+        for note in await waitingNotes() {
+            if let url = await moveOrLog(note.id, to: folder, choices: choices) {
+                moved.notes[note.id] = url
+            } else {
+                moved.left.insert(note.id)
+            }
+        }
+        dlog("Notetaker", "moved \(moved.notes.count) waiting note(s), \(moved.left.count) left")
+        return moved
+    }
+
+    private func moveOrLog(_ id: UUID, to folder: URL, choices: NoteChoices) async -> URL? {
+        do {
+            return try await move(id, to: folder, choices: choices)
+        } catch {
+            dlog("Notetaker", "a waiting note could not be moved: \(logged(error))", level: .error)
+            return nil
+        }
+    }
+
+    /// Whether a move asked for now waits for another.
+    public var isMoving: Bool { movesAhead > 0 }
+
+    /// A call's outcome with its note where it is once the call is saved. One that began with no
+    /// folder chosen goes into the one chosen since (`CallOutcome.goes`); `folder` is that.
+    public func placed(_ outcome: CallOutcome, of call: CallSession, folder: URL?, choices: NoteChoices) async -> CallOutcome {
+        if let folder, outcome.goes(into: folder, chosenAtStart: call.chosenFolder), movedNotes[outcome.id] == nil {
+            _ = await moveOrLog(outcome.id, to: folder, choices: choices)
+        }
+        return asItIs(outcome)
+    }
+
+    /// The same for a note that was moved since, by whoever asked for it.
+    public func asItIs(_ outcome: CallOutcome) -> CallOutcome {
+        guard outcome.waits, let note = movedNotes[outcome.id] else { return outcome }
+        var outcome = outcome
+        (outcome.note, outcome.waits) = (note, false)
+        return outcome
+    }
+
+    /// Moves a waiting note, with its audio, into the notes folder, and returns where it is now:
+    /// for one that was moved while this waited its turn, where that put it. `choices` are the
+    /// folder's, so the note's names and links are what they would have been.
     public func move(_ id: UUID, to folder: URL, choices: NoteChoices) async throws -> URL {
-        let keeping = keeping(choices)
-        return try await exclusively(id) { try keeping.move(id, to: folder) }
+        let keeping = keeping(choices), before = lane
+        movesAhead += 1
+        let turn = Task {
+            defer { movesAhead -= 1 }
+            await before?.value
+            let url = try await exclusively(id) { [movedNotes] in
+                if keeping.waitingNote(id) == nil, let moved = movedNotes[id] { return moved }
+                return try keeping.move(id, to: folder)
+            }
+            // Before the next turn begins, which may be for this very note.
+            movedNotes[id] = url
+            return url
+        }
+        lane = Task { _ = try? await turn.value }
+        return try await turn.value
     }
 
     private func keeping(_ choices: NoteChoices) -> CallKeeping {
-        CallKeeping(support: support, choices: choices, encoder: encoder, reached: reached)
+        CallKeeping(support: support, choices: choices, encoder: encoder, reached: reached, beforeClaim: beforeClaim, nameLost: nameLost)
     }
 
     private func exclusively<T: Sendable>(_ id: UUID, _ work: @Sendable () throws -> T) async throws -> T {
@@ -236,6 +416,34 @@ public final class Notetaker {
     /// The calls with a folder in `directory`. Anything else in there is not the app's.
     private nonisolated static func ids(in directory: URL) async -> [UUID] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted().compactMap { UUID(uuidString: $0) }
+    }
+}
+
+/// Folders by how many questions each has left unanswered past the limit.
+private final class SilentFolders: @unchecked Sendable {
+    private let lock = NSLock()
+    private var owed: [String: Int] = [:]
+
+    func has(_ folder: URL) -> Bool { lock.withLock { owed[folder.path] != nil } }
+    func add(_ folder: URL) { lock.withLock { owed[folder.path, default: 0] += 1 } }
+    func remove(_ folder: URL) {
+        lock.withLock {
+            let left = (owed[folder.path] ?? 0) - 1
+            owed[folder.path] = left > 0 ? left : nil
+        }
+    }
+}
+
+/// Which of two threads came first.
+private final class First: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isTaken = false
+
+    func isFirst() -> Bool {
+        lock.withLock {
+            defer { isTaken = true }
+            return !isTaken
+        }
     }
 }
 
@@ -255,7 +463,7 @@ private final class Opening: @unchecked Sendable {
         let endsAtOnce = endsAtOnce
         lock.broadcast()
         lock.unlock()
-        if endsAtOnce { session?.stop() }
+        if endsAtOnce { session?.stop(.sleep) }
     }
 
     /// The call to end, waited for until `limit` is over; nil when there is none by then.

@@ -17,7 +17,9 @@
 #   - a value whose name says it is text — `text`, `transcript`, `partial`, `committed`,
 #     `delta`, `instruction`, `selection`, `record`, `reply`, `windowTitle`, the
 #     vocabulary's `terms` / `keyterms` / `keywords` / `vocabulary`, a call's `title`,
-#     `folder`, `speakerNames`, `participants` and `invited`, or any name ending
+#     `folder`, `speakerNames`, `participants` and `invited`, what its strip and its settings
+#     hold of those (`callName`, `notesFolder`, `folderShown`, `yourName`,
+#     `fileNamePattern`), or any name ending
 #     in `Text` / `Transcript` (`finalText`, `liveText`, `selection.text`, …) — unless it
 #     is only measured: `.count`, `.utf8.count`, `.utf16.count`, `.isEmpty`, `== nil`,
 #     `!= nil`, or `(x as NSString).length`.
@@ -79,7 +81,7 @@ function judge(s,   rest, name, last, chain) {
         # one is a shortcut'"'"'s, HotkeyManager'"'"'s `action.title`: one of four names written in our own
         # code (ShortcutAction), which no one can type into. Named whole, so that any other `title` is still read.
         if (chain == "action.title") continue
-        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited)$/ \
+        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited|notesFolder|folderShown|callName|yourName|fileNamePattern)$/ \
             || (last ~ /[a-z](Text|Transcript)$/ && last !~ /^(is|has|shows|wants|should)[A-Z]/))
             return "text-shaped value `" chain "`"
     }

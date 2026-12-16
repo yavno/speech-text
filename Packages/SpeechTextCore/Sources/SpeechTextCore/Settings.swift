@@ -174,6 +174,27 @@ public enum SettingsKeys {
     /// so that an app under a new identifier starts without it, and because any key in there
     /// tells a first launch that the app was used before (`OnboardingGate`).
     public static let notetaker = "notetaker"
+    /// The notes folder's path (`NotetakerSettings.folder`); absent until one is chosen. This and
+    /// the choices below are the user's own, so they are in `portable`: an app under a new name
+    /// that had lost the folder would keep every note to itself. Nothing writes any of them with
+    /// the switch off.
+    public static let notesFolder = "notesFolder"
+    /// `NoteStyle.rawValue`; empty while the style follows the folder.
+    public static let noteStyle = "noteStyle"
+    /// `NoteLayout.rawValue`.
+    public static let noteLayout = "noteLayout"
+    /// The pattern a note's file is named by (`NotePlaces`); empty for the default one.
+    public static let noteFileName = "noteFileName"
+    /// `NoteAudio.rawValue`: what becomes of a call's audio.
+    public static let callAudio = "callAudio"
+    /// How notes name the user; empty for "Me", in the note's language.
+    public static let yourNameInNotes = "yourNameInNotes"
+    /// `ConsentReminder.rawValue`: how often the user is asked to tell the others.
+    public static let consentReminder = "consentReminder"
+    /// The button of that question was pressed, whenever it was. Not in `portable`: an app under
+    /// a new identifier asks once more, which costs a click, where a mark carried over wrongly
+    /// would cost the question.
+    public static let consentGiven = "consentGiven"
 
     // Debug
     /// Whether inline dictations are written to `Traces/` for `DictationReplay`. Machine-
@@ -224,6 +245,7 @@ public enum SettingsKeys {
         promptPresets, defaultPresetID, aiModeInRecordWindow,
         appSkin, accentColor, technoPhosphor, glassTransparency, dockIconMode,
         hotkeyLayoutVersion,
+        notesFolder, noteStyle, noteLayout, noteFileName, callAudio, yourNameInNotes, consentReminder,
     ] + Provider.allCases.flatMap { provider in
         [provider.descriptor.speechModel, provider.descriptor.chatModel].compactMap { $0?.settingsKey }
     }
