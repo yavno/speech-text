@@ -486,6 +486,29 @@
         }
       }
     },
+    "%lld items in your notes folder aren't downloaded to this Mac. Calls in them aren't listed." : {
+      "comment" : "Notetaker page of the main window: over the list, when a cloud service (iCloud Drive, for example) keeps some of the folder's files or folders online only. %lld is their number.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld item in your notes folder isn't downloaded to this Mac. Calls in it aren't listed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld items in your notes folder aren't downloaded to this Mac. Calls in them aren't listed."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld languages" : {
       "comment" : "A model row's subtitle: how many languages the model knows (always two or more).",
       "localizations" : {
@@ -1626,6 +1649,9 @@
         }
       }
     },
+    "Draft" : {
+      "comment" : "Notetaker page of the main window: how a call's note stands: the call has ended and SpeechText may still have work on the note. One word."
+    },
     "Edit Selection" : {
       "comment" : "A shortcut's name in Settings › Shortcuts and in shortcut conflicts: edit the selected text by voice. Title case, like the other shortcut names (Inline Recording, AI Recording); the feature is called Edit selection everywhere else.",
       "localizations" : {
@@ -1778,6 +1804,9 @@
           }
         }
       }
+    },
+    "Final" : {
+      "comment" : "Notetaker page of the main window: how a call's note stands: SpeechText is done with it. One word."
     },
     "For a Tailscale address, use the https:// address “tailscale serve” gives the server." : {
       "comment" : "A request to the user's server was refused as plain HTTP, and the address is a Tailscale one: said after “macOS allows only https:// to this address.”, in the same places (under the Test button in Settings and Setup, where it wraps, and a dictation's or AI Rewrite's error). One sentence. “tailscale serve” is a command and stays as it is.",
@@ -2623,6 +2652,9 @@
         }
       }
     },
+    "No date" : {
+      "comment" : "Notetaker page of the main window: heading over the calls whose notes say no time, last in the list."
+    },
     "No dictations kept yet." : {
       "comment" : "Settings › History: what History holds, when it is empty.",
       "localizations" : {
@@ -2713,6 +2745,9 @@
           }
         }
       }
+    },
+    "Not saved yet" : {
+      "comment" : "Notetaker page of the main window: how a call stands: its recording could not be saved and is kept on this Mac. Short, for a tag."
     },
     "Notes not saved yet · %@" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording is safe, but its note and audio file could not be made. %@ is the call's app or title."
@@ -2859,6 +2894,9 @@
         }
       }
     },
+    "Only the %lld files changed last in your notes folder were read. Calls in the others aren't listed." : {
+      "comment" : "Notetaker page of the main window: over the list, when the folder has more Markdown files than are read. %lld is a fixed number in the thousands."
+    },
     "Open" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that opens the saved note. A verb, not the state of being open."
     },
@@ -2967,6 +3005,9 @@
     "Pause" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that pauses the recording. A verb."
     },
+    "Paused" : {
+      "comment" : "Notetaker page of the main window: a call's recording is paused. One word."
+    },
     "Paused · %@" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording is paused. %@ is the call's app or title; the time recorded follows it."
     },
@@ -3040,6 +3081,9 @@
           }
         }
       }
+    },
+    "Recording" : {
+      "comment" : "Notetaker page of the main window: the call is being recorded now. One word."
     },
     "Resume" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that goes on recording after a pause. A verb."
@@ -3130,7 +3174,7 @@
       }
     },
     "Saving notes…" : {
-      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the recording has ended and its file is being made."
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it, and the tag on that call on the Notetaker page: the recording has ended and its file is being made."
     },
     "Set your server's address in Settings › Models" : {
       "comment" : "Error shown when AI Rewrite is set to the user's own server but no address is stored. Settings › Models is a place in Settings.",
@@ -3351,6 +3395,9 @@
     "SpeechText couldn't write to your notes folder. You can move them there in Settings › Notetaker." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the folder is there, but the write failed. 'Them' is the notes."
     },
+    "SpeechText is done with this note." : {
+      "comment" : "Notetaker page of the main window: tooltip that says what 'Final' means."
+    },
     "Start Taking Notes" : {
       "comment" : "The notetaker's floating strip, before a call is recorded: the button that starts the recording. Title case in English."
     },
@@ -3484,6 +3531,9 @@
           }
         }
       }
+    },
+    "The call has ended, and its note isn't final yet." : {
+      "comment" : "Notetaker page of the main window: tooltip that says what 'Draft' means."
     },
     "The cheapest, for short clean-ups." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name.",
@@ -3807,7 +3857,7 @@
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: second line, when the Mac went to sleep during a call."
     },
     "The recording is kept on this Mac, and SpeechText tries again the next time it opens." : {
-      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', after the reason."
+      "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes not saved yet', after the reason. Also the Notetaker page: tooltip that says what 'Not saved yet' means."
     },
     "The rewrite failed: %@ (HTTP %lld)" : {
       "comment" : "AI Rewrite error. %@ is a sentence saying why (the service's own words, or one of the reasons below); %lld is the HTTP status code.",
@@ -3889,6 +3939,9 @@
         }
       }
     },
+    "This note says its call is still being recorded, but SpeechText isn't recording it on this Mac." : {
+      "comment" : "Notetaker page of the main window: tooltip that says what 'Unfinished' means: after a crash, or when another Mac is recording into the same folder."
+    },
     "To: Sarah" : {
       "comment" : "Home: the intro animation's AI example: the email's recipient line in Mail.",
       "localizations" : {
@@ -3907,7 +3960,7 @@
       }
     },
     "Today" : {
-      "comment" : "History: date filter, and the heading over today's dictations.",
+      "comment" : "History: date filter, and the heading over today's dictations; on the Notetaker page, over today's calls.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -3976,6 +4029,9 @@
           }
         }
       }
+    },
+    "Unfinished" : {
+      "comment" : "Notetaker page of the main window: how a call's note stands: it was left in the middle of the call's recording. One word."
     },
     "We recommend updating from %@. Download it in Settings." : {
       "comment" : "Notice text for a newer local model. %@ is the model in use.",
@@ -4154,7 +4210,7 @@
       }
     },
     "Yesterday" : {
-      "comment" : "When something happened: a History heading, and the time on a dictation's row on Home, History and Prompts.",
+      "comment" : "When something happened: a heading in History and on the Notetaker page, and the time on a dictation's row on Home, History and Prompts.",
       "localizations" : {
         "es" : {
           "stringUnit" : {

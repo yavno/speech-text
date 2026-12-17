@@ -90,6 +90,9 @@ public final class CallSession: @unchecked Sendable {
         shown = Shown(timeline: timeline)
     }
 
+    /// The call's title, or its app when no calendar named it.
+    public var name: String { start.title ?? start.app }
+
     public var phase: CallPhase { showing.withLock { shown.phase } }
 
     /// What went wrong with the recording: the write that failed and stopped it, or, once it has
@@ -155,7 +158,8 @@ public final class CallSession: @unchecked Sendable {
             // The stop waits for this very delivery to return, so it is made from another thread.
             fail(error)
             dlog("Notetaker", "the journal could not be written, stopping: \(logged(error))", level: .error)
-            DispatchQueue.global(qos: .userInitiated).async { self.stop() }
+            // Not the shared queue's, which questions to a folder that hangs may hold.
+            DispatchQueue(label: "SpeechText.CallSession.stop", qos: .userInitiated).async { self.stop() }
         }
     }
 
@@ -245,7 +249,7 @@ public final class CallSession: @unchecked Sendable {
     }
 
     /// Returns once every write of the note asked for so far is done.
-    func notesWritten() async {
+    public func notesWritten() async {
         await withCheckedContinuation { waiter in notes.async { waiter.resume() } }
     }
 
