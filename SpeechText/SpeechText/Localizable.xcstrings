@@ -8130,23 +8130,6 @@
         }
       }
     },
-    "Leave yourself a quick note — by voice or by keyboard — and SpeechText sorts it into categories for you." : {
-      "comment" : "The Notepad page (not built yet): its lead under the title.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Déjate una nota rápida, por voz o con el teclado, y SpeechText la clasifica por categorías."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Залиште собі коротку нотатку — голосом або з клавіатури, — і SpeechText розкладе її за категоріями."
-          }
-        }
-      }
-    },
     "Legacy models" : {
       "comment" : "Settings › Speech to text / AI Rewrite: row that unfolds a service's older models.",
       "localizations" : {
@@ -9469,23 +9452,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не використано"
-          }
-        }
-      }
-    },
-    "Notepad" : {
-      "comment" : "The Notepad page's name (not built yet) — in the window's sidebar.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notas"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нотатник"
           }
         }
       }
