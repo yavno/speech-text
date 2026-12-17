@@ -3008,12 +3008,46 @@ enum WindowSnapshots {
     /// Every window a run draws, by the name of its picture, in the order drawn.
     static let names: [String] =
         (OnboardingStep.named + [.done]).map(setupName) + MainPage.rail.map(mainName)
-        + SettingsCategory.shown.map(settingsName) + strips.map(\.name) + [recordWindowName]
+        + notetakerPages.dropFirst().map(\.name) + SettingsCategory.shown.map(settingsName) + strips.map(\.name) + [recordWindowName]
 
     nonisolated static func setupName(_ step: OnboardingStep) -> String { "setup-\(step.rawValue)" }
     nonisolated static func mainName(_ page: MainPage) -> String { "main-\(page.rawValue)" }
     nonisolated static func settingsName(_ category: SettingsCategory) -> String { "settings-\(category.rawValue)" }
     static let recordWindowName = "record-window"
+
+    /// The Notetaker page in each of its states, `main-notetaker` the first-use screen; none with its
+    /// switch off, when the page is the one that says "Soon". The folder and the calls are made up:
+    /// a run reads no folder for this page, not even one that `--defaults` names.
+    static var notetakerPages: [(name: String, folder: String?, listing: CallListing?, inHand: [CallInHand])] {
+        guard AppState.current?.notetaker != nil else { return [] }
+        let name = mainName(.notetaker), folder = NSHomeDirectory() + "/Documents/Vault/Calls", now = Date()
+        func call(_ title: String?, _ app: String, _ status: NoteStatus, daysAgo: Double, minutes: Double, people: [String] = [],
+                  languages: [String] = [], isWaiting: Bool = false) -> ListedCall? {
+            let started = now.addingTimeInterval(-daysAgo * 86_400)
+            let note = CallNote(id: UUID(), status: status, app: app, title: title, started: NoteDate(started, in: .current),
+                                ended: status == .recording ? nil : NoteDate(started.addingTimeInterval(minutes * 60), in: .current),
+                                participants: people, languages: languages)
+            let head = try? note.written(over: nil, words: NoteWords(language: "en"), choices: NoteChoices(style: .obsidian))
+            return head.flatMap { ListedCall(head: $0, of: URL(fileURLWithPath: "/\(title ?? app) \(daysAgo).md"), isWaiting: isWaiting) }
+        }
+        let calls = [
+            call(nil, "FaceTime", .final, daysAgo: 0.02, minutes: 12), call("Weekly sync", "Zoom", .final, daysAgo: 1, minutes: 45,
+                                                                            people: ["Me", "Oksana", "Taras"], languages: ["uk", "en"]),
+            call(nil, "Slack", .live, daysAgo: 1.1, minutes: 8), call("Spanish lesson", "Zoom", .final, daysAgo: 6, minutes: 64),
+            call(nil, "Telegram", .recording, daysAgo: 6.1, minutes: 0),
+        ].compactMap { $0 }
+        let waiting = [call(nil, "Zoom", .final, daysAgo: 0.1, minutes: 31, isWaiting: true),
+                       call(nil, "FaceTime", .final, daysAgo: 1.05, minutes: 5, isWaiting: true)].compactMap { $0 }
+        let notes = URL(fileURLWithPath: folder, isDirectory: true)
+        let inHand = CallInHand(id: UUID(), app: "Zoom", started: now.addingTimeInterval(-761), banner: CallBanner(state: .recording(761), callName: "Zoom"))
+        return [
+            (name, nil, nil, []),
+            (name + "-list", folder, CallListing(of: notes, .whole, calls: calls), [inHand]),
+            (name + "-empty", folder, CallListing(of: notes, .whole), []),
+            (name + "-kept-here", folder, CallListing(of: notes, .whole, calls: waiting + calls), []),
+            (name + "-away", folder, CallListing(of: notes, .away, calls: waiting), []),
+        ]
+    }
 
     /// The notetaker's strip in each of its states and in both skins, `strip-recording-techno`;
     /// none with its switch off. What each shows is made up, so no call is recorded for it.
@@ -3172,9 +3206,27 @@ extension AppDelegate {
         }
         setupWindow?.close()
 
-        for page in MainPage.rail where selection.includes(WindowSnapshots.mainName(page)) {
+        let notetakerPages = WindowSnapshots.notetakerPages
+        for page in MainPage.rail where selection.includes(WindowSnapshots.mainName(page)) && (page != .notetaker || notetakerPages.isEmpty) {
             showMainWindow(on: page)
             await WindowSnapshots.capture(mainWindow, WindowSnapshots.mainName(page), into: folder)
+        }
+        // The folder is written into this run's own settings, as the skin is below.
+        let notesFolder = UserDefaults.standard.string(forKey: SettingsKeys.notesFolder)
+        for page in notetakerPages where selection.includes(page.name) {
+            UserDefaults.standard.set(page.folder, forKey: SettingsKeys.notesFolder)
+            appState.notetaker?.pose((NotesFolderStatus(isThere: page.listing?.answer == .whole, style: .obsidian,
+                                                        waiting: Set((page.listing?.calls ?? []).filter(\.isWaiting).map(\.call))),
+                                      page.listing, page.inHand))
+            // The page decides what it is as it opens.
+            mainWindow?.navigation.page = .notepad
+            try? await Task.sleep(for: .milliseconds(100))
+            showMainWindow(on: .notetaker)
+            await WindowSnapshots.capture(mainWindow, page.name, into: folder, settling: .seconds(1))
+        }
+        if let notetaker = appState.notetaker {
+            notetaker.pose(nil)
+            UserDefaults.standard.set(notesFolder, forKey: SettingsKeys.notesFolder)
         }
 
         for category in SettingsCategory.shown where selection.includes(WindowSnapshots.settingsName(category)) {

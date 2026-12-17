@@ -330,6 +330,9 @@ final class NotetakerController {
 
     /// The page came into sight or went out of it, in the view `view`.
     func pageIsOpen(_ isOpen: Bool, in view: UUID) {
+        #if DEBUG
+        guard !isPosing else { return }
+        #endif
         if isOpen { pagesInSight.insert(view) } else { pagesInSight.remove(view) }
         guard page.isOpen == pagesInSight.isEmpty else { return }
         page.isOpen = isOpen
@@ -355,6 +358,20 @@ final class NotetakerController {
         guard settings.folder == Self.settings.folder, let seen = seen ?? folderStatus.map({ ($0.isThere, $0.style) }) else { return }
         folderStatus = NotesFolderStatus(isThere: seen.0, style: seen.1, waiting: waiting, after: folderStatus)
     }
+
+    #if DEBUG
+    /// For `scripts/window-snapshots.sh`: what the page shows, made up, with nothing read and no
+    /// call recorded. Nil goes back to what there is, and a page still in sight is not read either.
+    @ObservationIgnored private var isPosing = false
+    func pose(_ pose: (status: NotesFolderStatus, listing: CallListing?, inHand: [CallInHand])?) {
+        isPosing = pose != nil
+        pagesInSight = []
+        page.isOpen = false
+        folderStatus = pose?.status
+        page.pose(pose?.listing, pose?.inHand ?? [])
+        isRecording = pose?.inHand.contains { $0.state == .recording } == true
+    }
+    #endif
 
     // MARK: The notes folder
 
