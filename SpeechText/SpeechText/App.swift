@@ -514,22 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var notesTimer: Timer?
 
     @objc private func takeNotes() {
-        Task {
-            do {
-                try await appState.notetaker?.start()
-            } catch CallStartError.nothingToRecord {
-                appState.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record yet"),
-                                    detail: String(localized: "This version of SpeechText can't hear a call."), tint: .orange, duration: 8)
-            } catch {
-                let detail = switch (error as? CallStartError, CallTrouble(writing: error)) {
-                case (.recording?, _): String(localized: "A call is being recorded already.")
-                case (_, .diskFull): String(localized: "This Mac's disk is full.")
-                default: String(localized: "SpeechText couldn't make the recording's files on this Mac.")
-                }
-                appState.showStatus(icon: "exclamationmark.triangle.fill", title: String(localized: "Couldn't start taking notes"),
-                                    detail: detail, tint: .orange, duration: 8)
-            }
-        }
+        Task { await appState.notetaker?.takeNotes() }
     }
 
     @objc private func stopTakingNotes() {

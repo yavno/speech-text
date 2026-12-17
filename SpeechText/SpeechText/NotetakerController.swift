@@ -10,8 +10,8 @@ import SpeechTextCore
 /// says and asks is `CallBanner`'s, both in SpeechTextCore.
 ///
 /// There is one only with the hidden switch on (`SettingsKeys.notetaker`), read once at launch,
-/// and everything the Notetaker does in the app goes through it: the menu's items, its category
-/// in Settings, the strip, the launch recovery, the questions and the sleep observer are all
+/// and everything the Notetaker does in the app goes through it: the menu's items, its page in the
+/// main window, its category in Settings, the strip, the launch recovery, the questions and the sleep observer are all
 /// asked of an optional that is nil.
 @MainActor @Observable
 final class NotetakerController {
@@ -26,9 +26,11 @@ final class NotetakerController {
     private(set) var folderStatus: NotesFolderStatus?
     private(set) var isMoving = false
 
-    /// Told when a call begins or ends being recorded, whoever ended it: for the menu bar icon.
+    /// Whether a call is being recorded, for a view: `Notetaker.isRecording` as `refresh` last saw
+    /// it, since a session that ends by itself is not observable.
+    private(set) var isRecording = false
+    /// Told when that changes, whoever ended the recording: for the menu bar icon.
     @ObservationIgnored var recordingChanged: () -> Void = {}
-    @ObservationIgnored private var wasRecording = false
 
     static func ifSwitchedOn() -> NotetakerController? {
         UserDefaults.standard.bool(forKey: SettingsKeys.notetaker) ? NotetakerController() : nil
@@ -39,6 +41,7 @@ final class NotetakerController {
             .appendingPathComponent(E2EMode.supportFolderName, isDirectory: true)
             .appendingPathComponent("Notetaker", isDirectory: true)
         notetaker = Notetaker(support: support, encoder: AACCallEncoder())
+        page = NotetakerPageModel(notetaker, folder: { Self.settings.folder })
         scripted = support.appendingPathComponent("Scripted", isDirectory: true)
         // With no queue the block runs where the notification is posted, before the post
         // returns, and the Mac waits for that before it sleeps: so the stop is made here, on the
@@ -60,10 +63,31 @@ final class NotetakerController {
     /// says nothing: a strip at every launch for a call that is still in the way would be about
     /// something the user was told when it happened.
     func recover() {
-        Task(priority: .utility) { _ = await notetaker.recover(choices: await Self.choices(Self.settings)) }
+        Task(priority: .utility) {
+            _ = await notetaker.recover(choices: await Self.choices(Self.settings))
+            readCalls()
+        }
     }
 
     // MARK: A call
+
+    /// *Take Notes*, in the menu and on the page: what could not be started is said in a notice.
+    func takeNotes() async {
+        do {
+            try await start()
+        } catch CallStartError.nothingToRecord {
+            AppState.current?.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record yet"),
+                                         detail: String(localized: "This version of SpeechText can't hear a call."), tint: .orange, duration: 8)
+        } catch {
+            let detail = switch (error as? CallStartError, CallTrouble(writing: error)) {
+            case (.recording?, _): String(localized: "A call is being recorded already.")
+            case (_, .diskFull): String(localized: "This Mac's disk is full.")
+            default: String(localized: "SpeechText couldn't make the recording's files on this Mac.")
+            }
+            AppState.current?.showStatus(icon: "exclamationmark.triangle.fill", title: String(localized: "Couldn't start taking notes"),
+                                         detail: detail, tint: .orange, duration: 8)
+        }
+    }
 
     /// Records a call, once the user has been asked to tell the others where that is due. Throws
     /// when nothing could be recorded; a *Cancel* is no error.
@@ -84,11 +108,19 @@ final class NotetakerController {
             microphone: ScriptedCallSource(.microphone, in: scripted), call: ScriptedCallSource(.call, in: scripted))
         else { return }
         recording = call
+        page.took(call)
         refresh()
+        Task {
+            // The list has the note's place from the folder, so it is read once the note is there.
+            await call.notesWritten()
+            readCalls()
+        }
         Task {
             let outcome = await notetaker.outcome(of: call)
             dlog("Notetaker", "the call is \(outcome.state), trouble: \(outcome.trouble.map { "\($0)" } ?? "none")")
+            page.saved(outcome)
             refresh()
+            readCalls()
             await land(call, outcome)
         }
     }
@@ -124,7 +156,7 @@ final class NotetakerController {
         await look()
         // Its own move is no wait to speak of; somebody else's may be, and the line does not wait.
         let says = { (outcome: CallOutcome, isMoving: Bool) in
-            CallBanner(callName: Self.callName(call), ending: call.ending ?? .asked, outcome: outcome, callFolder: call.chosenFolder,
+            CallBanner(callName: call.name, ending: call.ending ?? .asked, outcome: outcome, callFolder: call.chosenFolder,
                        folder: Self.settings.folder, folderIsThere: self.folderStatus?.isThere == true,
                        folderWasLate: call.beganWithoutItsFolder, isMoving: isMoving)
         }
@@ -140,14 +172,17 @@ final class NotetakerController {
         await look()
         // Nothing is waited for from here, so no move can come between.
         outcome = notetaker.asItIs(outcome)
+        page.saved(outcome)
         // A line the user closed meanwhile is not shown again.
-        if isEarly, banners.banner(for: outcome.id) == nil { return }
+        if isEarly, banners.banner(for: outcome.id) == nil {
+            readCalls()
+            return
+        }
         ended[outcome.id] = Ended(call: call, outcome: outcome)
         banners.show(says(outcome, false), for: outcome.id)
         refresh()
+        readCalls()
     }
-
-    private static func callName(_ call: CallSession) -> String { call.start.title ?? call.start.app }
 
     private func press(_ button: CallBanner.Button) {
         let id = banners.shownID
@@ -181,7 +216,8 @@ final class NotetakerController {
     /// its file may be saved by the way.
     private func tryAgain(_ id: UUID) async {
         guard let asked = ended[id] else { return }
-        banners.show(CallBanner(state: .saving, callName: Self.callName(asked.call)), for: id)
+        banners.show(CallBanner(state: .saving, callName: asked.call.name), for: id)
+        page.took(asked.call)
         refresh()
         var found = await notetaker.recover(choices: await Self.choices(Self.settings))
         // Left out when it is being worked on already: still as it was, then.
@@ -192,7 +228,7 @@ final class NotetakerController {
     }
 
     /// With the app that opens Markdown on this Mac; shown in the Finder when there is none.
-    private static func open(_ note: URL) {
+    static func open(_ note: URL) {
         NSWorkspace.shared.open(note, configuration: NSWorkspace.OpenConfiguration()) { @Sendable _, error in
             guard error != nil else { return }
             Task { @MainActor in NSWorkspace.shared.activateFileViewerSelecting([note]) }
@@ -208,8 +244,9 @@ final class NotetakerController {
     /// while the strip is up so does a timer, once a second: for the time recorded, for a
     /// recording that ended by itself, and for a strip something has come to stand on.
     private func refresh() {
+        page.refresh(stopping: isStopping ? recording : nil)
         if let call = recording {
-            let banner = CallBanner(callName: Self.callName(call), phase: call.phase, recorded: call.recorded, isStopping: isStopping,
+            let banner = CallBanner(callName: call.name, phase: call.phase, recorded: call.recorded, isStopping: isStopping,
                                     ending: call.ending)
             if call.phase == .ended {
                 recording = nil
@@ -231,8 +268,8 @@ final class NotetakerController {
             strip = nil
         }
         tick(strip != nil)
-        if wasRecording != notetaker.isRecording {
-            wasRecording.toggle()
+        if isRecording != notetaker.isRecording {
+            isRecording.toggle()
             recordingChanged()
         }
     }
@@ -254,29 +291,74 @@ final class NotetakerController {
 
     /// Whoever waits for the button; not nil exactly while the strip asks.
     @ObservationIgnored private var consent: CheckedContinuation<Bool, Never>?
+    /// The same for the first-use screen, whose own button waits while the strip asks: the question
+    /// is being answered there.
+    private(set) var asksConsent = false
 
     /// Asks the user to tell the others (decision 35); when, and what waits for it, is
     /// `Notetaker.start`'s. *Cancel* stores nothing.
     private func consents() async -> Bool {
         let agreed = await withCheckedContinuation {
             consent = $0
+            asksConsent = true
             refresh()
         }
         guard agreed else { return false }
-        UserDefaults.standard.set(true, forKey: SettingsKeys.consentGiven)
+        giveConsent()
         Task { refresh() }
         return true
     }
 
+    /// The button was pressed, on the strip or on the first-use screen.
+    func giveConsent() { UserDefaults.standard.set(true, forKey: SettingsKeys.consentGiven) }
+
     private func answer(_ agreed: Bool) {
         consent?.resume(returning: agreed)
         consent = nil
+        asksConsent = false
         refresh()
+    }
+
+    // MARK: The page
+
+    /// What the page shows, and when it is read.
+    let page: NotetakerPageModel
+
+    /// The views that show the page now. A closed window's may say it is gone only after the next
+    /// window's has come.
+    @ObservationIgnored private var pagesInSight: Set<UUID> = []
+
+    /// The page came into sight or went out of it, in the view `view`.
+    func pageIsOpen(_ isOpen: Bool, in view: UUID) {
+        if isOpen { pagesInSight.insert(view) } else { pagesInSight.remove(view) }
+        guard page.isOpen == pagesInSight.isEmpty else { return }
+        page.isOpen = isOpen
+        if isOpen { Task { await lookForPage() } }
+    }
+
+    /// Reads the page anew, if it is open, whenever a call starts, ends, is saved or is moved.
+    func readCalls() {
+        guard page.isOpen else { return }
+        page.read()
+        Task { await lookForPage() }
+    }
+
+    /// The same as the page comes into sight in any way, which several notices may tell of at once:
+    /// a reading that is under way will do.
+    func readCallsIfIdle() { if !page.isReading { readCalls() } }
+
+    /// The page's look at the folder for the rows it shares with Settings. One without an answer
+    /// says nothing of the folder, which Settings and a call ask for themselves.
+    private func lookForPage() async {
+        let settings = Self.settings, seen = await Notetaker.lookForPage(settings)
+        let waiting = Set(await notetaker.waitingNotes().map(\.id))
+        guard settings.folder == Self.settings.folder, let seen = seen ?? folderStatus.map({ ($0.isThere, $0.style) }) else { return }
+        folderStatus = NotesFolderStatus(isThere: seen.0, style: seen.1, waiting: waiting, after: folderStatus)
     }
 
     // MARK: The notes folder
 
-    private static var settings: NotetakerSettings { NotetakerSettings { UserDefaults.standard.object(forKey: $0) } }
+    static var settings: NotetakerSettings { NotetakerSettings { UserDefaults.standard.object(forKey: $0) } }
 
     /// Off the main thread and for no longer than `Notetaker.folderPatience`, as everything that
     /// asks the folder: it may be on a server that does not answer.
@@ -294,7 +376,7 @@ final class NotetakerController {
 
     @ObservationIgnored private var picker: NSOpenPanel?
 
-    /// Asks for the notes folder: a sheet on Settings' window, or from the strip a panel of its
+    /// Asks for the notes folder: a sheet on the window it was asked in, or from the strip a panel of its
     /// own, after which the app the user was in has the front again.
     func chooseFolder(in window: NSWindow? = nil) {
         if let picker {
@@ -333,9 +415,14 @@ final class NotetakerController {
     /// was away, and Settings offers the move.
     private func use(_ folder: URL) {
         let takesNotes = Self.settings.nextFolderTakesWaitingNotes
+        // What was seen of the folder before says nothing of this one.
+        folderStatus = nil
         UserDefaults.standard.set(folder.path, forKey: SettingsKeys.notesFolder)
         dlog("Notetaker", "a notes folder was chosen, the first: \(takesNotes)")
-        Task { if takesNotes { await moveWaitingNotes() } else { await look() } }
+        Task {
+            if takesNotes { await moveWaitingNotes() } else { await look() }
+            readCalls()
+        }
     }
 
     func moveWaitingNotes() async {
@@ -356,6 +443,7 @@ final class NotetakerController {
         }
         banners.moved(moved.notes, folderIsThere: folderStatus?.isThere == true)
         refresh()
+        readCalls()
     }
 
     // MARK: Asked before the app goes

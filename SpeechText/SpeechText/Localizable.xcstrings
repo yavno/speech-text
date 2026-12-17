@@ -4146,6 +4146,9 @@
         }
       }
     },
+    "Choose a folder first." : {
+      "comment" : "Notetaker page of the main window, first-use screen: tooltip of the disabled 'Start Using Notetaker' button. A folder for the notes."
+    },
     "Choose a model" : {
       "comment" : "Home page, Engines: shown where a model's name goes when none is chosen.",
       "localizations" : {
@@ -7363,6 +7366,9 @@
         }
       }
     },
+    "I'll Tell the Others" : {
+      "comment" : "Notetaker page of the main window, first-use screen: button under a sentence to say to the others on a call, asking if they agree to be recorded. First person. Nothing is recorded by it. Title case in English."
+    },
     "In %lld dictations History keeps" : {
       "comment" : "Dictionary page: tooltip on the number of times a word was used. %lld is how many of the dictations still in History contain it.",
       "localizations" : {
@@ -8128,6 +8134,9 @@
           }
         }
       }
+    },
+    "Kept on this Mac" : {
+      "comment" : "Notetaker page of the main window: small tag on a call whose note is not in the user's notes folder yet. The note is what is kept."
     },
     "Kept on this Mac until you delete them." : {
       "comment" : "Settings › Privacy & Data › History › Dictations: caption at 'Forever'.",
@@ -9116,6 +9125,9 @@
         }
       }
     },
+    "No calls found in this folder. When you're on a call, press Take Notes here or in the menu bar." : {
+      "comment" : "Notetaker page of the main window: in place of the list, when none was found in the notes folder. Take Notes is the button on the page and the item in the menu bar menu."
+    },
     "No connection — saved to History" : {
       "comment" : "Notice beside the dictation overlay: title, one short line. a dictation couldn't be transcribed offline; its audio is in History.",
       "localizations" : {
@@ -9668,6 +9680,9 @@
     },
     "Notes" : {
       "comment" : "Settings › Notetaker: heading of the group about notes: the folder, the style, the file name."
+    },
+    "Notes folder: %@" : {
+      "comment" : "Notetaker page of the main window: quiet line under the page title. %@ is the folder's path, such as ~/Documents/Calls."
     },
     "Notes kept on this Mac" : {
       "comment" : "Settings › Notetaker: row shown when some notes are not in the user's folder yet."
@@ -10583,6 +10598,9 @@
         }
       }
     },
+    "Open Note" : {
+      "comment" : "Notetaker page of the main window: context menu of a call; opens its note in the app that opens Markdown files. Title case, as macOS menus are in English."
+    },
     "Open Privacy Settings" : {
       "comment" : "Button that opens System Settings › Privacy & Security › Speech Recognition.",
       "localizations" : {
@@ -10769,6 +10787,9 @@
           }
         }
       }
+    },
+    "Opens the note" : {
+      "comment" : "Notetaker page of the main window: VoiceOver hint on a call's row, what a press does."
     },
     "Optional" : {
       "comment" : "Setup window, welcome step: note after 'Your languages, for better accuracy'.",
@@ -11550,6 +11571,9 @@
         }
       }
     },
+    "Reading your notes…" : {
+      "comment" : "Notetaker page of the main window: in place of the list, or above the notes kept on this Mac, while the notes folder is being read: less than a second for most, half a minute and more for a slow server."
+    },
     "Ready" : {
       "comment" : "Setup window, AI step: badge on 'Online service' when a key is already connected.",
       "localizations" : {
@@ -11702,6 +11726,9 @@
           }
         }
       }
+    },
+    "Record a call you're on, and get a note with the recording in a folder you choose." : {
+      "comment" : "Notetaker page of the main window: line under the page title, once the Notetaker can be used. It promises no transcript."
     },
     "Record a conversation you're part of, then read who said what, get a summary and ask questions." : {
       "comment" : "The Notetaker page (not built yet): its lead under the title.",
@@ -13124,7 +13151,7 @@
       }
     },
     "Show in Finder" : {
-      "comment" : "Settings › Speech to text / AI Rewrite › Models on this Mac: link that opens the models' folder in Finder.",
+      "comment" : "Settings › Speech to text / AI Rewrite › Models on this Mac: link that opens the models' folder in Finder. Also the Notetaker page: beside the notes folder's path, and in a call's context menu, where it shows the note's file.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -13954,6 +13981,9 @@
         }
       }
     },
+    "Start Using Notetaker" : {
+      "comment" : "Notetaker page of the main window, first-use screen: the button that ends it and shows the list of calls. Title case in English."
+    },
     "Start recording" : {
       "comment" : "Record Window (the app's floating dictation window): tooltip on the record knob.",
       "localizations" : {
@@ -14125,7 +14155,7 @@
       }
     },
     "Stop Taking Notes" : {
-      "comment" : "Menu bar menu: ends the call's recording; its elapsed time is drawn on the right. Title case."
+      "comment" : "Menu bar menu, and the button on the Notetaker page: ends the call's recording; in the menu its elapsed time is drawn on the right. Title case."
     },
     "Stop taking notes first." : {
       "comment" : "Tooltip on Settings › General's disabled Restart and Install and Relaunch buttons and on Setup's disabled language button, while a call is being recorded."
@@ -14301,7 +14331,7 @@
       }
     },
     "Take Notes" : {
-      "comment" : "Menu bar menu: starts recording a call and taking notes on it. The Notetaker, behind a hidden switch for now. Title case."
+      "comment" : "Menu bar menu, and the button on the Notetaker page: starts recording a call and taking notes on it. The Notetaker, behind a hidden switch for now. Title case."
     },
     "Talk instead of typing" : {
       "comment" : "Setup window, welcome step: the large title.",
@@ -14810,6 +14840,9 @@
           }
         }
       }
+    },
+    "The calls in your notes folder are listed once it's available." : {
+      "comment" : "Notetaker page of the main window: shown when the notes folder is not there (a drive unplugged) or does not answer. 'It' is the folder."
     },
     "The card at the top of Home that plays each shortcut — Dictate, AI Rewrite and Edit." : {
       "comment" : "Settings › Appearance › Main window › Shortcut card on Home: row text. Dictate, AI Rewrite and Edit are the shortcuts' names.",
@@ -17093,6 +17126,9 @@
         }
       }
     },
+    "Where notes go" : {
+      "comment" : "Notetaker page of the main window, first-use screen: heading over the row where the notes folder is chosen."
+    },
     "Where should your speech become text?" : {
       "comment" : "Setup window, Speech step: the title.",
       "localizations" : {
@@ -17831,6 +17867,9 @@
         }
       }
     },
+    "You'll tell the others before you record." : {
+      "comment" : "Notetaker page of the main window, first-use screen: with a check mark, in place of the button 'I'll Tell the Others' once it was pressed."
+    },
     "You're all set" : {
       "comment" : "Setup window, Done step: the title.",
       "localizations" : {
@@ -17966,6 +18005,9 @@
           }
         }
       }
+    },
+    "Your notes folder is taking too long to answer. The list is read again once it does." : {
+      "comment" : "Notetaker page of the main window: above the list as it was last read, or in its place, when the notes folder did not answer for half a minute (a slow server, for example). 'It' is the folder: the list is read again by itself once the folder answers."
     },
     "Your own prompts and changes are replaced by the three that come with SpeechText." : {
       "comment" : "Prompts page: message in the confirmation before the built-in prompts are restored. SpeechText is the app's name.",
