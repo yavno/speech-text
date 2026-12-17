@@ -138,7 +138,7 @@ enum MainPage: String, CaseIterable, Identifiable {
     /// so the selected one still stands out from the rest.
     var hasFill: Bool { selectedSymbol != symbol }
 
-    var lead: LocalizedStringKey {
+    @MainActor var lead: LocalizedStringKey {
         switch self {
         // Home has no title row; nothing reads its lead.
         case .home: LocalizedStringKey(String())
@@ -147,13 +147,15 @@ enum MainPage: String, CaseIterable, Identifiable {
         case .prompts: "The instructions AI Rewrite follows — one for each kind of text you dictate."
         case .dictionary: "Teach SpeechText the words it gets wrong — names, product terms, code identifiers."
         case .notepad: "Leave yourself a quick note — by voice or by keyboard — and SpeechText sorts it into categories for you."
-        case .notetaker: "Record a conversation you're part of, then read who said what, get a summary and ask questions."
+        case .notetaker where isComingLater: "Record a conversation you're part of, then read who said what, get a summary and ask questions."
+        // No more than it does so far.
+        case .notetaker: "Record a call you're on, and get a note with the recording in a folder you choose."
         case .settings: "How SpeechText behaves — shortcuts, the look of its windows, formatting and permissions."
         }
     }
 
-    /// Not in the app yet, beyond this page's promise.
-    var isComingLater: Bool { [.notepad, .notetaker].contains(self) }
+    /// Not in the app yet, beyond this page's promise: the Notetaker unless its hidden switch is on.
+    @MainActor var isComingLater: Bool { self == .notepad || (self == .notetaker && AppState.current?.notetaker == nil) }
 }
 
 // MARK: - Colours
@@ -224,6 +226,12 @@ struct MainWindowView: View {
             PromptsView(actions: actions) { navigation.page = $0 }
         case .dictionary:
             DictionaryView(actions: actions)
+        case .notetaker:
+            if let notetaker = AppState.current?.notetaker {
+                NotetakerPageView(notetaker: notetaker)
+            } else {
+                MainPlaceholderPage(page: .notetaker)
+            }
         default:
             MainPlaceholderPage(page: navigation.page)
         }
@@ -432,8 +440,8 @@ private struct MainSidebarItemStyle: ButtonStyle {
 
 // MARK: - Pages not built yet
 
-/// A page the window has a place for but that is not built yet — Notepad and Notetaker:
-/// what it will hold.
+/// A page the window has a place for but that is not built yet — Notepad, and Notetaker
+/// with its switch off: what it will hold.
 struct MainPlaceholderPage: View {
     let page: MainPage
 

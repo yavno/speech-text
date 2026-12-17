@@ -48,7 +48,11 @@ public final class Notetaker {
     /// Whoever waits for a start under way to have its call, or to fail (`started`).
     @ObservationIgnored private var starts: [CheckedContinuation<Void, Never>] = []
     /// Calls whose files are being worked on: a recovery started meanwhile leaves them out.
-    @ObservationIgnored private var busy: Set<UUID> = []
+    @ObservationIgnored private var busy: Set<UUID> = [] {
+        didSet { for read in workedOn.keys { workedOn[read]?.formUnion(busy) } }
+    }
+    /// For each reading of the list under way, the calls that were worked on at any time during it.
+    @ObservationIgnored private var workedOn: [UUID: Set<UUID>] = [:]
 
     /// The moves, one after the other whoever asks: two at once could choose one name.
     @ObservationIgnored private var lane: Task<Void, Never>?
@@ -61,11 +65,17 @@ public final class Notetaker {
     /// that is gone may take minutes to, and the call is under way. A first guess, with no
     /// measurement behind it: long for a disk that has to wake, short for a greeting lost.
     public nonisolated static let folderPatience: TimeInterval = 2
+    /// How long the list waits for one answer, in seconds: one listing of a large folder on a server
+    /// may take longer than a call can wait, and nobody is kept from anything by this. A first
+    /// guess. Meanwhile the folder is asked nothing else for the list (`answer`).
+    public nonisolated static let listPatience: TimeInterval = 30
 
     // A test's ways in: to the folder as it is asked, to a disk that fills up, and to the disk between two steps of a stop.
     @ObservationIgnored var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
     @ObservationIgnored var folderAsked: @Sendable () -> Void = {}
     @ObservationIgnored var folderPatience = Notetaker.folderPatience
+    @ObservationIgnored var listPatience = Notetaker.listPatience
+    @ObservationIgnored var listStep = CallFolderScan.step
     @ObservationIgnored var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
     @ObservationIgnored var beforeClaim: @Sendable () -> Void = {}
     @ObservationIgnored var nameLost: @Sendable () -> Void = {}
@@ -156,17 +166,20 @@ public final class Notetaker {
     /// Ends the call being recorded, one that is only starting included, and returns once its
     /// journal is closed and flushed, or at once when none is recorded. The stop waits for the
     /// captures and the disk, so it is made on a thread that may wait: not this one, which draws
-    /// the menu, and none of Swift's own.
+    /// the menu, none of Swift's own, and none of the shared queue's, which questions to a folder
+    /// that hangs may hold.
     public func stop() async {
         await started()
         guard let call else { return }
         await withCheckedContinuation { waiter in
-            DispatchQueue.global(qos: .userInitiated).async {
+            Self.stops.async {
                 call.stop()
                 waiter.resume()
             }
         }
     }
+
+    private nonisolated static let stops = DispatchQueue(label: "SpeechText.Notetaker.stops", qos: .userInitiated)
 
     /// Ends the call being recorded before it returns, on the thread that asks: for the Mac about
     /// to sleep, which waits for that and for nothing handed on. A call that is only starting is
@@ -227,40 +240,82 @@ public final class Notetaker {
     /// that may stay behind with it: a question to a volume that is gone cannot be taken back.
     /// So a folder that has let one go past its limit is asked nothing more until that one is
     /// answered, and is out of reach at once. Within the limit two may ask at a time: Settings
-    /// looking is no reason for a call to go without its folder.
-    nonisolated static func answer<T: Sendable>(of folder: URL, within limit: TimeInterval, _ work: @escaping @Sendable () -> T) async -> T? {
-        guard !silent.has(folder) else { return nil }
+    /// looking is no reason for a call to go without its folder. Nor is the page reading, however
+    /// long that takes: what its questions are owed counts for the page alone (`Asker`), and it has
+    /// one of each kind with a folder at a time, the next waiting its turn without a thread, so that
+    /// however often it is opened over a folder that hangs, two threads are the most it costs.
+    nonisolated static func answer<T: Sendable>(of folder: URL, within limit: TimeInterval, for asker: Asker = .call,
+                                                _ work: @escaping @Sendable () -> T) async -> T? {
+        let questions = asker.questions, end = DispatchTime.now() + limit
+        guard !asker.heeds.contains(where: { $0.questions.isOverdue(folder) }) else { return nil }
+        if asker != .call {
+            guard await questions.turn(folder, by: end) else { return nil }
+            // Its page was closed while it waited.
+            guard !Task.isCancelled else { questions.isOver(folder); return nil }
+        }
         let first = First()
         return await withCheckedContinuation { waiter in
             DispatchQueue.global(qos: .userInitiated).async {
                 let answer = work()
-                if first.isFirst() { waiter.resume(returning: answer) } else { silent.remove(folder) }
+                if first.isFirst() { waiter.resume(returning: answer) } else { questions.answered(folder) }
+                if asker != .call { questions.isOver(folder) }
             }
-            limits.asyncAfter(deadline: .now() + limit) {
-                // Before the race is decided, since the answer takes the folder out again after.
-                silent.add(folder)
-                if first.isFirst() { waiter.resume(returning: nil) } else { silent.remove(folder) }
+            FolderQuestions.limits.asyncAfter(deadline: end) {
+                // Overdue before the late answer can take it back.
+                if first.isFirst({ questions.overdue(folder) }) { waiter.resume(returning: nil) }
             }
         }
     }
 
-    /// The folders that owe an answer past its limit.
-    private nonisolated static let silent = SilentFolders()
-    /// Of its own, so that questions that fill the shared queue's threads do not hold up the
-    /// limit they are held to.
-    private nonisolated static let limits = DispatchQueue(label: "SpeechText.Notetaker.limits", qos: .userInitiated)
+    /// Who asks a folder. Each has its own count of the answers it is owed past their limit, and
+    /// asks nothing of a folder that owes it one, or owes one to a call: a folder that let a call
+    /// down is not worth the page's question, and one that let the page down may still do for a call.
+    enum Asker: Int, CaseIterable {
+        case call
+        /// The page's own look at whether the folder is there.
+        case look
+        case list
+
+        fileprivate var heeds: Set<Asker> { [.call, self] }
+        fileprivate var questions: FolderQuestions { Notetaker.questions[rawValue] }
+    }
+
+    private nonisolated static let questions = Asker.allCases.map { _ in FolderQuestions() }
+
+    /// Returns once the folder owes the list no answer, so that a list that was given up can be
+    /// read again: at once when it owes none, and never when none comes.
+    nonisolated static func listAnswered(by folder: URL) async {
+        for asker in Asker.list.heeds { await asker.questions.settled(folder) }
+    }
 
     /// Looks at the notes folder for Settings and for a call's closing line: whether it is there,
     /// and the style that follows it. One that does not answer is not there.
     public nonisolated static func look(_ settings: NotetakerSettings) async -> (isThere: Bool, style: NoteStyle) {
         guard let folder = settings.folder else { return (false, .markdown) }
-        return await answer(of: folder, within: folderPatience) {
-            func isDirectory(_ url: URL) -> Bool {
-                var isDirectory: ObjCBool = false
-                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
-            }
-            return (isDirectory(folder), settings.folderStyle(isDirectory: isDirectory))
-        } ?? (false, .markdown)
+        return await answer(of: folder, within: folderPatience) { seen(folder, settings) } ?? (false, .markdown)
+    }
+
+    /// The same look for the Notetaker page, whose silence costs no call its folder; nil when there
+    /// was no answer, which says nothing of the folder.
+    public nonisolated static func lookForPage(_ settings: NotetakerSettings) async -> (isThere: Bool, style: NoteStyle)? {
+        await lookForPage(settings, patience: folderPatience, asked: {})
+    }
+
+    nonisolated static func lookForPage(_ settings: NotetakerSettings, patience: TimeInterval,
+                                        asked: @escaping @Sendable () -> Void) async -> (isThere: Bool, style: NoteStyle)? {
+        guard let folder = settings.folder else { return (false, .markdown) }
+        return await answer(of: folder, within: patience, for: .look) {
+            asked()
+            return seen(folder, settings)
+        }
+    }
+
+    private nonisolated static func seen(_ folder: URL, _ settings: NotetakerSettings) -> (isThere: Bool, style: NoteStyle) {
+        func isDirectory(_ url: URL) -> Bool {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+        return (isDirectory(folder), settings.folderStyle(isDirectory: isDirectory))
     }
 
     /// What became of a call, once its recording has ended and its file and note are written —
@@ -318,6 +373,62 @@ public final class Notetaker {
         // Only its folders are asked for, which no choice moves.
         let keeping = keeping(NoteChoices(style: .markdown))
         return await Self.notes(waitingIn: keeping).filter { !busy.contains($0.id) }
+    }
+
+    /// The calls for the Notetaker page: those in the notes folder and those whose notes wait on
+    /// this Mac. Nothing is written. Nil once its task is cancelled. `early` is given the ones that
+    /// wait before the folder is asked anything, which may take its time.
+    ///
+    /// A call the app worked on at any moment meanwhile is left out: its note may have been read
+    /// as it no longer is. Whoever ends that work asks for the list again.
+    public func calls(in folder: URL?, early: (CallListing) -> Void = { _ in }) async -> CallListing? {
+        let keeping = keeping(NoteChoices(style: .markdown)), began = DispatchTime.now(), read = UUID()
+        workedOn[read] = busy
+        defer { workedOn[read] = nil }
+        let waiting = await Self.calls(waitingIn: keeping)
+        guard !Task.isCancelled else { return nil }
+        var scan: CallFolderScan?
+        var answer = CallListing.Answer.away
+        if let folder {
+            early(CallListing(of: folder, waiting: waiting, scan: nil, answer: .reading, atWork: workedOn[read] ?? []))
+            (scan, answer) = await Self.scan(folder, patience: listPatience, step: listStep, asked: folderAsked)
+        }
+        guard !Task.isCancelled else { return nil }
+        let listing = CallListing(of: folder, waiting: waiting, scan: scan, answer: answer, atWork: workedOn[read] ?? [])
+        dlog("Notetaker", """
+            listed \(listing.calls.count) call(s), \(waiting.count) waiting, the folder: \(answer), \
+            \((DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 1_000_000) ms
+            """)
+        return listing
+    }
+
+    private nonisolated static func calls(waitingIn keeping: CallKeeping) async -> [ListedCall] {
+        await notes(waitingIn: keeping).compactMap { note in
+            CallFolderScan.head(of: note.url.path).flatMap { ListedCall(head: $0, of: note.url, isWaiting: true) }
+        }
+    }
+
+    /// What a notes folder holds, one question at a time.
+    private nonisolated static func scan(_ folder: URL, patience: TimeInterval, step: TimeInterval,
+                                         asked: @escaping @Sendable () -> Void) async -> (CallFolderScan?, CallListing.Answer) {
+        let begun = await answer(of: folder, within: patience, for: .list) {
+            asked()
+            return CallFolderScan(folder)
+        }
+        guard let begun else { return (nil, .silent) }
+        guard var scan = begun else { return (nil, .away) }
+        while !scan.isDone, !Task.isCancelled {
+            let before = scan
+            let next = await answer(of: folder, within: patience, for: .list) {
+                asked()
+                var after = before
+                after.advance(for: step)
+                return after
+            }
+            guard let next else { return (nil, .silent) }
+            scan = next
+        }
+        return (scan, .whole)
     }
 
     private nonisolated static func notes(waitingIn keeping: CallKeeping) async -> [WaitingNote] {
@@ -419,18 +530,87 @@ public final class Notetaker {
     }
 }
 
-/// Folders by how many questions each has left unanswered past the limit.
-private final class SilentFolders: @unchecked Sendable {
+/// What one asker has with each folder: the answers owed past their limit, and, for one that asks
+/// a single question at a time, whose turn it is.
+private final class FolderQuestions: @unchecked Sendable {
+    /// Of its own, so that questions that fill the shared queue's threads do not hold up the
+    /// limit they are held to.
+    static let limits = DispatchQueue(label: "SpeechText.Notetaker.limits", qos: .userInitiated)
+
+    private struct Turn {
+        var id: UUID
+        var waiter: CheckedContinuation<Bool, Never>
+    }
+
+    /// Guards everything here. No waiter is resumed under it.
     private let lock = NSLock()
     private var owed: [String: Int] = [:]
+    private var underWay: Set<String> = []
+    private var turns: [String: [Turn]] = [:]
+    private var settling: [String: [CheckedContinuation<Void, Never>]] = [:]
 
-    func has(_ folder: URL) -> Bool { lock.withLock { owed[folder.path] != nil } }
-    func add(_ folder: URL) { lock.withLock { owed[folder.path, default: 0] += 1 } }
-    func remove(_ folder: URL) {
-        lock.withLock {
+    func isOverdue(_ folder: URL) -> Bool { lock.withLock { owed[folder.path] != nil } }
+    func overdue(_ folder: URL) { lock.withLock { owed[folder.path, default: 0] += 1 } }
+
+    /// An overdue answer came after all.
+    func answered(_ folder: URL) {
+        settle(folder) {
             let left = (owed[folder.path] ?? 0) - 1
             owed[folder.path] = left > 0 ? left : nil
         }
+    }
+
+    /// Whether the folder may be asked: once no question to it is under way, or not by `end`.
+    func turn(_ folder: URL, by end: DispatchTime) async -> Bool {
+        let id = UUID(), path = folder.path
+        return await withCheckedContinuation { waiter in
+            let isFree = lock.withLock {
+                if underWay.insert(path).inserted { return true }
+                turns[path, default: []].append(Turn(id: id, waiter: waiter))
+                return false
+            }
+            guard !isFree else { return waiter.resume(returning: true) }
+            Self.limits.asyncAfter(deadline: end) { [self] in
+                let late = lock.withLock {
+                    turns[path]?.firstIndex { $0.id == id }.flatMap { turns[path]?.remove(at: $0) }
+                }
+                late?.waiter.resume(returning: false)
+            }
+        }
+    }
+
+    /// The question under way is answered, or was not asked: the next has its turn.
+    func isOver(_ folder: URL) {
+        var next: Turn?
+        settle(folder) {
+            if turns[folder.path]?.isEmpty == false { next = turns[folder.path]?.removeFirst() } else {
+                turns[folder.path] = nil
+                underWay.remove(folder.path)
+            }
+        }
+        next?.waiter.resume(returning: true)
+    }
+
+    /// Returns once no answer is owed and no question under way.
+    func settled(_ folder: URL) async {
+        await withCheckedContinuation { waiter in
+            let isSettled = lock.withLock {
+                if isSettled(folder.path) { return true }
+                settling[folder.path, default: []].append(waiter)
+                return false
+            }
+            if isSettled { waiter.resume() }
+        }
+    }
+
+    private func isSettled(_ path: String) -> Bool { owed[path] == nil && !underWay.contains(path) }
+
+    private func settle(_ folder: URL, _ change: () -> Void) {
+        let waiters = lock.withLock {
+            change()
+            return isSettled(folder.path) ? settling.removeValue(forKey: folder.path) ?? [] : []
+        }
+        for waiter in waiters { waiter.resume() }
     }
 }
 
@@ -439,10 +619,13 @@ private final class First: @unchecked Sendable {
     private let lock = NSLock()
     private var isTaken = false
 
-    func isFirst() -> Bool {
+    /// `won` runs before the other can learn that it lost.
+    func isFirst(_ won: () -> Void = {}) -> Bool {
         lock.withLock {
-            defer { isTaken = true }
-            return !isTaken
+            guard !isTaken else { return false }
+            isTaken = true
+            won()
+            return true
         }
     }
 }
