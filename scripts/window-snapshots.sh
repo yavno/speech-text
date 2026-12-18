@@ -39,7 +39,8 @@
 # With notetaker = true in that list, Settings' Notetaker page (settings-notetaker) and the
 # notetaker's strip in each state and both skins (strip-) are among the windows too, and
 # main-notetaker is its first-use screen, with the list in each state beside it
-# (main-notetaker-), drawn from made-up calls whatever notesFolder says.
+# (main-notetaker-) and the page of one call (main-notetaker-call, main-notetaker-call-),
+# drawn from made-up calls whatever notesFolder says.
 # The user's own domain is never read or written. API keys are refused: they live in the
 # keychain, and an e2e run takes them only from -SPTKeysFile (scripts/e2e.sh).
 #
@@ -68,7 +69,7 @@ while [ $# -gt 0 ]; do
     --languages) LANGUAGES=$2; shift ;;
     --only) ONLY=$2; ONLY_GIVEN=1; shift ;;
     --defaults) DEFAULTS=$2; shift ;;
-    -h|--help) sed -n '4,46p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,47p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift

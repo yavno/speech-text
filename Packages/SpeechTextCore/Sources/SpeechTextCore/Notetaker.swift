@@ -272,7 +272,7 @@ public final class Notetaker {
     /// down is not worth the page's question, and one that let the page down may still do for a call.
     enum Asker: Int, CaseIterable {
         case call
-        /// The page's own look at whether the folder is there.
+        /// The page's own look at whether the folder is there, and at the one note that is open on it.
         case look
         case list
 
@@ -282,10 +282,10 @@ public final class Notetaker {
 
     private nonisolated static let questions = Asker.allCases.map { _ in FolderQuestions() }
 
-    /// Returns once the folder owes the list no answer, so that a list that was given up can be
-    /// read again: at once when it owes none, and never when none comes.
-    nonisolated static func listAnswered(by folder: URL) async {
-        for asker in Asker.list.heeds { await asker.questions.settled(folder) }
+    /// Returns once the folder owes `asker` no answer, so that a list that was given up can be read
+    /// again: at once when it owes none, and never when none comes, unless its task is cancelled.
+    nonisolated static func listAnswered(by folder: URL, to asker: Asker = .list) async {
+        for asker in asker.heeds { await asker.questions.settled(folder) }
     }
 
     /// Looks at the notes folder for Settings and for a call's closing line: whether it is there,
@@ -547,7 +547,7 @@ private final class FolderQuestions: @unchecked Sendable {
     private var owed: [String: Int] = [:]
     private var underWay: Set<String> = []
     private var turns: [String: [Turn]] = [:]
-    private var settling: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var settling: [String: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
     func isOverdue(_ folder: URL) -> Bool { lock.withLock { owed[folder.path] != nil } }
     func overdue(_ folder: URL) { lock.withLock { owed[folder.path, default: 0] += 1 } }
@@ -591,15 +591,20 @@ private final class FolderQuestions: @unchecked Sendable {
         next?.waiter.resume(returning: true)
     }
 
-    /// Returns once no answer is owed and no question under way.
+    /// Returns once no answer is owed and no question under way, or once its task is cancelled.
     func settled(_ folder: URL) async {
-        await withCheckedContinuation { waiter in
-            let isSettled = lock.withLock {
-                if isSettled(folder.path) { return true }
-                settling[folder.path, default: []].append(waiter)
-                return false
+        let id = UUID(), path = folder.path
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter in
+                let isSettled = lock.withLock {
+                    if isSettled(path) || Task.isCancelled { return true }
+                    settling[path, default: [:]][id] = waiter
+                    return false
+                }
+                if isSettled { waiter.resume() }
             }
-            if isSettled { waiter.resume() }
+        } onCancel: {
+            lock.withLock { settling[path]?.removeValue(forKey: id) }?.resume()
         }
     }
 
@@ -608,9 +613,9 @@ private final class FolderQuestions: @unchecked Sendable {
     private func settle(_ folder: URL, _ change: () -> Void) {
         let waiters = lock.withLock {
             change()
-            return isSettled(folder.path) ? settling.removeValue(forKey: folder.path) ?? [] : []
+            return isSettled(folder.path) ? settling.removeValue(forKey: folder.path) ?? [:] : [:]
         }
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters.values { waiter.resume() }
     }
 }
 

@@ -8,8 +8,9 @@ import SpeechTextCore
 // MARK: - The Notetaker page
 
 /// The main window's Notetaker, with its switch on: the first-use screen for someone who has chosen
-/// no notes folder, and the calls for everyone else. What it shows is `NotetakerPage`'s and the
-/// rows `ListedCall`'s, both in SpeechTextCore; it writes nothing into the folder.
+/// no notes folder, the calls for everyone else, and in their place the one that was opened
+/// (`CallPageView`). What it shows is `NotetakerPage`'s and the rows `ListedCall`'s, both in
+/// SpeechTextCore; it writes nothing into the folder.
 struct NotetakerPageView: View {
     let notetaker: NotetakerController
     /// Decided as the page opens and not again: choosing the folder on the screen would take the
@@ -23,17 +24,20 @@ struct NotetakerPageView: View {
     }
 
     var body: some View {
-        ScrollView {
-            Group {
-                if isFirstUse { NotetakerFirstUse(notetaker: notetaker) { isFirstUse = false } } else { NotetakerCalls(notetaker: notetaker) }
+        let call = notetaker.callPage.page
+        ZStack {
+            // It stays under the call that was opened from it, so that the way back leads to where
+            // it was, and out of everyone's reach there.
+            list
+                .opacity(call == nil ? 1 : 0)
+                .allowsHitTesting(call == nil)
+                .disabled(call != nil)
+                .accessibilityHidden(call != nil)
+            if let call {
+                let heldBack = notetaker.callPage.isHeldBack ? AppState.current?.holdingWordsHelp ?? Text(verbatim: "") : nil
+                CallPageView(model: notetaker.callPage, page: call, heldBack: heldBack, openNote: NotetakerController.open)
             }
-            .frame(maxWidth: HomeView.columnWidth, alignment: .leading)
-            .padding(.horizontal, 48)
-            .padding(.top, 32)
-            .padding(.bottom, 44)
-            .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.automatic)
         .onAppear { notetaker.pageIsOpen(true, in: id) }
         .onDisappear { notetaker.pageIsOpen(false, in: id) }
         // `onDisappear` does not fire when the window is closed.
@@ -48,6 +52,20 @@ struct NotetakerPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in notetaker.readCallsIfIdle() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in notetaker.readCallsIfIdle() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in notetaker.readCallsIfIdle() }
+    }
+
+    private var list: some View {
+        ScrollView {
+            Group {
+                if isFirstUse { NotetakerFirstUse(notetaker: notetaker) { isFirstUse = false } } else { NotetakerCalls(notetaker: notetaker) }
+            }
+            .frame(maxWidth: HomeView.columnWidth, alignment: .leading)
+            .padding(.horizontal, 48)
+            .padding(.top, 32)
+            .padding(.bottom, 44)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.automatic)
     }
 }
 
@@ -176,7 +194,7 @@ private struct NotetakerCalls: View {
                         MainTable {
                             ForEach(day.calls) { call in
                                 if call.id != day.calls.first?.id { MainRule() }
-                                CallRow(call)
+                                CallRow(call) { notetaker.callPage.open(call) }
                             }
                         }
                     }
@@ -241,7 +259,7 @@ private struct NotetakerAboveTheDays: View {
             MainTable {
                 ForEach(calls) { call in
                     if call.id != calls.first?.id { MainRule() }
-                    CallRow(call, note: call.outcome?.note ?? listing?.atWork[call.id])
+                    CallRow(call, note: call.outcome?.note ?? listing?.atWork[call.id]) { notetaker.callPage.open(call) }
                 }
             }
         }
@@ -267,7 +285,7 @@ private struct NotetakerAboveTheDays: View {
     }
 }
 
-/// One call. A click opens its note as the strip's *Open* does.
+/// One call. A click opens its page; its note opens from there, or from the menu here.
 private struct CallRow: View {
     let name: String
     let app: String?
@@ -276,24 +294,25 @@ private struct CallRow: View {
     var time: String?
     var isWaiting = false
     let note: URL?
+    let open: () -> Void
     @State private var hovering = false
     /// The icon's name that was last looked for: this row is known by its file, and the app in it is
     /// the note's to change.
     @State private var lookedFor: String?
 
-    init(_ call: ListedCall) {
+    init(_ call: ListedCall, open: @escaping () -> Void) {
         (name, app, details, state) = (call.name, call.app, call.details(), call.state)
-        (isWaiting, note) = (call.isWaiting, call.note)
+        (isWaiting, note, self.open) = (call.isWaiting, call.note, open)
     }
 
     /// `note` is nil until the list has been read since the call began.
-    init(_ call: CallInHand, note: URL?) {
+    init(_ call: CallInHand, note: URL?, open: @escaping () -> Void) {
         (name, app, details, state) = (call.banner.callName, call.app, call.details(), call.state)
-        (time, isWaiting, self.note) = (call.banner.time, call.isWaiting, note)
+        (time, isWaiting, self.note, self.open) = (call.banner.time, call.isWaiting, note, open)
     }
 
     var body: some View {
-        Button { note.map(NotetakerController.open) } label: {
+        Button(action: open) {
             HStack(spacing: 14) {
                 mark
                 VStack(alignment: .leading, spacing: 4) {
@@ -325,11 +344,11 @@ private struct CallRow: View {
             .padding(.leading, 14)
             .padding(.trailing, 16)
             .padding(.vertical, 12)
-            .background(hovering && note != nil ? MainColor.panel : .clear)
+            .background(hovering ? MainColor.panel : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .pointingHandCursor(enabled: note != nil) { hovering = $0 }
+        .pointingHandCursor { hovering = $0 }
         .help(Text(verbatim: state.meaning ?? ""))
         .contextMenu {
             if let note {
@@ -341,8 +360,9 @@ private struct CallRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(verbatim: spoken))
         .accessibilityValue(Text(verbatim: time ?? ""))
-        .accessibilityHint(note == nil ? Text(verbatim: "") : Text("Opens the note"))
-        .accessibilityAction { note.map(NotetakerController.open) }
+        .accessibilityHint(Text("Opens the call"))
+        .accessibilityAction(.default, open)
+        .accessibilityAction(named: Text("Open Note")) { note.map(NotetakerController.open) }
         .accessibilityAction(named: Text("Show in Finder")) { note.map(reveal) }
     }
 

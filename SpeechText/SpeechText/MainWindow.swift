@@ -3,6 +3,7 @@
 
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 import SpeechTextCore
 
 // MARK: - The main window
@@ -60,6 +61,19 @@ final class MainWindow: NSWindow {
             if key == "m" { miniaturize(nil); return true }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// The space bar plays and pauses the recording of the call that is open on the Notetaker page.
+    /// Here, at the end of the responder chain, it comes only from whatever has the keyboard and has no
+    /// use for it, so a text field and a button reached with Tab keep it (docs/decisions.md › The space
+    /// bar is taken at the end of the responder chain).
+    override func keyDown(with event: NSEvent) {
+        let isBare = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if isBare, event.keyCode == kVK_Space, let call = AppState.current?.notetaker?.callPage, call.canPress {
+            if !event.isARepeat { call.press() }
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 
@@ -177,6 +191,13 @@ enum MainColor {
     static let aiSoft = Color.setup(0xF2F0FC, dark: 0xA898F0, 0.14)
     /// What a dictation's speech step is drawn in, wherever it is counted.
     static let speech = Color.setup(0x2F9E67, dark: 0x61C58C)
+    /// `aiInk`'s violet, deepened in light: small words of `aiInk` on `aiSoft` have 3.98:1 there,
+    /// and these have 5.02:1.
+    static let aiHeading = Color.setup(0x6B5AB0, dark: 0xBDB1F5)
+    /// The two sides of a call, in its transcript and its waveform: the user and the others. Both
+    /// have 4.5:1 on the page and on the line being said, which is `phosphorSoft` over it.
+    static let mine = Color.setup(0x2A6FB3, dark: 0x78B0E3)
+    static let theirs = Color.setup(0x1B7849, dark: 0x57BC8A)
     static let phosphorSoft = Color.setup(0x61C58C, 0.16, dark: 0x61C58C, 0.16)
     /// What went wrong — a failed dictation, a delete. A calm deep teal-green rather than
     /// an alarm red: a failure here is kept and can be retried, and it should read as a

@@ -2739,6 +2739,9 @@
         }
       }
     },
+    "Action items" : {
+      "comment" : "Notetaker page of the main window, one call: heading over the tasks agreed in the call, in the violet panel of what AI made of it."
+    },
     "Add" : {
       "comment" : "Dictionary page, Replacements: button that adds the replacement typed in the form.",
       "localizations" : {
@@ -3030,6 +3033,9 @@
           }
         }
       }
+    },
+    "All calls" : {
+      "comment" : "Notetaker page of the main window, one call: link at the top, with an arrow to the left of it, that goes back to the list of calls."
     },
     "All languages" : {
       "comment" : "Language picker: section heading over all the other languages.",
@@ -4057,6 +4063,9 @@
           }
         }
       }
+    },
+    "Checked" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver's word for a task of the call whose box has a check mark."
     },
     "Checking the download" : {
       "comment" : "Settings › AI Rewrite › Models on this Mac: status while a downloaded model is verified.",
@@ -5721,6 +5730,9 @@
         }
       }
     },
+    "Download" : {
+      "comment" : "Notetaker page of the main window, one call: button beside a sentence saying that the note or the recording isn't downloaded to this Mac; a cloud service keeps it. A verb."
+    },
     "Download %@ (%@) and show it in Settings — then retry" : {
       "comment" : "Tooltip on Install, shown instead of Retry when the speech model isn't on this Mac. The first %@ is the model, the second its size, e.g. 1.6 GB.",
       "localizations" : {
@@ -5828,6 +5840,9 @@
           }
         }
       }
+    },
+    "Downloading…" : {
+      "comment" : "Notetaker page of the main window, one call: in place of the Download button while the file is being downloaded."
     },
     "Downloading · %lld%%" : {
       "comment" : "A model's download status. %lld is the percent done; keep the % sign.",
@@ -7653,6 +7668,9 @@
         }
       }
     },
+    "It couldn't be downloaded." : {
+      "comment" : "Notetaker page of the main window, one call: beside the Download button, after a download that failed. 'It' is the note or the recording."
+    },
     "It didn't come to the front. The text is in the Record Window." : {
       "comment" : "Notice beside the dictation overlay: text under the title. 'It' is the app the text was to be pasted into.",
       "localizations" : {
@@ -8762,6 +8780,9 @@
         }
       }
     },
+    "More actions" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver name of the … button, whose menu has Show in Finder."
+    },
     "More ways to dictate" : {
       "comment" : "Home page: section heading over the other dictation shortcuts.",
       "localizations" : {
@@ -9450,6 +9471,9 @@
           }
         }
       }
+    },
+    "Not checked" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver's word for a task of the call whose box is empty."
     },
     "Not checked yet." : {
       "comment" : "About panel: the app hasn't looked for an update yet.",
@@ -10599,7 +10623,7 @@
       }
     },
     "Open Note" : {
-      "comment" : "Notetaker page of the main window: context menu of a call; opens its note in the app that opens Markdown files. Title case, as macOS menus are in English."
+      "comment" : "Notetaker page of the main window: context menu of a call, and button on the call's own page; opens its note in the app that opens Markdown files. Title case, as macOS menus are in English."
     },
     "Open Privacy Settings" : {
       "comment" : "Button that opens System Settings › Privacy & Security › Speech Recognition.",
@@ -10788,8 +10812,8 @@
         }
       }
     },
-    "Opens the note" : {
-      "comment" : "Notetaker page of the main window: VoiceOver hint on a call's row, what a press does."
+    "Opens the call" : {
+      "comment" : "Notetaker page of the main window: VoiceOver hint on a call's row, what a press does: the call's own page opens, with its recording and transcript."
     },
     "Optional" : {
       "comment" : "Setup window, welcome step: note after 'Your languages, for better accuracy'.",
@@ -11018,6 +11042,9 @@
         }
       }
     },
+    "Pause" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver name of the button that pauses the recording being played. A verb."
+    },
     "Pause and transcribe" : {
       "comment" : "Record Window (the app's floating dictation window): tooltip on the record knob while recording.",
       "localizations" : {
@@ -11105,6 +11132,18 @@
           }
         }
       }
+    },
+    "Play" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver name of the button that plays the call's recording. A verb."
+    },
+    "Playback speed" : {
+      "comment" : "Notetaker page of the main window, one call: tooltip and VoiceOver name of the button that changes how fast the recording plays; it shows 1×, 1.5× or 2×."
+    },
+    "Plays from here" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver hint on a line of the transcript: a press plays the recording from that line."
+    },
+    "Position in the recording" : {
+      "comment" : "Notetaker page of the main window, one call: VoiceOver name of the slider over the recording's waveform."
     },
     "Preparing %@ for your Mac…" : {
       "comment" : "Setup window, Try it step: under the progress bar. %@ is the speech model's name.",
@@ -11570,6 +11609,9 @@
           }
         }
       }
+    },
+    "Reading the note…" : {
+      "comment" : "Notetaker page of the main window, one call: in place of the call while its note is being read, only when that takes long."
     },
     "Reading your notes…" : {
       "comment" : "Notetaker page of the main window: in place of the list, or above the notes kept on this Mac, while the notes folder is being read: less than a second for most, half a minute and more for a slow server."
@@ -13151,7 +13193,7 @@
       }
     },
     "Show in Finder" : {
-      "comment" : "Settings › Speech to text / AI Rewrite › Models on this Mac: link that opens the models' folder in Finder. Also the Notetaker page: beside the notes folder's path, and in a call's context menu, where it shows the note's file.",
+      "comment" : "Settings › Speech to text / AI Rewrite › Models on this Mac: link that opens the models' folder in Finder. Also the Notetaker page: beside the notes folder's path, and in a call's context menu and the … menu of its page, where it shows the note's file.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -13660,6 +13702,9 @@
           }
         }
       }
+    },
+    "SpeechText can't read this call's note." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the call when its file can't be read."
     },
     "SpeechText can't type for you" : {
       "comment" : "Home page: a problem row's title when the Accessibility permission is off.",
@@ -14196,6 +14241,9 @@
           }
         }
       }
+    },
+    "Summary" : {
+      "comment" : "Notetaker page of the main window, one call: heading over the summary AI made of the call, in a violet panel."
     },
     "Switch" : {
       "comment" : "Setup window, Speech step: confirms switching to another model, stopping the current download.",
@@ -15323,8 +15371,20 @@
         }
       }
     },
+    "The recording couldn't be played. Check your Mac's sound output." : {
+      "comment" : "Notetaker page of the main window, one call: under the player, after the recording didn't start. Sound output is what macOS calls where sound is played: speakers, headphones."
+    },
     "The recording ends, and what was recorded is kept." : {
       "comment" : "Alert text under 'SpeechText is taking notes on a call. Quit anyway?' and the same question about an update."
+    },
+    "The recording isn't downloaded to this Mac." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the player when a cloud service keeps the file. A Download button follows."
+    },
+    "The recording isn't where the note says it is." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the player when the note names an audio file that isn't there."
+    },
+    "The recording of this call wasn't kept." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the player when the call's audio was not saved, as the user chose in Settings."
     },
     "The request timed out. Retry from History." : {
       "comment" : "Error text when the speech provider didn't answer in time.",
@@ -15342,6 +15402,9 @@
           }
         }
       }
+    },
+    "The rest is in the note." : {
+      "comment" : "Notetaker page of the main window, one call: under a line of the transcript or a piece of the summary that is too long to show whole. The note is the call's file, which the Open Note button opens."
     },
     "The selected text is on the clipboard" : {
       "comment" : "Notice beside the dictation overlay: title, one short line. Edit Selection with AI (rewrites the text selected in another app): ",
@@ -15683,6 +15746,9 @@
         }
       }
     },
+    "There's no recording in this note yet." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the player when the note names no audio file and isn't final."
+    },
     "These headphones drop to call quality while you dictate." : {
       "comment" : "Settings › Dictation › Microphone: caption when picked Bluetooth headphones are the microphone.",
       "localizations" : {
@@ -15737,6 +15803,18 @@
         }
       }
     },
+    "This call is being recorded. Its transcript and recording will be here once it's saved." : {
+      "comment" : "Notetaker page of the main window, one call: all its page says while the call is recorded or paused."
+    },
+    "This call is being saved. Its transcript and recording will be here in a moment." : {
+      "comment" : "Notetaker page of the main window, one call: all its page says after the recording ended, while its files are being made."
+    },
+    "This call's note isn't downloaded to this Mac." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the call when a cloud service keeps the note's file. A Download button follows."
+    },
+    "This call's note isn't where it was. It may have been moved, renamed, or deleted." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the call, or above what was last read of it, when the note's file is gone."
+    },
     "This can't be undone." : {
       "comment" : "Settings › Privacy & Data › History: message of the confirmation before deleting kept dictations.",
       "localizations" : {
@@ -15787,6 +15865,9 @@
           }
         }
       }
+    },
+    "This Mac can't play the recording." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the player when the audio file is damaged or of an unknown kind."
     },
     "This model isn't available" : {
       "comment" : "Notice beside the dictation overlay: title, one short line. the speech provider refused the selected model.",
@@ -16044,7 +16125,7 @@
       }
     },
     "Transcript" : {
-      "comment" : "Record Window (the app's floating dictation window): VoiceOver name of the text area.",
+      "comment" : "Record Window (the app's floating dictation window): VoiceOver name of the text area. Also the Notetaker page, one call: heading over the call's lines, who said what and when.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -16802,6 +16883,9 @@
           }
         }
       }
+    },
+    "Waiting for your Mac's sound output…" : {
+      "comment" : "Notetaker page of the main window, one call: under the player, after Play was pressed and nothing is heard yet, only when that takes long, as with headphones that are still connecting. Sound output is what macOS calls where sound is played."
     },
     "Want AI to tidy up your text?" : {
       "comment" : "Setup window, AI step: the title.",
@@ -18009,6 +18093,9 @@
     "Your notes folder is taking too long to answer. The list is read again once it does." : {
       "comment" : "Notetaker page of the main window: above the list as it was last read, or in its place, when the notes folder did not answer for half a minute (a slow server, for example). 'It' is the folder: the list is read again by itself once the folder answers."
     },
+    "Your notes folder is taking too long to answer. The note is read again once it does." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the call, or above what was last read of it, when the folder, on a server for instance, doesn't respond. The note is read again by itself."
+    },
     "Your own prompts and changes are replaced by the three that come with SpeechText." : {
       "comment" : "Prompts page: message in the confirmation before the built-in prompts are restored. SpeechText is the app's name.",
       "localizations" : {
@@ -18924,6 +19011,9 @@
           }
         }
       }
+    },
+    "No transcript in this note yet." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the transcript when the call's note has none."
     },
     "none from History" : {
       "comment" : "Usage page, Overhead: under Retries when there were none.",
