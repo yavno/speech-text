@@ -947,10 +947,15 @@ final class AppState {
     /// still on its way to History. Or a call being recorded, whose rest would be lost: a quit
     /// and Sparkle's own window ask about that one instead (`NotetakerController`).
     var isHoldingWords: Bool {
-        speechEngine.phase != .idle || speechEngine.isTranscribing || isRefining || isEditMode
-            || editDeliveriesWaiting > 0 || directRecordingPanel != nil
-            || releasedRecordWindowEngines.contains { $0.phase != .idle || $0.isTranscribing }
-            || notetaker?.notetaker.isRecording == true
+        isDictatingOrEditing || directRecordingPanel != nil || notetaker?.notetaker.isRecording == true
+    }
+
+    /// A dictation from before its microphone opens to the end of its rewrite, or an edit to its end, or
+    /// one in the Record Window, whose own rewrite is the window's and not known here. No piece of a
+    /// call's summary is begun meanwhile on a model that takes one thing at a time.
+    var isDictatingOrEditing: Bool {
+        speechEngine.phase != .idle || speechEngine.isTranscribing || isRefining || isEditMode || editDeliveriesWaiting > 0
+            || (releasedRecordWindowEngines + [directRecordingSpeechEngine].compactMap { $0 }).contains { $0.phase != .idle || $0.isTranscribing }
     }
 
     /// What ends `isHoldingWords`: the tooltip of a button that waits for it. Empty when none does.

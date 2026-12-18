@@ -44,6 +44,12 @@ final class NotetakerController {
                               hearsAgain: { CallEngine.hearing(again: $0) })
         page = NotetakerPageModel(notetaker, folder: { Self.settings.folder })
         callPage = CallPageModel(page, folder: { Self.settings.folder }, yourName: { Self.settings.yourName })
+        summaries = CallSummaries(notetaker, support: support, model: CallSummaryModel.current,
+                                  settings: { CallSummarySettings { UserDefaults.standard.object(forKey: $0) } }, yourName: { Self.settings.yourName }, turn: {
+            // Asked again and again and not observed: it changes with several things, and nobody is kept
+            // waiting by a quarter of a second between two pieces that take the better part of a minute.
+            while AppState.current?.isDictatingOrEditing == true { try? await Task.sleep(for: .milliseconds(250)) }
+        })
         scripted = support.appendingPathComponent("Scripted", isDirectory: true)
         notetaker.linesCame = { [weak self] outcome in
             guard let self else { return }
@@ -64,6 +70,10 @@ final class NotetakerController {
                 self.notetaker.stopBeforeSleep()
                 self.refresh()
             }
+        }
+        summaries.ended = { [weak self] in
+            self?.readCalls()
+            await self?.callPage.isRead()
         }
         watchWhoListens()
         dlog("Notetaker", "switched on")
@@ -414,6 +424,8 @@ final class NotetakerController {
     let page: NotetakerPageModel
     /// The one call that is open on it, if any, and the player of its recording.
     let callPage: CallPageModel
+    /// The calls' summaries, on a page or not.
+    let summaries: CallSummaries
 
     /// The views that show the page now. A closed window's may say it is gone only after the next
     /// window's has come.

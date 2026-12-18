@@ -15,13 +15,15 @@ struct NotetakerPageView: View {
     let notetaker: NotetakerController
     /// Opens Settings › Notetaker.
     let openSettings: () -> Void
+    /// Opens Settings where AI Rewrite's model is picked.
+    let openModels: () -> Void
     /// Decided as the page opens and not again: choosing the folder on the screen would take the
     /// screen away under the user's eyes.
     @State private var isFirstUse: Bool
     @State private var id = UUID()
 
-    init(notetaker: NotetakerController, openSettings: @escaping () -> Void) {
-        (self.notetaker, self.openSettings) = (notetaker, openSettings)
+    init(notetaker: NotetakerController, openSettings: @escaping () -> Void, openModels: @escaping () -> Void) {
+        (self.notetaker, self.openSettings, self.openModels) = (notetaker, openSettings, openModels)
         _isFirstUse = State(initialValue: NotetakerPage.opensOnFirstUse(NotetakerController.settings))
     }
 
@@ -40,7 +42,8 @@ struct NotetakerPageView: View {
                 let wait = call.id.flatMap { id in
                     notetaker.notetaker.waits[id].map { wait in CallWaitNotice(wait: wait) { Task { await notetaker.finish(id) } } }
                 }
-                CallPageView(model: notetaker.callPage, page: call, heldBack: heldBack, wait: wait, openNote: NotetakerController.open)
+                CallPageView(model: notetaker.callPage, summaries: notetaker.summaries, page: call, heldBack: heldBack, wait: wait,
+                             openNote: NotetakerController.open, openModels: openModels)
             }
         }
         .onAppear { notetaker.pageIsOpen(true, in: id) }
