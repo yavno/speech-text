@@ -699,6 +699,29 @@
         }
       }
     },
+    "%lld calls" : {
+      "comment" : "Usage › By kind: how many calls notes were taken on. %lld is their number; how long they were follows.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld call"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld calls"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld dictations" : {
       "comment" : "A count of dictations — also Usage's large Rewritten by AI figure (the number drawn large, the word small).",
       "localizations" : {
@@ -1985,8 +2008,14 @@
         }
       }
     },
+    "A call begun with an engine is finished with it, or with a model on this Mac, whatever you pick later." : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac: in the row Your calls, between whom the next calls are sent to and where the recordings are. Lines that were left over, after a crash or a quit, are transcribed later, and go to nobody else."
+    },
     "A call is being recorded already." : {
       "comment" : "Notice text under 'Couldn't start taking notes'."
+    },
+    "A change is for the next call. The one being recorded keeps the engine it began with." : {
+      "comment" : "Settings › Notetaker › Speech engine: under the row while a call is recorded. 'The one' is the call."
     },
     "A dictation being typed into %@" : {
       "comment" : "Home page: VoiceOver label of the animated example of a dictation. %@ is an app name.",
@@ -3809,6 +3838,12 @@
     "By year and month" : {
       "comment" : "Settings › Notetaker: choice of Layout: a subfolder for each year, and in it one for each month."
     },
+    "Calls" : {
+      "comment" : "Usage › By kind: the row for the calls the Notetaker took notes on, beside Dictated, Rewritten by AI and Edit selection. A noun."
+    },
+    "Calls are counted from a list of their own, kept as long. It holds how long they were and what was sent, and never a word." : {
+      "comment" : "Usage › How this is counted, under On this Mac, after the sentence about how long History keeps dictations, which 'as long' means. 'They' is the calls; 'what was sent' is how much audio went to be transcribed; 'never a word' of what was said."
+    },
     "Can be used for %@" : {
       "comment" : "Settings › API Keys: VoiceOver label of a grey role tag. %@ is a Settings page name: Speech to text or AI Rewrite.",
       "localizations" : {
@@ -4852,6 +4887,9 @@
           }
         }
       }
+    },
+    "Couldn't finish this call" : {
+      "comment" : "Title of a notice: the user ended a call's wait for its missing lines, and its note could not be written."
     },
     "Couldn't hear the instruction" : {
       "comment" : "Notice beside the dictation overlay: title, one short line. Edit Selection with AI (rewrites the text selected in another app): the spoken instruction couldn't be transcribed.",
@@ -6354,6 +6392,9 @@
         }
       }
     },
+    "Every dictation, the audio kept for a retry and what Usage counts of your calls are deleted. Your call notes stay. This can't be undone." : {
+      "comment" : "History page: text of the question 'Clear all of History?' for someone who uses the Notetaker. 'What Usage counts' is each call's length and how much of it was sent, not its words. Call notes are the files in the user's own folder."
+    },
     "Every key SpeechText holds. The ones your choices use come first." : {
       "comment" : "Settings › API Keys: line under the page title.",
       "localizations" : {
@@ -6404,6 +6445,15 @@
           }
         }
       }
+    },
+    "Finish this call without the lines it's missing?" : {
+      "comment" : "Notetaker page of the main window, one call: title of the question after the button Finish Without Them… 'Lines' are the transcript's."
+    },
+    "Finish Without Them" : {
+      "comment" : "Notetaker page of the main window, one call: the button of the question that ends the wait for the lines the call is missing. 'Them' is the lines."
+    },
+    "Finish Without Them…" : {
+      "comment" : "Notetaker page of the main window, one call: button under the sentence that says what the call's missing lines wait for. 'Them' is the lines. It asks a question first."
     },
     "FOR EXAMPLE" : {
       "comment" : "Setup window, AI step: small label in capitals over an example of what AI polish does.",
@@ -10643,7 +10693,7 @@
       }
     },
     "Open Settings" : {
-      "comment" : "Home page: link after the 'Engines' heading; opens Settings.",
+      "comment" : "Home page: link after the 'Engines' heading; opens Settings. Also a link on the Notetaker page's first-use screen, after the line about the speech engine that transcribes calls.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -12503,6 +12553,9 @@
         }
       }
     },
+    "Same as dictation (%@)" : {
+      "comment" : "Settings › Notetaker › Speech engine: the first choice in the menu, the engine that dictation uses. %@ is its model and vendor, such as Scribe v2 · ElevenLabs."
+    },
     "Save each streamed inline dictation to Traces/ so it can be replayed as a test. The words you dictate are saved there in plain text." : {
       "comment" : "Debug Log window: tooltip on Record traces. Traces/ is a folder name; keep it.",
       "localizations" : {
@@ -13573,7 +13626,7 @@
       }
     },
     "Speech engine" : {
-      "comment" : "Home page, the setup card: a step — choosing a speech engine.",
+      "comment" : "Home page, the setup card: a step — choosing a speech engine. Also Settings › Notetaker: the row with the engine that transcribes calls.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -13628,6 +13681,9 @@
     },
     "SpeechText couldn't open your microphone or this Mac's sound. Check its permissions in System Settings › Privacy & Security." : {
       "comment" : "Notice text under 'Nothing to record'. Its means SpeechText's. System Settings › Privacy & Security is the macOS path; use its names in your language."
+    },
+    "SpeechText couldn't write its note. Check that your notes folder is available, then try again." : {
+      "comment" : "Text of the notice Couldn't finish this call. 'Its' is the call's."
     },
     "SpeechText Debug Log" : {
       "comment" : "Debug Log window: window title.",
@@ -15371,6 +15427,9 @@
         }
       }
     },
+    "The recording and the note are kept on this Mac, in the folder you choose. If a cloud service syncs that folder, they go there too." : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac: ends the row Your calls, after where the speech is sent. 'There' is the cloud service."
+    },
     "The recording couldn't be played. Check your Mac's sound output." : {
       "comment" : "Notetaker page of the main window, one call: under the player, after the recording didn't start. Sound output is what macOS calls where sound is played: speakers, headphones."
     },
@@ -15803,6 +15862,9 @@
         }
       }
     },
+    "This call has no transcript: no speech engine could be used for it. You pick the engine for calls in Settings › Notetaker." : {
+      "comment" : "Notetaker page of the main window, one call: in place of the transcript when the call had nothing to turn it into text. Its recording is there, and its lines may still come if the engine it began with can be used again. 'Settings › Notetaker' is a page of the app's settings; it uses the same word as the sidebar."
+    },
     "This call is being recorded. Its transcript and recording will be here once it's saved." : {
       "comment" : "Notetaker page of the main window, one call: all its page says while the call is recorded or paused."
     },
@@ -16125,7 +16187,7 @@
       }
     },
     "Transcript" : {
-      "comment" : "Record Window (the app's floating dictation window): VoiceOver name of the text area. Also the Notetaker page, one call: heading over the call's lines, who said what and when.",
+      "comment" : "Record Window (the app's floating dictation window): VoiceOver name of the text area. Also the Notetaker page, one call: heading over the call's lines, who said what and when; and, in Settings › Notetaker, the heading over what transcribes calls.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -17125,6 +17187,9 @@
         }
       }
     },
+    "What was said in them will never be transcribed, and the transcript says that it's missing. The call's recording stays where it is." : {
+      "comment" : "Notetaker page of the main window, one call: text of the question that ends the wait for the lines the call is missing. 'Them' is the lines."
+    },
     "What you dictated, what it cost, and the time it saved you." : {
       "comment" : "The Usage page's lead under its title.",
       "localizations" : {
@@ -17229,6 +17294,9 @@
           }
         }
       }
+    },
+    "Where the notes on a call go, what they look like, what transcribes a call, and what happens before one is recorded." : {
+      "comment" : "Settings › Notetaker: the line under the page's title."
     },
     "Where you're dictating" : {
       "comment" : "Prompts page, What else AI Rewrite is told: tile title.",
@@ -17970,6 +18038,9 @@
           }
         }
       }
+    },
+    "Your calls" : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac: row about the calls the Notetaker records."
     },
     "Your Dictionary" : {
       "comment" : "Prompts page, What else AI Rewrite is told: tile title. Dictionary is a page of the app.",
@@ -19760,9 +19831,6 @@
     },
     "When a call starts" : {
       "comment" : "Settings › Notetaker: heading of the group about what happens before a call is recorded."
-    },
-    "Where the notes on a call go, what they look like, and what happens before one is recorded." : {
-      "comment" : "Settings › Notetaker: the line under the page's title."
     },
     "With a link to the audio that any Markdown app opens." : {
       "comment" : "Settings › Notetaker: under Note style, for Markdown."

@@ -206,8 +206,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             appState.notetaker = notetaker
             notetaker.recordingChanged = { [weak self] in self?.updateIcon() }
             rebuildMenu()
-            // A snapshot run draws its page and its strips, and saves nothing.
-            if !isSnapshotRun { notetaker.recover() }
         }
 
         if setupGate == .show {
@@ -248,6 +246,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerSpellCheckedJoins()
         registerVocabularyHistory()
         registerVoiceActivity()
+        // After the engines and the detector, which a call's lines are made with. A snapshot run
+        // draws the Notetaker's page and its strips, and saves nothing.
+        if !isSnapshotRun { appState.notetaker?.recover() }
         dockIcon = DockIconController()
         migrateHotkeyLayoutIfNeeded()
 
@@ -410,6 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // History writes are coalesced; a record made in the last quarter second is
         // still pending here. What *Don't keep* kept for this session goes first.
         TranscriptionHistory.shared.applyRetentionAtQuit()
+        appState.notetaker?.notetaker.ledger.quit(kept: TranscriptionHistory.shared.retention)
         TranscriptionHistory.shared.flush()
     }
 
@@ -3078,6 +3080,7 @@ enum WindowSnapshots {
             call("", [.summary: summary, .actionItems: tasks, .transcript: said]),
             call("-no-summary", [.transcript: said]),
             call("-no-transcript", [.transcript: ""]),
+            call("-not-transcribed", [.transcript: NoteWords(language: NoteWords.appLanguage).noTranscript]),
             call("-no-recording", [.summary: summary, .actionItems: tasks, .transcript: said], length: nil),
             (name + "-recording", CallPage(inHand: inHand), nil, nil),
         ]
@@ -3088,12 +3091,16 @@ enum WindowSnapshots {
     static var strips: [(name: String, skin: AppSkin, strip: NotetakerStrip)] {
         guard AppState.current?.notetaker != nil else { return [] }
         let note = URL(fileURLWithPath: "/")
-        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked, unheard: Set<CallTrack> = []) -> NotetakerStrip {
-            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note, unheard: unheard))
+        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked, unheard: Set<CallTrack> = [], lines: CallLinesTrouble? = nil, sent: String? = nil) -> NotetakerStrip {
+            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note, unheard: unheard, lines: lines, sent: sent))
         }
+        let engine = CallEngine.current(NotetakerController.settings.engine)
         let states: [(String, NotetakerStrip)] = [
-            ("consent", .consent), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("consent", .consent(engine.line)), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
             ("no-call-sound", banner(.recording(761), unheard: [.call])), ("no-microphone", banner(.recording(761), unheard: [.microphone])),
+            ("begins", banner(.recording(3), sent: engine.sentShort)), ("lines-offline", banner(.recording(761), lines: .offline)),
+            ("lines-late", banner(.recording(761), lines: .late)), ("lines-failing", banner(.recording(761), lines: .failing)),
+            ("no-transcript", banner(.recording(761), lines: .noEngine(.appleRecognizer))),
             ("saved", banner(.saved)), ("folder", banner(.asksForFolder)), ("kept-here", banner(.keptHere(folderIsThere: false))),
             ("late", banner(.folderWasLate)), ("waits", banner(.waitsToMove)),
             ("slept", banner(.saved, .sleep)), ("unsaved", banner(.unsaved(.diskFull), .trouble(.diskFull))),

@@ -311,6 +311,8 @@ struct SettingsView: View {
             }
         }
         .id(SettingsAnchor.history)
+        // The calls' amounts are kept as long as the dictations.
+        .onChange(of: historyRetentionRaw) { Task { _ = await AppState.current?.notetaker?.countedCalls() } }
         .task(id: TranscriptionHistory.shared.records.count) {
             historyBytes = TranscriptionHistory.shared.diskBytes()
         }
@@ -633,8 +635,8 @@ struct SettingsView: View {
     }
 
     /// Every provider with a key, speech before AI Rewrite (`APIKeyPage.order`). A key is
-    /// in use for the step whose pick that provider serves — the selected engine, not where
-    /// its uploads go, so Apple's engine does not mark Groq's key.
+    /// in use for the step whose pick that provider serves — the selected engine, dictation's or
+    /// the one picked for calls, not where its uploads go, so Apple's engine does not mark Groq's key.
     private var apiKeys: [APIKey] {
         APIKeyPage.order.compactMap { provider in
             guard let key = provider.descriptor.apiKey else { return nil }
@@ -642,6 +644,7 @@ struct SettingsView: View {
             var active: Set<ModelRole> = []
             if stt.vendor == provider { active.insert(.speech) }
             if llm.vendor == provider { active.insert(.aiRewrite) }
+            if AppState.current?.notetaker != nil, NotetakerController.settings.engine?.vendor == provider { active.insert(.speech) }
             return APIKey(service: provider, value: keyBinding(key.settingsKey),
                           roles: (roles.contains(.speech) ? [.speech] : []) + (roles.contains(.chat) ? [.aiRewrite] : []),
                           active: active)
@@ -737,6 +740,10 @@ struct SettingsView: View {
             SettingsRow(title: "Your voice", detailText: speechSentDetail)
             SettingsDivider()
             SettingsRow(title: "Your text", detailText: aiSentDetail)
+            if AppState.current?.notetaker != nil {
+                SettingsDivider()
+                CallsSentRow()
+            }
         }
 
         SettingsGroup(title: "Permissions") {
