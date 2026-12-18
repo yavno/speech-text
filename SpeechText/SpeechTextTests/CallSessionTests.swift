@@ -1173,7 +1173,8 @@ final class CallRecoveryTests: XCTestCase {
 
     /// The journal of a call whose audio is in the notes folder goes when its note says exactly
     /// `final`. One whose audio is in the journal's own folder never goes at a launch, whatever
-    /// the note says — `final` typed by hand included — since that audio is the only one.
+    /// the note says — `final` typed by hand included — since that audio is the only one. With the note
+    /// deleted the journal goes too, and the audio in the notes folder stays as its user left it.
     func testWhatANoteThatSaysFinalTakesWithIt() async throws {
         for (index, (edit, says)) in [("final", true), ("done", false), ("Final", false), ("# damaged", false), (nil, false)].enumerated() {
             for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
@@ -1193,6 +1194,12 @@ final class CallRecoveryTests: XCTestCase {
                 let goes = says && audio != .deleteWhenFinal
                 let before = try Mac.tree(root)
                 let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                if edit == nil, audio != .deleteWhenFinal {
+                    XCTAssertEqual(found, [])
+                    XCTAssertEqual(try mac.files(".jsonl"), [])
+                    XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(first.first?.audio)), mac.recorded)
+                    continue
+                }
                 XCTAssertEqual(found.map(\.state), [goes ? .final : .live])
                 XCTAssertEqual(try mac.files(".jsonl").count, goes ? 0 : 1)
                 XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)

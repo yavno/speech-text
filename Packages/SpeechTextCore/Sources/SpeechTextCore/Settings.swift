@@ -191,6 +191,10 @@ public enum SettingsKeys {
     public static let callEngine = "callEngine"
     /// How notes name the user; empty for "Me", in the note's language.
     public static let yourNameInNotes = "yourNameInNotes"
+    /// Whether a call is summarized by itself once its transcript is whole; absent is on.
+    public static let callSummary = "callSummary"
+    /// What a call's summary is to be, for every call; empty for `CallSummaryPrompt.standard`.
+    public static let callSummaryPrompt = "callSummaryPrompt"
     /// `ConsentReminder.rawValue`: how often the user is asked to tell the others.
     public static let consentReminder = "consentReminder"
     /// The button of that question was pressed, whenever it was. Not in `portable`: an app under
@@ -248,6 +252,7 @@ public enum SettingsKeys {
         appSkin, accentColor, technoPhosphor, glassTransparency, dockIconMode,
         hotkeyLayoutVersion,
         notesFolder, noteStyle, noteLayout, noteFileName, callAudio, callEngine, yourNameInNotes, consentReminder,
+        callSummary, callSummaryPrompt,
     ] + Provider.allCases.flatMap { provider in
         [provider.descriptor.speechModel, provider.descriptor.chatModel].compactMap { $0?.settingsKey }
     }

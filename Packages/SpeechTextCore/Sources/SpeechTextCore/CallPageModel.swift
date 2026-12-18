@@ -154,6 +154,9 @@ public final class CallPageModel {
         }
     }
 
+    /// Returns once the reading under way is done, or was called off.
+    public func isRead() async { await reading?.value }
+
     private func read(_ url: URL) async {
         guard let id = page?.id, let isWaiting = page?.isWaiting else { return }
         let root = root(of: url, isWaiting: isWaiting)
