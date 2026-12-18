@@ -39,6 +39,8 @@ public struct CallPageNote: Equatable, Sendable {
     /// Whether the note says in place of its lines that there was nothing to transcribe the call
     /// with (`NoteWords.noTranscript`), which is not that nobody spoke.
     public var isNotTranscribed: Bool
+    /// What the note has in the two sections below, as it is written there.
+    public var written: CallSummary
     public var summary: [NoteBlock]
     public var actionItems: [NoteBlock]
     /// The recording as the note links it; nil when it names none.
@@ -53,8 +55,9 @@ public struct CallPageNote: Equatable, Sendable {
         let reading = NoteReading(text)
         lines = reading.lines.enumerated().map { Line(id: $0, said: $1, isMine: Self.isMe($1.speaker, yourName: yourName)) }
         isNotTranscribed = lines.isEmpty && (reading.sections[.transcript] ?? "").split(separator: "\n").contains { Self.noTranscript.contains(String($0)) }
-        summary = NoteBlock.blocks(in: reading.sections[.summary] ?? "")
-        actionItems = NoteBlock.blocks(in: reading.sections[.actionItems] ?? "")
+        written = CallSummary(in: reading)
+        summary = NoteBlock.blocks(in: written.summary)
+        actionItems = NoteBlock.blocks(in: written.actionItems)
         audio = reading.frontMatter.holdsNothing("audio") ? nil : reading.frontMatter.text("audio").flatMap { $0.isEmpty ? nil : $0 }
     }
 
