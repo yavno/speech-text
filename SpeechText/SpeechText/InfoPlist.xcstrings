@@ -25,6 +25,18 @@
         }
       }
     },
+    "NSAudioCaptureUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks to record the Mac's sound. Shown the first time notes are taken on a call. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText records the sound this Mac plays while you take notes on a call."
+          }
+        }
+      }
+    },
     "NSDesktopFolderUsageDescription" : {
       "comment" : "macOS permission prompt: why the app asks for the Desktop folder. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
       "extractionState" : "extracted_with_value",

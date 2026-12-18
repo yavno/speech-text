@@ -16,8 +16,8 @@ import SpeechTextCore
 @MainActor @Observable
 final class NotetakerController {
     let notetaker: Notetaker
-    /// Where the two files of a scripted call are put by hand (`ScriptedCallSource`), since
-    /// there is no capture of a real one yet. Never made by the app.
+    /// Where the two files of a scripted call are put by hand: with both there they are the call,
+    /// and nothing real is recorded (`ScriptedCallSource.isSetUp`). Never made by the app.
     private let scripted: URL
     /// The user has asked for the end already, so a quit right after it asks nothing.
     @ObservationIgnored private var isStopping = false
@@ -76,8 +76,9 @@ final class NotetakerController {
         do {
             try await start()
         } catch CallStartError.nothingToRecord {
-            AppState.current?.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record yet"),
-                                         detail: String(localized: "This version of SpeechText can't hear a call."), tint: .orange, duration: 8)
+            AppState.current?.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record"),
+                                         detail: String(localized: "SpeechText couldn't open your microphone or this Mac's sound. Check its permissions in System Settings › Privacy & Security."),
+                                         tint: .orange, duration: 8)
         } catch {
             let detail = switch (error as? CallStartError, CallTrouble(writing: error)) {
             case (.recording?, _): String(localized: "A call is being recorded already.")
@@ -103,10 +104,21 @@ final class NotetakerController {
         }
         // Runs once the start waits for its folder: the icon is red from there.
         Task { refresh() }
-        guard let call = try await notetaker.start(
-            app: "Scripted call", settings: { Self.settings }, consents: consents,
-            microphone: ScriptedCallSource(.microphone, in: scripted), call: ScriptedCallSource(.call, in: scripted))
+        let app: String, microphone: CallAudioSource, sound: CallAudioSource
+        var captures: [CallTrackCapture] = []
+        if ScriptedCallSource.isSetUp(in: scripted) {
+            dlog("Notetaker", "a scripted call: both of its files are there")
+            app = "Scripted call"
+            (microphone, sound) = (ScriptedCallSource(.microphone, in: scripted), ScriptedCallSource(.call, in: scripted))
+        } else {
+            app = await Self.callName()
+            let choice = MicrophoneChoice(stored: UserDefaults.standard.string(forKey: SettingsKeys.microphone) ?? "")
+            captures = [CallTrackCapture(.microphone, device: CallMicrophone(choice)), CallTrackCapture(.call, device: MacSound())]
+            (microphone, sound) = (captures[0], captures[1])
+        }
+        guard let call = try await notetaker.start(app: app, settings: { Self.settings }, consents: consents, microphone: microphone, call: sound)
         else { return }
+        self.captures = captures
         recording = call
         page.took(call)
         refresh()
@@ -125,6 +137,9 @@ final class NotetakerController {
         }
     }
 
+    /// Off the main thread, as everything that asks Core Audio: it may take its time to answer.
+    private nonisolated static func callName() async -> String { CallApps.name(AudioProcesses.all()) }
+
     func stop() async {
         isStopping = true
         refresh()
@@ -141,6 +156,8 @@ final class NotetakerController {
 
     @ObservationIgnored private var isStarting = false
     @ObservationIgnored private var recording: CallSession?
+    /// What `recording` is recorded with, to ask whether it is heard; none for a scripted call.
+    @ObservationIgnored private var captures: [CallTrackCapture] = []
     @ObservationIgnored private var ended: [UUID: Ended] = [:]
     @ObservationIgnored private var banners = CallBanners()
     /// Pauses and resumes, one after the other and off the main thread: each waits for the
@@ -196,8 +213,14 @@ final class NotetakerController {
         case .chooseFolder: chooseFolder()
         case .tryAgain: if let id { Task { await tryAgain(id) } }
         case .close: id.map(close)
+        case .openSettings: NSWorkspace.shared.open(Self.soundSettings)
         }
     }
+
+    /// System Settings › Privacy & Security › Screen & System Audio Recording, at its second list,
+    /// *System Audio Recording Only*. The anchor is in the Privacy & Security extension's binary
+    /// (macOS 27.0.1, 2026-12-17) beside `Privacy_Microphone`, which works, and is yet to be tried.
+    private static let soundSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
 
     private func change(_ press: @escaping @Sendable (CallSession) -> Void) {
         guard let call = recording else { return }
@@ -247,9 +270,9 @@ final class NotetakerController {
         page.refresh(stopping: isStopping ? recording : nil)
         if let call = recording {
             let banner = CallBanner(callName: call.name, phase: call.phase, recorded: call.recorded, isStopping: isStopping,
-                                    ending: call.ending)
+                                    ending: call.ending, unheard: call.missing.union(captures.filter(\.isUnheard).map(\.track)))
             if call.phase == .ended {
-                recording = nil
+                (recording, captures) = (nil, [])
                 banners.show(underWay: nil)
                 banners.show(banner, for: call.start.id)
             } else {

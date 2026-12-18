@@ -57,7 +57,7 @@ across a bundle-identifier rename.
 | `failedAudioRetention` | How long a failed dictation's audio is kept for a retry, on the same scale; never longer than its record. Machine-local | `"7d"` |
 | `vocabulary` | The Dictionary: JSON-encoded `[VocabularyEntry]` (term, the spellings replaced by it). In `portable`; written only by the page and the one-time move of `customVocabulary` | absent |
 | `typingWordsPerMinute` | The user's typing speed, which Usage's and Home's time saved weigh dictation against; below 10 or absent means 40 wpm, an average | absent |
-| `microphone` | The microphone a dictation records from: empty for Automatic, `"system"` for System Default, otherwise a Core Audio device UID. Machine-local, not in `portable` | `""` |
+| `microphone` | The microphone a dictation records from, and a call when no call app names one: empty for Automatic, `"system"` for System Default, otherwise a Core Audio device UID. Machine-local, not in `portable` | `""` |
 | `microphoneName` | The picked device's name, so the picker can name it while it is not connected. Machine-local | absent |
 | `modelMigrations` | Stored model choices the launch moved to a replacement or cleared (JSON `[ModelMigration]`, newest last, at most 20): a move is told once, at the next dictation; a cleared choice refuses each dictation with a notice until the user picks a model. Machine-local, not in `portable` | absent |
 | `modelNoticesShown` | The IDs of lifecycle notices already shown (`ModelNotice.id`, such as `moved:<key>:<old model>`), so each is told once. Machine-local | absent |

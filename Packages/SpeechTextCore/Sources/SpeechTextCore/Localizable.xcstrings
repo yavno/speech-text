@@ -1322,6 +1322,9 @@
         }
       }
     },
+    "Call" : {
+      "comment" : "The notetaker: what a call is named after when it isn't known in which app it is, or it is in several. A noun, one conversation; in the floating strip ('Taking notes · Call'), in the list of calls, and in the note and its file name ('2026-11-25 14.02 Call')."
+    },
     "Can show words as you speak. Its key works for AI Rewrite too." : {
       "comment" : "Settings and setup: what the OpenAI speech service is good at.",
       "localizations" : {
@@ -2758,6 +2761,15 @@
     "Notes saved on this Mac · %@" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: the note could not be put into the user's folder and is kept by the app. %@ is the call's app or title."
     },
+    "Nothing is heard from the call or from your microphone. Check SpeechText's permissions in System Settings › Privacy & Security." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title. Neither the call nor the user is heard. The path is macOS's; use its names in your language."
+    },
+    "Nothing is heard from the call, only your microphone. If someone is speaking, check that SpeechText is on in System Settings › Privacy & Security › Screen & System Audio Recording." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title. The sound of the call is silent, because nobody speaks or because macOS does not let SpeechText record it. 'Is on' means its switch in that list. The path is macOS's; use its names in your language."
+    },
+    "Nothing is heard from your microphone, only the call. Check it in System Settings › Sound, and that SpeechText is on in Privacy & Security › Microphone." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title. The call is recorded and the user's own voice is not. 'Is on' means its switch in that list. The paths are macOS's; use its names in your language."
+    },
     "Nothing was changed." : {
       "comment" : "Notice after a canceled selection edit.",
       "localizations" : {
@@ -2899,6 +2911,9 @@
     },
     "Open" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that opens the saved note. A verb, not the state of being open."
+    },
+    "Open System Settings" : {
+      "comment" : "The notetaker's floating strip, while a call is recorded and nothing is heard from it: the button under the words, which opens macOS System Settings at Screen & System Audio Recording."
     },
     "OpenAI · Paid" : {
       "comment" : "Setup: under 'ChatGPT' on the AI card. OpenAI is the vendor's name.",

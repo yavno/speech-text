@@ -6,9 +6,9 @@ import Foundation
 // MARK: - A call with nobody on it
 
 /// One track of a scripted call: an audio file played in real time as its capture would hand it
-/// over, and silence once it has ended, as a quiet call is. What *Take Notes* records until the
-/// real captures are there, in a build of any configuration, since the maintainer tries the app
-/// on a release build (docs/e2e.md › A scripted call).
+/// over, and silence once it has ended, as a quiet call is. What *Take Notes* records in place of
+/// the real captures while both files are there (`isSetUp`), in a build of any configuration, since
+/// the maintainer tries the app on a release build (docs/e2e.md › A scripted call).
 ///
 /// `@unchecked Sendable`: everything that changes is touched on `queue` only.
 public final class ScriptedCallSource: CallAudioSource, @unchecked Sendable {
@@ -31,11 +31,17 @@ public final class ScriptedCallSource: CallAudioSource, @unchecked Sendable {
         (self.track, self.folder, self.clock) = (track, folder, clock)
     }
 
+    /// Whether a call is scripted: both of its files are in `folder`. One alone may be what is left
+    /// of an earlier try, and a real call is not to be recorded without its other half for that.
+    public static func isSetUp(in folder: URL) -> Bool { CallTrack.allCases.allSatisfy { name(of: $0, in: folder) != nil } }
+
+    private static func name(of track: CallTrack, in folder: URL) -> String? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.sorted().first { ($0 as NSString).deletingPathExtension == track.rawValue }
+    }
+
     public func start(_ deliver: @escaping @Sendable (CallAudioBuffer) -> Void) throws {
-        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-        guard let name = names.first(where: { ($0 as NSString).deletingPathExtension == track.rawValue }) else {
-            throw CocoaError(.fileNoSuchFile)
-        }
+        guard let name = Self.name(of: track, in: folder) else { throw CocoaError(.fileNoSuchFile) }
         try queue.sync {
             reader = try CallAudioReader(folder.appendingPathComponent(name, isDirectory: false))
             began = clock.hostTime()

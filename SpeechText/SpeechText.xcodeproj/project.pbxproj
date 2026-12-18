@@ -47,6 +47,7 @@
 		C10000010000000000000005 /* LocalWhisperRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000005 /* LocalWhisperRuntime.swift */; };
 		C10000010000000000000091 /* LocalParakeetRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000091 /* LocalParakeetRuntime.swift */; };
 		C10000010000000000000008 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000008 /* UpdateChecker.swift */; };
+		CA110002000000000000000D /* CallDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000D /* CallDevices.swift */; };
 		CA1100020000000000000007 /* NotetakerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000007 /* NotetakerController.swift */; };
 		CA110002000000000000000B /* NotetakerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000B /* NotetakerPage.swift */; };
 		CA110002000000000000000A /* NotetakerSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000A /* NotetakerSettingsPage.swift */; };
@@ -90,6 +91,7 @@
 		FB0000000000000000000019 /* VocabularyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000009 /* VocabularyTests.swift */; };
 		CA1100020000000000000006 /* CallAudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000006 /* CallAudioTests.swift */; };
 		CA1100020000000000000008 /* CallBannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000008 /* CallBannerTests.swift */; };
+		CA110002000000000000000E /* CallCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000E /* CallCaptureTests.swift */; };
 		CA110002000000000000000C /* CallListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000C /* CallListTests.swift */; };
 		CA1100020000000000000005 /* CallSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000005 /* CallSessionTests.swift */; };
 		CA1100020000000000000004 /* CallTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000004 /* CallTimelineTests.swift */; };
@@ -162,6 +164,7 @@
 		C20000010000000000000005 /* LocalWhisperRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWhisperRuntime.swift; sourceTree = "<group>"; };
 		C20000010000000000000091 /* LocalParakeetRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalParakeetRuntime.swift; sourceTree = "<group>"; };
 		C20000010000000000000008 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
+		CA110001000000000000000D /* CallDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallDevices.swift; sourceTree = "<group>"; };
 		CA1100010000000000000007 /* NotetakerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerController.swift; sourceTree = "<group>"; };
 		CA110001000000000000000B /* NotetakerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerPage.swift; sourceTree = "<group>"; };
 		CA110001000000000000000A /* NotetakerSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerSettingsPage.swift; sourceTree = "<group>"; };
@@ -205,6 +208,7 @@
 		FB0000000000000000000009 /* VocabularyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000006 /* CallAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudioTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000008 /* CallBannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallBannerTests.swift; sourceTree = "<group>"; };
+		CA110001000000000000000E /* CallCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCaptureTests.swift; sourceTree = "<group>"; };
 		CA110001000000000000000C /* CallListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallListTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000005 /* CallSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSessionTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000004 /* CallTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTimelineTests.swift; sourceTree = "<group>"; };
@@ -343,6 +347,7 @@
 				C20000010000000000000005 /* LocalWhisperRuntime.swift */,
 				C20000010000000000000091 /* LocalParakeetRuntime.swift */,
 				C20000010000000000000008 /* UpdateChecker.swift */,
+				CA110001000000000000000D /* CallDevices.swift */,
 				CA1100010000000000000007 /* NotetakerController.swift */,
 				CA110001000000000000000B /* NotetakerPage.swift */,
 				CA110001000000000000000A /* NotetakerSettingsPage.swift */,
@@ -417,6 +422,7 @@
 				FB0000000000000000000009 /* VocabularyTests.swift */,
 				CA1100010000000000000006 /* CallAudioTests.swift */,
 				CA1100010000000000000008 /* CallBannerTests.swift */,
+				CA110001000000000000000E /* CallCaptureTests.swift */,
 				CA110001000000000000000C /* CallListTests.swift */,
 				CA1100010000000000000005 /* CallSessionTests.swift */,
 				CA1100010000000000000004 /* CallTimelineTests.swift */,
@@ -638,6 +644,7 @@
 				C10000010000000000000005 /* LocalWhisperRuntime.swift in Sources */,
 				C10000010000000000000091 /* LocalParakeetRuntime.swift in Sources */,
 				C10000010000000000000008 /* UpdateChecker.swift in Sources */,
+				CA110002000000000000000D /* CallDevices.swift in Sources */,
 				CA1100020000000000000007 /* NotetakerController.swift in Sources */,
 				CA110002000000000000000B /* NotetakerPage.swift in Sources */,
 				CA110002000000000000000A /* NotetakerSettingsPage.swift in Sources */,
@@ -691,6 +698,7 @@
 				FB0000000000000000000019 /* VocabularyTests.swift in Sources */,
 				CA1100020000000000000006 /* CallAudioTests.swift in Sources */,
 				CA1100020000000000000008 /* CallBannerTests.swift in Sources */,
+				CA110002000000000000000E /* CallCaptureTests.swift in Sources */,
 				CA110002000000000000000C /* CallListTests.swift in Sources */,
 				CA1100020000000000000005 /* CallSessionTests.swift in Sources */,
 				CA1100020000000000000004 /* CallTimelineTests.swift in Sources */,
