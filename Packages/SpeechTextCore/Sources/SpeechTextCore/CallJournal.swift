@@ -26,9 +26,13 @@ public struct CallJournalStart: Codable, Equatable, Sendable {
     /// (`NotePlaces.init(note:audio:)`), never searched for again: a search would meet the
     /// call's own files and name them " 2".
     public var note: String?
+    /// Who transcribes the call (`CallEngine.party`), so that a recovery sends its lines to nobody
+    /// the user was not told of as it began. Nil for a call with no transcript, and in a journal
+    /// from before this was written down.
+    public var engine: String?
 
     public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, folder: URL? = nil,
-                note: String? = nil, format: Int = CallJournalStart.currentFormat) {
+                note: String? = nil, engine: String? = nil, format: Int = CallJournalStart.currentFormat) {
         self.format = format
         self.id = id
         self.started = started
@@ -37,6 +41,7 @@ public struct CallJournalStart: Codable, Equatable, Sendable {
         self.audio = audio
         self.folder = folder
         self.note = note
+        self.engine = engine
     }
 }
 

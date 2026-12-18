@@ -51,6 +51,16 @@ public struct CallTranscript: Equatable, Sendable {
         return .line(lines[index])
     }
 
+    /// What is wrong with the lines, `recorded` seconds into the call: the last two that were sent
+    /// could not be transcribed, since one may be a clip that no vendor takes; or the oldest without
+    /// its text has waited too long. Nil again as soon as they come.
+    func trouble(at recorded: TimeInterval) -> CallLinesTrouble? {
+        let sent = lines.filter { $0.missing != .waiting }.suffix(2)
+        if sent.count == 2, sent.allSatisfy({ $0.missing == .failed }) { return .failing }
+        guard let oldest = lines.first(where: { $0.missing == .waiting }) else { return nil }
+        return recorded - oldest.end > STTTuning.callLateSeconds ? .late : nil
+    }
+
     /// A line an answer is for: one that has its text, a person's included, is owed nothing.
     private func owed(_ id: UUID) -> Int? {
         lines.firstIndex { $0.id == id && $0.missing != nil }

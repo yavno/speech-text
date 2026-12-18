@@ -302,6 +302,15 @@ final class ModelLifecycleTests: XCTestCase {
         XCTAssertEqual(storedModelMigrations(in: defaults).count, 1)
     }
 
+    /// An engine picked for calls keeps the model it has, as dictation's does, when a default moves.
+    func testTheCallsEngineIsPinnedToo() {
+        let defaults = suite()
+        defaults.set("elevenlabs", forKey: SettingsKeys.callEngine)
+        normalizeStoredProviders(in: defaults, localModelOnDisk: { _ in false })
+        XCTAssertEqual(defaults.string(forKey: SettingsKeys.elevenLabsModel), Provider.elevenLabs.defaultSpeechModel)
+        XCTAssertNil(defaults.string(forKey: SettingsKeys.groqModel), "nobody uses it")
+    }
+
     /// A cleared speech choice refuses the dictation, and a retry, until the user picks —
     /// it is never run on the provider's default in its place.
     func testAClearedSpeechChoiceRefusesTheDictation() {

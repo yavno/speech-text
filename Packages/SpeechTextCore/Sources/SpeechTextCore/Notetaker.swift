@@ -27,6 +27,24 @@ public struct WaitingNote: Equatable, Sendable {
     public var url: URL
 }
 
+/// What lines of a call wait for that can be long in coming. Their audio waits with them, in the
+/// call's journal.
+public enum CallWait: Equatable, Sendable {
+    case network
+    /// For the engine the call began with, by name, or a model on this Mac, at a launch that can use
+    /// one of them: nobody else may hear it (`CallEngine.heir`). Nil where it began with the latter.
+    case engine(String?)
+
+    /// What the page of the call says of it.
+    public var detail: String {
+        switch self {
+        case .network: localized("There's no connection. The lines this call is missing are transcribed once there is one.")
+        case .engine(nil): localized("The lines this call is missing wait for a model on this Mac, which it began with. They're transcribed the next time SpeechText opens and has one.")
+        case .engine(let engine?): localized("The lines this call is missing wait for \(engine), which it began with. They're transcribed the next time SpeechText opens and can use it, or a model on this Mac.")
+        }
+    }
+}
+
 /// The notetaker as the app holds it, one for the process: records one call at a time, saves
 /// it, recovers what a crash left, and moves the notes that had nowhere to go. The folders, the
 /// encoder and the clock are handed to it once; the captures and the notes folder with each call;
@@ -43,7 +61,17 @@ public final class Notetaker {
     private let support: URL
     private let encoder: CallAudioEncoder
     private let clock: CallClock
-    @ObservationIgnored private let hears: @MainActor () -> CallHearing?
+    @ObservationIgnored private let hears: @MainActor () -> Result<CallHearing, CallEngine.Lack>
+    @ObservationIgnored private let hearsAgain: @MainActor (String?) -> CallHearing?
+    /// What calls came to, for Usage.
+    public nonisolated let ledger: CallLedger
+    /// Told when a call that has its outcome had its note written again with lines that came since:
+    /// nil with more to come, and what became of it with the last.
+    @ObservationIgnored public var linesCame: (CallOutcome?) -> Void = { _ in }
+    /// The calls of which lines wait.
+    public private(set) var waits: [UUID: CallWait] = [:]
+    /// What became of the calls whose last line has come since their outcome.
+    @ObservationIgnored private var settled: [UUID: CallOutcome.State] = [:]
     /// The start under way, if any.
     private var opening: Opening?
     private var isStarting: Bool { opening != nil }
@@ -94,14 +122,17 @@ public final class Notetaker {
     @ObservationIgnored let clearing = DispatchQueue(label: "SpeechText.Notetaker.clearing", qos: .utility)
 
     /// `support` is the notetaker's own folder under Application Support. `hears` is asked as a call
-    /// begins and as a journal is recovered, since what it gives may be loading still at the launch
-    /// and is another's after a change in Settings; nil, and that call is audio and a note with no
-    /// lines.
-    public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system, hears: @escaping @MainActor () -> CallHearing? = { nil }) {
+    /// begins, and `hearsAgain` as a journal is recovered, with what it says the call began with
+    /// (`CallJournalStart.engine`); where there is nothing to hear it with, that call is audio and a
+    /// note with no lines.
+    public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system,
+                hears: @escaping @MainActor () -> Result<CallHearing, CallEngine.Lack> = { .failure(.appleRecognizer) },
+                hearsAgain: @escaping @MainActor (_ engine: String?) -> CallHearing? = { _ in nil }) {
         self.support = support
         self.encoder = encoder
         self.clock = clock
-        self.hears = hears
+        (self.hears, self.hearsAgain) = (hears, hearsAgain)
+        ledger = CallLedger(support.appendingPathComponent("Ledger", isDirectory: true))
     }
 
     /// Whether a quit or an update would cut a recording short. A call being saved does not
@@ -144,7 +175,7 @@ public final class Notetaker {
             for waiter in starts { waiter.resume() }
             starts = []
         }
-        let id = UUID(), asked = folderAsked
+        let id = UUID(), asked = folderAsked, heard = hears()
         busy.insert(id)
         let session: CallSession
         do {
@@ -154,6 +185,7 @@ public final class Notetaker {
                                               return choosing(isDirectory)
                                           },
                                           patience: folderPatience, noteSeconds: lineWaits.note, clock: clock,
+                                          engine: try? heard.get().party,
                                           microphone: microphone, call: source, write: journalWrite, opening: opening)
         } catch {
             busy.remove(id)
@@ -161,9 +193,16 @@ public final class Notetaker {
         }
         call = session
         let keeping = session.keeping
-        let queue = hears().map { queue($0, for: id, keeping: keeping, session: session) }
-        if let queue { session.transcribe(with: queue) }
-        session.outcome = Task {
+        var queue: CallTranscriptionQueue?
+        switch heard {
+        case .success(let hearing):
+            let made = self.queue(hearing, for: id, keeping: keeping, session: session)
+            session.transcribe(with: made)
+            session.sent = hearing.sent
+            queue = made
+        case .failure(let lack): session.engineLack = lack
+        }
+        session.outcome = Task { [queue] in
             await session.waitUntilEnded()
             var outcome = await settle(id, keeping: keeping, queue: queue, recovering: false) ?? CallOutcome(id: id, state: .leftAlone)
             outcome.trouble = session.trouble
@@ -209,7 +248,7 @@ public final class Notetaker {
 
     private nonisolated static func open(id: UUID, app: String, title: String?, folder chosen: URL?, keeping: CallKeeping,
                                          choosing: @escaping Choosing, patience: TimeInterval, noteSeconds: TimeInterval, clock: CallClock,
-                                         microphone: CallAudioSource, call: CallAudioSource,
+                                         engine: String?, microphone: CallAudioSource, call: CallAudioSource,
                                          write: @escaping CallJournalWriter.Write, opening: Opening) async throws -> CallSession {
         var opened: CallSession?
         defer { opening.isOver(opened) }
@@ -231,7 +270,7 @@ public final class Notetaker {
             else { dlog("Notetaker", "the notes folder did not answer in time, the call goes on without it", level: .error) }
         }
         let start = CallJournalStart(id: id, started: started, app: app, title: title, audio: keeping.choices.audio,
-                                     folder: folder, note: places.note)
+                                     folder: folder, note: places.note, engine: engine)
         let directory = keeping.journal(id)
         let writer: CallJournalWriter
         do {
@@ -344,14 +383,23 @@ public final class Notetaker {
         CallTranscriptionQueue(keeping.journal(id), hearing: hearing, found: found, waits: lineWaits, journal: { [weak self, weak session] record in
             if let isThere = session?.record(record) { return isThere }
             return await self?.add(record, to: id, keeping: keeping) ?? false
-        }, changed: { [weak session] in session?.show($0, settled: $1) })
+        }, changed: { [weak session] in session?.show($0, settled: $1) }, used: { [ledger] in ledger.add($0, to: id) }, offline: { [weak self] in await self?.waits(id, for: $0 ? .network : nil) })
     }
 
-    /// A journal found at launch that has no stop is heard on from where its lines end, unless its
-    /// user has closed its note.
-    private func queue(recovering id: UUID, keeping: CallKeeping) async -> CallTranscriptionQueue? {
-        guard let hearing = hears(), let found = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)) }),
-              found.start != nil, found.stop == .none else { return nil }
+    private func waits(_ id: UUID, for wait: CallWait?) { waits[id] = wait }
+
+    /// What is wrong with the lines of a call being recorded.
+    public func linesTrouble(of call: CallSession) -> CallLinesTrouble? { waits[call.start.id] == .network ? .offline : call.linesTrouble }
+
+    /// A journal found at launch that has no stop is heard on from where its lines end, by whoever
+    /// may hear it, unless its user has closed its note.
+    private func queue(recovering id: UUID, keeping: inout CallKeeping) async -> CallTranscriptionQueue? {
+        guard let found = try? await Self.offMain({ [keeping] in try CallJournal.replay(directory: keeping.journal(id)) }),
+              let start = found.start, found.stop == .none else { return nil }
+        guard let hearing = hearsAgain(start.engine) else {
+            keeping.isTranscribed = false
+            return nil
+        }
         let asked = await finding(id, keeping)
         if (try? await Self.offMain({ asked.isClosed(asked.journal(id), found, recovering: true) })) == true { return nil }
         let queue = queue(hearing, for: id, keeping: keeping, found: found)
@@ -366,6 +414,11 @@ public final class Notetaker {
         func settle(_ lines: CallKeeping.Lines) async -> CallOutcome? {
             await finding(id, keeping).settle(keeping.journal(id), id: id, recovering: recovering, lines: lines)
         }
+        // Closed by now, so its tracks are as long as the recording, pauses left out.
+        if let replay = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)) }), let start = replay.start,
+           let samples = replay.samples.values.max(), samples > 0 {
+            ledger.recorded(id, began: start.started.date, seconds: CallTimeline.time(ofFrame: samples))
+        }
         guard let queue, await !queue.isFinished else { return await settle(.none) }
         let outcome = await settle(.toCome)
         if await queue.isFinished { return await settle(.allIn) }
@@ -376,12 +429,15 @@ public final class Notetaker {
             let isWhole = await queue.finished()
             await hold(id)
             defer {
-                (arriving[id], lineWrites[id]) = (nil, nil)
+                (arriving[id], lineWrites[id], waits[id]) = (nil, nil, nil)
                 release(id)
             }
             let last = isWhole ? await settle(.allIn) : nil
-            dlog("Notetaker", "the last line is in, the call is \((last ?? outcome).map { "\($0.state)" } ?? "gone")")
-            return last ?? outcome ?? CallOutcome(id: id, state: .leftAlone)
+            let became = last ?? outcome ?? CallOutcome(id: id, state: .leftAlone)
+            dlog("Notetaker", "the last line is in, the call is \(became.state)")
+            settled[id] = became.state
+            linesCame(became)
+            return became
         }
         // For the lines that came while the file was made.
         writeLines(of: id, keeping: keeping)
@@ -429,6 +485,7 @@ public final class Notetaker {
             let keeping = await finding(id, keeping)
             do {
                 try await Self.offMain { try keeping.writeLines(keeping.journal(id)) }
+                linesCame(nil)
             } catch {
                 dlog("Notetaker", "the note could not be written: \(logged(error))", level: .error)
             }
@@ -470,7 +527,12 @@ public final class Notetaker {
                 await call?.waitUntilEnded()
             }
             guard arriving[id] == nil, busy.insert(id).inserted else { continue }
-            let outcome = await settle(id, keeping: keeping, queue: await queue(recovering: id, keeping: keeping), recovering: true)
+            (settled[id], waits[id]) = (nil, nil)
+            var keeping = keeping
+            let queue = await queue(recovering: id, keeping: &keeping)
+            let outcome = await settle(id, keeping: keeping, queue: queue, recovering: true)
+            if !keeping.isTranscribed, outcome?.state == .live, let journal = try? await Self.offMain({ [keeping] in try CallJournal.replay(directory: keeping.journal(id)) }),
+               journal.stop == .none, let engine = journal.start?.engine { waits[id] = .engine(CallEngine.name(of: engine)) }
             busy.remove(id)
             // Settled again, its note may be somewhere else than a move left it.
             movedNotes[id] = nil
@@ -486,8 +548,10 @@ public final class Notetaker {
     }
 
     /// Makes a `live` note `final`, as it stands: the journal goes, and with *Delete once the
-    /// note is final* the audio.
+    /// note is final* the audio. A call that waits for its engine is made to wait no longer: the
+    /// lines it has not are ones that could not be transcribed.
     public func finish(_ id: UUID, choices: NoteChoices) async throws {
+        if case .engine? = waits[id] { try await letGo(id, finding(id, keeping(choices))) }
         let keeping = await finding(id, keeping(choices))
         try await exclusively(id) {
             guard let replay = try? CallJournal.replay(directory: keeping.journal(id)), replay.start != nil, replay.stop != .none else {
@@ -495,6 +559,23 @@ public final class Notetaker {
             }
             try keeping.finish(keeping.journal(id), replay)
         }
+        waits[id] = nil
+    }
+
+    /// Saves a call whole without the lines that wait. Each is journaled as one that failed, as it
+    /// would be after its last try, so that a crash in between leaves nothing undecided.
+    private func letGo(_ id: UUID, _ keeping: CallKeeping) async throws {
+        guard busy.insert(id).inserted else { throw CallError.busy }
+        defer { busy.remove(id) }
+        try await Self.offMain {
+            let directory = keeping.journal(id), replay = try CallJournal.replay(directory: directory)
+            guard let start = replay.start, keeping.isInReach(start) else { throw CallError.notStopped }
+            var transcript = CallTranscript(replay.lines)
+            for line in transcript.lines where line.missing == .waiting {
+                if let record = transcript.fail(line.id) { try CallJournal.append(record, to: directory) }
+            }
+        }
+        _ = await settle(id, keeping: keeping, queue: nil, recovering: true)
     }
 
     /// The notes that wait to be moved, but for the call under way.
@@ -612,10 +693,11 @@ public final class Notetaker {
         return asItIs(outcome)
     }
 
-    /// The same for a note that was moved since, by whoever asked for it.
+    /// The same for a note that was moved since, by whoever asked for it, or has had its last line.
     public func asItIs(_ outcome: CallOutcome) -> CallOutcome {
-        guard outcome.waits, let note = movedNotes[outcome.id] else { return outcome }
         var outcome = outcome
+        outcome.state = settled[outcome.id] ?? outcome.state
+        guard outcome.waits, let note = movedNotes[outcome.id] else { return outcome }
         (outcome.note, outcome.waits) = (note, false)
         return outcome
     }

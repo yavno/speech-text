@@ -51,6 +51,9 @@ struct CallKeeping: Sendable {
     /// The notes folder's choices; the *Audio* one is the journal's, whatever is passed here.
     var choices: NoteChoices
     var encoder: CallAudioEncoder
+    /// False for a call found at launch that nobody may transcribe now. Its note says so, as that of
+    /// a call that began with no engine does: an empty transcript would say that nobody spoke.
+    var isTranscribed = true
 
     /// The places between two steps, so that a test can look at the disk at each.
     enum Step: CaseIterable, Sendable {
@@ -140,6 +143,10 @@ struct CallKeeping: Sendable {
         }
         return nil
     }
+
+    /// Whether the folder the call's note goes into is there: with it away a save would make a second
+    /// note, to wait on this Mac. One that was deleted is written again, as by any save.
+    func isInReach(_ start: CallJournalStart) -> Bool { isDirectory(home(of: start).root) }
 
     /// Whether a file is the note of that call, from its front matter. One that a cloud has and this
     /// Mac has not is not opened, which would fetch it, nor is a pipe, which would never answer.
@@ -585,6 +592,7 @@ struct CallKeeping: Sendable {
         var sections = Dictionary(uniqueKeysWithValues: NoteSection.allCases.map { ($0, "") })
         sections[.transcript] = NoteLine.transcript(
             NoteLine.lines(lines, names: replay.speakerNames, choices: choices, words: words), audio: link?.body)
+        if lines.isEmpty, !isTranscribed || start.engine == nil { sections[.transcript] = [link?.body, words.noTranscript].compactMap { $0 }.joined(separator: "\n\n") }
         let note = CallNote(
             id: start.id, status: status, app: start.app, title: start.title, started: start.started,
             ended: replay.ended.map { NoteDate(date: $0, secondsFromGMT: start.started.secondsFromGMT) },

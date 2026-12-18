@@ -214,6 +214,11 @@ and nothing of the room recorded:
    lines are written into a note, one typed between the transcript's markers, `[00:00:04] **Me:** Hello.`,
    is shown there, and so is anything typed between the summary's.
 
+   The transcript is made by the engine Settings › Notetaker names as the call begins, as a real
+   call's is: with a cloud engine the speech in both files is uploaded to it and billed. With
+   dictation on Apple's engine and no other picked, the strip says why there is none, and nothing
+   is sent, at a later launch neither.
+
 `defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again;
 `consentGiven` and `notesFolder`, deleted the same way, bring back the two questions of a first
 call.

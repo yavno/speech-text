@@ -19,8 +19,8 @@ public enum ConsentReminder: String, CaseIterable, Sendable {
 
 extension NoteAudio {
     /// The choices Settings offers. The other two keep no audio, or only until the note is final,
-    /// and wait for the stage that writes a transcript: before it they would leave a note with
-    /// nothing in it, and audio no one could finish with.
+    /// and wait for the final pass: before it they would leave a call with no engine, or with lines
+    /// that failed, with nothing to make them from, and audio no one could finish with.
     public static let offered: [NoteAudio] = [.besideNote, .attachmentsFolder]
 }
 
@@ -62,6 +62,8 @@ public struct NotetakerSettings: Equatable, Sendable {
     public var layout: NoteLayout
     public var fileNamePattern: String
     public var audio: NoteAudio
+    /// The engine picked for calls; nil for the one dictation uses.
+    public var engine: STTProviderType?
     public var yourName: String
     public var consentReminder: ConsentReminder
     public var consentGiven: Bool
@@ -80,6 +82,7 @@ public struct NotetakerSettings: Equatable, Sendable {
         let pattern = text(SettingsKeys.noteFileName)
         fileNamePattern = pattern.isEmpty ? defaults.fileNamePattern : pattern
         audio = NoteAudio(rawValue: text(SettingsKeys.callAudio)).flatMap { NoteAudio.offered.contains($0) ? $0 : nil } ?? defaults.audio
+        engine = STTProviderType(rawValue: text(SettingsKeys.callEngine)).flatMap { $0 == .apple ? nil : $0 }
         yourName = text(SettingsKeys.yourNameInNotes)
         consentReminder = ConsentReminder(rawValue: text(SettingsKeys.consentReminder)) ?? .once
         consentGiven = stored(SettingsKeys.consentGiven) as? Bool ?? false

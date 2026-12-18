@@ -19,6 +19,8 @@ struct CallPageView: View {
     let page: CallPage
     /// Why nothing can be played now, a dictation or a call being recorded; nil when it can.
     var heldBack: Text?
+    /// What its missing lines wait for, if any do.
+    var wait: CallWaitNotice?
     let openNote: (URL) -> Void
 
     /// The least width, the paddings taken off, that two columns are drawn in: less, and a line of
@@ -46,16 +48,17 @@ struct CallPageView: View {
         case .trouble(let trouble): MainEmptyNote { self.trouble(trouble) }
         case .note(let note, let recording):
             if let notice = page.notice { MainEmptyNote { trouble(notice) } }
+            wait
             CallRecordingCard(model: model, recording: recording, heldBack: heldBack)
             let canPlay = if case .there = recording { heldBack == nil } else { false }
             if note.hasSummary, width >= Self.wide {
                 HStack(alignment: .top, spacing: 20) {
                     ScrollView { CallSummaryPanel(note: note).padding(.bottom, 24) }
                         .frame(width: (width - 20) / 2.2)
-                    CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: false)
+                    CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: false, isWaiting: wait != nil)
                 }
             } else {
-                CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: note.hasSummary)
+                CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: note.hasSummary, isWaiting: wait != nil)
             }
         }
     }
@@ -443,6 +446,8 @@ private struct CallTranscript: View {
     /// In a narrow window the summary is above the lines and scrolls away with the title; beside
     /// them, the title stays.
     let hasSummary: Bool
+    /// Whether lines of it may still come, as `CallWaitNotice` says over them.
+    let isWaiting: Bool
     /// Whether the line being said is on the screen.
     @State private var isSaidInView = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -457,7 +462,12 @@ private struct CallTranscript: View {
                             CallSummaryPanel(note: note).padding(.bottom, 10)
                             title
                         }
-                        if note.lines.isEmpty { MainEmptyNote { Text("No transcript in this note yet.") } }
+                        if note.lines.isEmpty {
+                            MainEmptyNote {
+                                note.isNotTranscribed && !isWaiting ? Text("This call has no transcript: no speech engine could be used for it. You pick the engine for calls in Settings › Notetaker.")
+                                    : Text("No transcript in this note yet.")
+                            }
+                        }
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(note.lines) { line in
                                 CallLineRow(model: model, line: line, isSaid: model.said == line.said.time, canPlay: canPlay, isInView: $isSaidInView)

@@ -249,7 +249,7 @@ struct MainWindowView: View {
             DictionaryView(actions: actions)
         case .notetaker:
             if let notetaker = AppState.current?.notetaker {
-                NotetakerPageView(notetaker: notetaker)
+                NotetakerPageView(notetaker: notetaker) { actions.openSettings(.notetaker) }
             } else {
                 MainPlaceholderPage(page: .notetaker)
             }

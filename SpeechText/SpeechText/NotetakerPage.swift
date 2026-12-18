@@ -13,13 +13,15 @@ import SpeechTextCore
 /// SpeechTextCore; it writes nothing into the folder.
 struct NotetakerPageView: View {
     let notetaker: NotetakerController
+    /// Opens Settings › Notetaker.
+    let openSettings: () -> Void
     /// Decided as the page opens and not again: choosing the folder on the screen would take the
     /// screen away under the user's eyes.
     @State private var isFirstUse: Bool
     @State private var id = UUID()
 
-    init(notetaker: NotetakerController) {
-        self.notetaker = notetaker
+    init(notetaker: NotetakerController, openSettings: @escaping () -> Void) {
+        (self.notetaker, self.openSettings) = (notetaker, openSettings)
         _isFirstUse = State(initialValue: NotetakerPage.opensOnFirstUse(NotetakerController.settings))
     }
 
@@ -35,7 +37,10 @@ struct NotetakerPageView: View {
                 .accessibilityHidden(call != nil)
             if let call {
                 let heldBack = notetaker.callPage.isHeldBack ? AppState.current?.holdingWordsHelp ?? Text(verbatim: "") : nil
-                CallPageView(model: notetaker.callPage, page: call, heldBack: heldBack, openNote: NotetakerController.open)
+                let wait = call.id.flatMap { id in
+                    notetaker.notetaker.waits[id].map { wait in CallWaitNotice(wait: wait) { Task { await notetaker.finish(id) } } }
+                }
+                CallPageView(model: notetaker.callPage, page: call, heldBack: heldBack, wait: wait, openNote: NotetakerController.open)
             }
         }
         .onAppear { notetaker.pageIsOpen(true, in: id) }
@@ -57,7 +62,9 @@ struct NotetakerPageView: View {
     private var list: some View {
         ScrollView {
             Group {
-                if isFirstUse { NotetakerFirstUse(notetaker: notetaker) { isFirstUse = false } } else { NotetakerCalls(notetaker: notetaker) }
+                if isFirstUse {
+                    NotetakerFirstUse(notetaker: notetaker, openSettings: openSettings) { isFirstUse = false }
+                } else { NotetakerCalls(notetaker: notetaker) }
             }
             .frame(maxWidth: HomeView.columnWidth, alignment: .leading)
             .padding(.horizontal, 48)
@@ -97,11 +104,12 @@ private struct NotetakerFolderPanel: View {
 
 // MARK: - First use
 
-/// What has to be known before the first call, on one page: where the notes go, and that the others
-/// have to be told. The permission for the call's sound is asked for by the first call itself, until
-/// this screen has a step for it.
+/// What has to be known before the first call, on one page: where the notes go, that the others
+/// have to be told, and who is sent what is said. The permission for the call's sound is asked for by
+/// the first call itself, until this screen has a step for it.
 private struct NotetakerFirstUse: View {
     let notetaker: NotetakerController
+    let openSettings: () -> Void
     let finish: () -> Void
     @AppStorage(SettingsKeys.notesFolder) private var folder = ""
     @AppStorage(SettingsKeys.noteStyle) private var style = ""
@@ -124,6 +132,7 @@ private struct NotetakerFirstUse: View {
                 MainSectionHeader(Text(verbatim: CallConsentWords.title))
                 consent
             }
+            NotetakerSpeechLine(openSettings: openSettings)
             Button("Start Using Notetaker", action: finish)
                 .buttonStyle(SetupButtonStyle(kind: .primary))
                 .disabled(settings.folder == nil)
@@ -168,6 +177,59 @@ private struct NotetakerFirstUse: View {
                         .disabled(notetaker.asksConsent)
                 }
             }
+        }
+    }
+}
+
+/// Where a call's speech goes, or why it goes nowhere, in one line and in the words Settings has for
+/// it (`CallEngine.line`). Nothing to decide here: calls have the engine dictation has until another
+/// is picked there.
+private struct NotetakerSpeechLine: View {
+    let openSettings: () -> Void
+    @State private var engine = CallEngine.current(NotetakerController.settings.engine)
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: engine.line)
+                .foregroundStyle(MainColor.ink2)
+                .lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open Settings", action: openSettings)
+                .buttonStyle(SetupInlineLinkStyle(size: 12.5))
+                .fixedSize()
+                .pointingHandCursor()
+        }
+        .font(.system(size: 12.5))
+        .padding(.leading, 4)
+        // Back from Settings, where it, its key or its model may have been changed.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if note.object is MainWindow { engine = CallEngine.current(NotetakerController.settings.engine) }
+        }
+    }
+}
+
+// MARK: - A call that waits
+
+/// On the page of a call: what its missing lines wait for, and, where that may never come, the
+/// button that ends the wait.
+struct CallWaitNotice: View {
+    let wait: CallWait
+    let finish: () -> Void
+    @State private var isAsking = false
+
+    var body: some View {
+        MainEmptyNote {
+            Text(verbatim: wait.detail)
+            if case .engine = wait {
+                Button("Finish Without Them…") { isAsking = true }
+                    .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
+            }
+        }
+        .confirmationDialog("Finish this call without the lines it's missing?", isPresented: $isAsking) {
+            Button("Finish Without Them", role: .destructive, action: finish)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("What was said in them will never be transcribed, and the transcript says that it's missing. The call's recording stays where it is.")
         }
     }
 }

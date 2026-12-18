@@ -256,11 +256,11 @@ final class Mac {
     var journal: URL { support.appendingPathComponent("Journals/\(session.start.id.uuidString.lowercased())") }
 
     init(_ root: URL, audio: NoteAudio = .attachmentsFolder, style: NoteStyle = .obsidian, microphoneRefuses: Bool = false,
-         callRefuses: Bool = false, hears: @escaping @MainActor () -> CallHearing? = { nil }) throws {
+         callRefuses: Bool = false, hears: @escaping @MainActor () -> Result<CallHearing, CallEngine.Lack> = { .failure(.appleRecognizer) }) throws {
         self.root = root
         microphone = ScriptedSource(refuses: microphoneRefuses)
         call = ScriptedSource(refuses: callRefuses)
-        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock, hears: hears)
+        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock, hears: hears, hearsAgain: { _ in try? hears().get() })
         choices = NoteChoices(style: style, audio: audio)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -307,10 +307,15 @@ final class Mac {
     }
 
     /// The app gone without a word, and started again: another notetaker over the same disk.
-    /// The journal's files were last written when the script's clock says.
-    func relaunched(hears: @escaping @MainActor () -> CallHearing? = { nil }) throws -> Notetaker {
+    /// The journal's files were last written when the script's clock says. `hears` hears whatever it
+    /// finds; who may, where that matters, is `hearsAgain`'s.
+    func relaunched(hears: @escaping @MainActor () -> Result<CallHearing, CallEngine.Lack> = { .failure(.appleRecognizer) }) throws -> Notetaker {
+        try relaunched { _ in try? hears().get() }
+    }
+
+    func relaunched(hearsAgain: @escaping @MainActor (String?) -> CallHearing?) throws -> Notetaker {
         try Self.stamp(root, clock.clock.date())
-        return Notetaker(support: support, encoder: encoder, clock: clock.clock, hears: hears)
+        return Notetaker(support: support, encoder: encoder, clock: clock.clock, hearsAgain: hearsAgain)
     }
 
     static func stamp(_ root: URL, _ date: Date) throws {
@@ -493,6 +498,8 @@ final class CallSessionTests: XCTestCase {
             <!-- speechtext:transcript -->
 
             ![[2026-11-25 14.02 Zoom.m4a]]
+
+            (not transcribed)
 
             <!-- /speechtext:transcript -->
 

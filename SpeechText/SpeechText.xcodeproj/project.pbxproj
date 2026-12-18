@@ -92,6 +92,7 @@
 		FB0000000000000000000019 /* VocabularyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000009 /* VocabularyTests.swift */; };
 		CA1100020000000000000006 /* CallAudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000006 /* CallAudioTests.swift */; };
 		CA1100020000000000000008 /* CallBannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000008 /* CallBannerTests.swift */; };
+		CA1100020000000000000020 /* CallEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000020 /* CallEngineTests.swift */; };
 		CA110002000000000000000E /* CallCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000E /* CallCaptureTests.swift */; };
 		CA110002000000000000000C /* CallListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000C /* CallListTests.swift */; };
 		CA11000200000000000002C2 /* CallPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000100000000000002C2 /* CallPageTests.swift */; };
@@ -212,6 +213,7 @@
 		FB0000000000000000000009 /* VocabularyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000006 /* CallAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudioTests.swift; sourceTree = "<group>"; };
 		CA1100010000000000000008 /* CallBannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallBannerTests.swift; sourceTree = "<group>"; };
+		CA1100010000000000000020 /* CallEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallEngineTests.swift; sourceTree = "<group>"; };
 		CA110001000000000000000E /* CallCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCaptureTests.swift; sourceTree = "<group>"; };
 		CA110001000000000000000C /* CallListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallListTests.swift; sourceTree = "<group>"; };
 		CA11000100000000000002C2 /* CallPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPageTests.swift; sourceTree = "<group>"; };
@@ -429,6 +431,7 @@
 				FB0000000000000000000009 /* VocabularyTests.swift */,
 				CA1100010000000000000006 /* CallAudioTests.swift */,
 				CA1100010000000000000008 /* CallBannerTests.swift */,
+				CA1100010000000000000020 /* CallEngineTests.swift */,
 				CA110001000000000000000E /* CallCaptureTests.swift */,
 				CA110001000000000000000C /* CallListTests.swift */,
 				CA11000100000000000002C2 /* CallPageTests.swift */,
@@ -708,6 +711,7 @@
 				FB0000000000000000000019 /* VocabularyTests.swift in Sources */,
 				CA1100020000000000000006 /* CallAudioTests.swift in Sources */,
 				CA1100020000000000000008 /* CallBannerTests.swift in Sources */,
+				CA1100020000000000000020 /* CallEngineTests.swift in Sources */,
 				CA110002000000000000000E /* CallCaptureTests.swift in Sources */,
 				CA110002000000000000000C /* CallListTests.swift in Sources */,
 				CA11000200000000000002C2 /* CallPageTests.swift in Sources */,
