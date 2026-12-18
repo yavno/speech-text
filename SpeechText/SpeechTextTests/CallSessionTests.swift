@@ -7,7 +7,7 @@ import XCTest
 // MARK: - A call, scripted (CallSession.swift, CallKeeping.swift, Notetaker.swift)
 
 /// A clock that moves when the script says so: host time, and the wall beside it.
-private final class ScriptedClock: @unchecked Sendable {
+final class ScriptedClock: @unchecked Sendable {
     static let began = NoteDate(text: "2026-11-25T14:02:17+02:00")!
     private let lock = NSLock()
     private var seconds: TimeInterval = 0
@@ -22,7 +22,7 @@ private final class ScriptedClock: @unchecked Sendable {
 }
 
 /// A capture the script plays: it delivers what it is told, and at the stop what it still held.
-private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
+final class ScriptedSource: CallAudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private var deliver: (@Sendable (CallAudioBuffer) -> Void)?
     private var held: [CallAudioBuffer] = []
@@ -146,13 +146,13 @@ private final class ThreadedSource: CallAudioSource, @unchecked Sendable {
 }
 
 /// A stretch of one value, which is how a scripted track is written and read back.
-private struct Run: Codable, Equatable {
+struct Run: Codable, Equatable {
     var value: Int16
     var count: Int
 }
 
 /// Writes the two tracks as runs instead of AAC, so a test reads back every sample it holds.
-private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
+final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
     struct File: Codable, Equatable {
         var microphone: [Run]
         var call: [Run]
@@ -240,7 +240,7 @@ private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
 /// from a script. Second `n` of the call sounds as `n + 1` on the microphone's track and as
 /// `-(n + 1)` on the call's, so every sample says when it was captured.
 @MainActor
-private final class Mac {
+final class Mac {
     let root: URL
     let clock = ScriptedClock()
     let encoder = FakeEncoder()
@@ -256,11 +256,11 @@ private final class Mac {
     var journal: URL { support.appendingPathComponent("Journals/\(session.start.id.uuidString.lowercased())") }
 
     init(_ root: URL, audio: NoteAudio = .attachmentsFolder, style: NoteStyle = .obsidian, microphoneRefuses: Bool = false,
-         callRefuses: Bool = false) throws {
+         callRefuses: Bool = false, hears: @escaping @MainActor () -> CallHearing? = { nil }) throws {
         self.root = root
         microphone = ScriptedSource(refuses: microphoneRefuses)
         call = ScriptedSource(refuses: callRefuses)
-        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock)
+        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock, hears: hears)
         choices = NoteChoices(style: style, audio: audio)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -275,15 +275,17 @@ private final class Mac {
     }
 
     /// Plays the call on for whole seconds. A track left out delivers nothing, and is silence
-    /// in what should have been recorded; `recorded` is false while paused.
-    func play(_ seconds: Int, _ tracks: Set<CallTrack> = [.microphone, .call], recorded: Bool = true, step: TimeInterval = 0.1) {
+    /// in what should have been recorded, and so is one that is `quiet`, which delivers zeros;
+    /// `recorded` is false while paused.
+    func play(_ seconds: Int, _ tracks: Set<CallTrack> = [.microphone, .call], recorded: Bool = true, quiet: Bool = false, step: TimeInterval = 0.1) {
         let count = Int((step * Double(CallJournal.sampleRate)).rounded())
         for _ in 0..<Int((Double(seconds) / step).rounded()) {
             let at = clock.elapsed
             clock.advance(step)
             for track in CallTrack.allCases {
-                let buffer = buffer(track, at: at, count)
-                if tracks.contains(track) { (track == .microphone ? microphone : call).play(buffer) }
+                var buffer = buffer(track, at: at, count)
+                if !tracks.contains(track), quiet { buffer.samples = Array(repeating: 0, count: count) }
+                if tracks.contains(track) || quiet { (track == .microphone ? microphone : call).play(buffer) }
                 if recorded { FakeEncoder.add(Run(value: tracks.contains(track) ? buffer.samples[0] : 0, count: count), to: &heard[track]!) }
             }
         }
@@ -306,9 +308,9 @@ private final class Mac {
 
     /// The app gone without a word, and started again: another notetaker over the same disk.
     /// The journal's files were last written when the script's clock says.
-    func relaunched() throws -> Notetaker {
+    func relaunched(hears: @escaping @MainActor () -> CallHearing? = { nil }) throws -> Notetaker {
         try Self.stamp(root, clock.clock.date())
-        return Notetaker(support: support, encoder: encoder, clock: clock.clock)
+        return Notetaker(support: support, encoder: encoder, clock: clock.clock, hears: hears)
     }
 
     static func stamp(_ root: URL, _ date: Date) throws {
@@ -333,7 +335,7 @@ private final class Mac {
 }
 
 /// Copies of the disk, taken from whatever thread a step ends on.
-private final class Snapshots: @unchecked Sendable {
+final class Snapshots: @unchecked Sendable {
     private let lock = NSLock()
     private var taken: [(name: String, url: URL)] = []
     let disk: URL
@@ -347,7 +349,17 @@ private final class Snapshots: @unchecked Sendable {
     func take(_ name: String) {
         lock.withLock {
             let url = store.appendingPathComponent("\(taken.count)")
-            do { try FileManager.default.copyItem(at: disk, to: url) } catch { XCTFail("\(error)") }
+            // A file written whole is there under another name for a moment, and may go while it is
+            // copied: then the disk is copied again.
+            for left in (0..<50).reversed() {
+                do {
+                    try FileManager.default.copyItem(at: disk, to: url)
+                    break
+                } catch {
+                    if left == 0 { XCTFail("\(error)") }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             taken.append((name, url))
         }
     }
@@ -415,7 +427,7 @@ private final class Turns: @unchecked Sendable {
 }
 
 @MainActor
-private func temporaryRoot() -> URL {
+func temporaryRoot() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("CallSessionTests-\(UUID().uuidString)").resolvingSymlinksInPath()
 }
 

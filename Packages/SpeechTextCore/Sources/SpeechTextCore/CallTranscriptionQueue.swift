@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: 2026 Vladyslav Husakov
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+import os
+
+/// What turns a call's audio into lines. It is asked for as a call begins and is that call's to
+/// its end, as a dictation's settings are.
+public struct CallHearing: Sendable {
+    var detector: any VoiceActivityDetector
+    /// Takes an utterance as it takes a recording retried from History.
+    var transcriber: any BatchTranscriber
+    /// The Dictionary's corrections of a line's final text (`RecordingConfiguration.finished`).
+    var corrected: @Sendable (String) -> String
+
+    public init(detector: any VoiceActivityDetector, transcriber: any BatchTranscriber, corrected: @escaping @Sendable (String) -> String) {
+        (self.detector, self.transcriber, self.corrected) = (detector, transcriber, corrected)
+    }
+}
+
+/// Turns one call into lines: hears both tracks through the voice detector, cuts them into
+/// utterances and has them transcribed one at a time, while the call is recorded and after it, or
+/// after a crash.
+///
+/// It reads the audio from the journal's files, where the recording has put it already, and is
+/// told only how far they go. So the recording waits for nothing here, whatever the detector or a
+/// vendor does; a queue that falls behind holds no audio but the window and the one utterance it
+/// works on; and a line's time is its place in the file. And a journal found at launch is the same
+/// work, begun where its lines end (docs/decisions.md › A call's lines come from its journal).
+actor CallTranscriptionQueue {
+    /// How long it waits for what, so that a test need not.
+    struct Waits: Sendable {
+        var answer = STTTuning.callAnswerSeconds
+        var refused = STTTuning.callRefusedSeconds
+        var last = STTTuning.callLastTrySeconds
+        var note = STTTuning.callNoteSeconds
+    }
+
+    private let directory: URL
+    private let hearing: CallHearing
+    private let waits: Waits
+    /// Puts a record into the journal, and false says that it is not there.
+    private let journal: @Sendable (CallJournalRecord) async -> Bool
+    /// Told of every change to the transcript, and whether it is one for the note: a line settled.
+    private let changed: @Sendable (CallTranscript, _ settled: Bool) -> Void
+
+    private(set) var transcript: CallTranscript
+
+    /// `found` is the journal as it was read back at launch; nil for a call that is only starting.
+    init(_ directory: URL, hearing: CallHearing, found: CallJournalReplay? = nil, waits: Waits = Waits(),
+         journal: @escaping @Sendable (CallJournalRecord) async -> Bool,
+         changed: @escaping @Sendable (CallTranscript, _ settled: Bool) -> Void) {
+        (self.directory, self.hearing, self.waits, self.journal, self.changed) = (directory, hearing, waits, journal, changed)
+        transcript = CallTranscript(found?.lines ?? [])
+        // Of a line that failed before the crash only the last try is left.
+        triedAgain = Set(transcript.lines.filter { $0.missing == .failed }.map(\.id))
+        for track in CallTrack.allCases {
+            let from = CallTimeline.frames(found?.cut[track] ?? 0)
+            ears[track] = Ear(file: try? FileHandle(forReadingFrom: CallJournal.url(of: track, in: directory)),
+                              cutter: UtteranceCutter(from: from), stream: hearing.detector.stream())
+        }
+        for (track, samples) in found?.samples ?? [:] { wrote(track, upTo: samples) }
+        queued.continuation.yield()
+        Task(priority: .utility) { await listen() }
+        Task(priority: .utility) { await transcribe() }
+    }
+
+    // MARK: What the recording tells
+
+    private struct Recording {
+        var samples: [CallTrack: Int] = [:]
+        /// Where each pause of the user's is in the tracks.
+        var pauses: [CallTrack: [Int]] = [:]
+        var isOver = false
+    }
+
+    private nonisolated let recording = OSAllocatedUnfairLock(initialState: Recording())
+    private nonisolated let written = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+
+    /// So many samples are in a track's file. From the capture's own thread, which it costs a
+    /// number, and a wake-up for every whole window.
+    nonisolated func wrote(_ track: CallTrack, upTo samples: Int) {
+        let isWindow = recording.withLock { state in
+            defer { state.samples[track] = samples }
+            return samples / UtteranceCutter.window != (state.samples[track] ?? 0) / UtteranceCutter.window
+        }
+        if isWindow { written.continuation.yield() }
+    }
+
+    /// What is written of the track ends at a pause the user made: speech on the two sides of it
+    /// is not one utterance, however close the file has them.
+    nonisolated func pause(_ track: CallTrack) {
+        let isNew = recording.withLock { state in
+            let samples = state.samples[track] ?? 0
+            guard state.pauses[track]?.last != samples else { return false }
+            state.pauses[track, default: []].append(samples)
+            return true
+        }
+        if isNew { written.continuation.yield() }
+    }
+
+    /// Nothing more is written.
+    nonisolated func end() {
+        recording.withLock { $0.isOver = true }
+        written.continuation.yield()
+    }
+
+    // MARK: From audio to utterances
+
+    private struct Ear {
+        var file: FileHandle?
+        var cutter: UtteranceCutter
+        var stream: any VoiceActivityStream
+        /// How many of the track's pauses have ended a stretch: one may be where the next window
+        /// begins, and has to end what was heard before it once and not again.
+        var pauses = 0
+        var isDone = false
+    }
+
+    private var ears: [CallTrack: Ear] = [:]
+    /// Everything that was said is cut.
+    private var isHeard = false
+    /// A track could not be read to its end, so something in it may never have been heard.
+    private var isUnread = false
+
+    private func listen() async {
+        for await _ in written.stream {
+            while let (track, frames, end) = nextWindow() { await hear(frames, of: track, end: end) }
+            if ears.values.allSatisfy(\.isDone) { break }
+        }
+        isHeard = true
+        queued.continuation.yield()
+    }
+
+    /// What a stretch of a track ends at.
+    private enum End { case pause, recording }
+
+    /// The next window there is, of the track that is further behind, so that a journal's lines
+    /// come in the order they were said. The last of a stretch may be short, or empty.
+    private func nextWindow() -> (CallTrack, Range<Int>, End?)? {
+        let state = recording.withLock { $0 }
+        let behind = ears.filter { !$0.value.isDone }.sorted {
+            ($0.value.cutter.position, $0.key.rawValue) < ($1.value.cutter.position, $1.key.rawValue)
+        }
+        for (track, ear) in behind {
+            let from = ear.cutter.position, samples = state.samples[track] ?? 0
+            let pause = state.pauses[track]?.dropFirst(ear.pauses).first
+            if let end = pause ?? (state.isOver ? max(samples, from) : nil), from + UtteranceCutter.window >= end {
+                return (track, from..<end, pause == nil ? .recording : .pause)
+            }
+            if from + UtteranceCutter.window <= samples { return (track, from..<from + UtteranceCutter.window, nil) }
+        }
+        return nil
+    }
+
+    private func hear(_ frames: Range<Int>, of track: CallTrack, end: End?) async {
+        if !frames.isEmpty {
+            guard let pcm = samples(frames, of: track) else {
+                // Not for the detector to mend: the audio itself is not there to read. What was not
+                // cut yet is left to the next launch, with the rest of the track.
+                ears[track]!.isDone = true
+                isUnread = true
+                return
+            }
+            let window = pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32_768 } }
+            var probability: Float
+            do {
+                probability = try await ears[track]!.stream.speechProbability(window)
+            } catch {
+                // Judged by its loudness alone, as a dictation is with no detector: nothing is lost to it.
+                dlog("Notetaker", "the voice detector failed on a window: \(logged(error))", level: .error)
+                probability = AudioBufferWriter.peak(ofPCM16: pcm) >= STTTuning.silencePeakFloor ? 1 : 0
+            }
+            if let utterance = ears[track]!.cutter.take(window, probability: probability) { await cut(utterance, of: track) }
+        }
+        guard let end else { return }
+        if let utterance = ears[track]!.cutter.end() { await cut(utterance, of: track) }
+        if end == .pause {
+            ears[track]!.pauses += 1
+            ears[track]!.stream = hearing.detector.stream()
+        } else {
+            ears[track]!.isDone = true
+        }
+    }
+
+    private func cut(_ frames: Range<Int>, of track: CallTrack) async {
+        let line = CallLine(track: track, speaker: track == .microphone ? CallLine.user : 1,
+                            start: CallTimeline.time(ofFrame: frames.lowerBound), end: CallTimeline.time(ofFrame: frames.upperBound),
+                            text: "", missing: .waiting)
+        await change(transcript.add(line), settles: false)
+        queued.continuation.yield()
+    }
+
+    /// A stretch of a track as its file has it; nil when it cannot be read.
+    private func samples(_ frames: Range<Int>, of track: CallTrack) -> Data? {
+        guard let file = ears[track]!.file else { return nil }
+        do {
+            try file.seek(toOffset: UInt64(frames.lowerBound * 2))
+            let data = try file.read(upToCount: frames.count * 2) ?? Data()
+            if data.count == frames.count * 2 { return data }
+            dlog("Notetaker", "the \(track.rawValue) track is shorter than it was said to be", level: .error)
+        } catch {
+            dlog("Notetaker", "the \(track.rawValue) track could not be read: \(logged(error))", level: .error)
+        }
+        return nil
+    }
+
+    // MARK: From utterances to lines
+
+    private nonisolated let queued = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+    /// Lines that failed and are to be sent again now that one has succeeded.
+    private var again: [UUID] = []
+    private var triedAgain: Set<UUID> = []
+
+    /// One at a time, so that a dictation that comes meanwhile waits for one utterance at most
+    /// (decision 29; that it goes before the next is the calls engine's to see to).
+    private func transcribe() async {
+        for await _ in queued.stream {
+            while let line = nextLine() { await transcribe(line) }
+            if isHeard { break }
+        }
+        let left = transcript.lines.filter { $0.missing == .failed }
+        if !left.isEmpty {
+            // Of time awake, so that a call the sleeping Mac ended tries with its network back.
+            try? await Task.sleep(for: .seconds(waits.last), clock: .suspending)
+            for line in left { await transcribe(line) }
+        }
+        await write()
+        let failed = transcript.lines.count { $0.missing == .failed }
+        dlog("Notetaker", "transcript: \(transcript.lines.count) line(s), \(failed) could not be transcribed, \(unwritten.count) not in the journal")
+        isDone = true
+        let waiting = waiters
+        waiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    /// The oldest that waits, so that a line is never later for one that failed; then those that
+    /// failed, each once when another has succeeded. The try they have left is `transcribe`'s.
+    private func nextLine() -> CallLine? {
+        if let line = transcript.lines.first(where: { $0.missing == .waiting }) { return line }
+        while !again.isEmpty {
+            if let line = transcript[again.removeFirst()], line.missing == .failed { return line }
+        }
+        return nil
+    }
+
+    private func transcribe(_ line: CallLine) async {
+        let frames = CallTimeline.frames(line.start)..<CallTimeline.frames(line.end)
+        var refusals = 0
+        // A person may write the line while its request rests.
+        while transcript[line.id]?.missing != nil {
+            do {
+                guard let pcm = samples(frames, of: line.track) else { throw CocoaError(.fileReadCorruptFile) }
+                let answer = try await ask(AudioBufferWriter.writeAudioFile(pcm16: pcm))
+                // The order of a dictation's guards; the voice check was the cut's
+                // (`UtteranceCutter`). The call's languages will be the filter's, for its rule on
+                // scripts, and the line's after it.
+                let said = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rejection = HallucinationFilter.rejection(said, segmentSeconds: line.end - line.start, languages: [])
+                if let rejection { dlog("Notetaker", "a line's whole text is \(rejection), dropped") }
+                await change(transcript.answer(line.id, text: rejection == nil ? hearing.corrected(said) : "", language: answer.language))
+                let failed = transcript.lines.filter { $0.missing == .failed && !triedAgain.contains($0.id) }.map(\.id)
+                again += failed
+                triedAgain.formUnion(failed)
+                return
+            } catch TranscriptionError.httpError(_, 429, _) where refusals < waits.refused.count {
+                try? await Task.sleep(for: .seconds(waits.refused[refusals]))
+                refusals += 1
+            } catch {
+                dlog("Notetaker", "an utterance of \(Int(line.end - line.start)) s could not be transcribed: \(logged(error))", level: .error)
+                await change(transcript.fail(line.id))
+                return
+            }
+        }
+    }
+
+    /// One request, or no answer once it has taken too long: then it is let go, whether it can be
+    /// cancelled or not, and an answer that comes after all is not taken. The file goes either way.
+    private func ask(_ file: URL) async throws -> Transcription {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = First(), transcriber = hearing.transcriber
+        // Nil names no language: the call's, once it has any, go here, and the request into the calls' ledger.
+        let request = Task { try await transcriber.transcribeMetered(audioFileURL: file, language: nil) }
+        let limit = Task { [waits] in try await Task.sleep(for: .seconds(waits.answer)) }
+        return try await withCheckedThrowingContinuation { waiter in
+            Task {
+                let answer = await request.result
+                guard first.isFirst() else { return }
+                limit.cancel()
+                waiter.resume(with: answer)
+            }
+            Task {
+                guard (try? await limit.value) != nil, first.isFirst() else { return }
+                request.cancel()
+                waiter.resume(throwing: URLError(.timedOut))
+            }
+        }
+    }
+
+    // MARK: Changes
+
+    /// A person's own words for a line, which no answer takes back.
+    func edit(_ id: UUID, text: String) async { await change(transcript.edit(id, text: text)) }
+
+    private func change(_ record: CallJournalRecord?, settles: Bool = true) async {
+        guard let record else { return }
+        changed(transcript, settles)
+        unwritten.append(record)
+        await write()
+    }
+
+    /// The records the journal has not taken yet, in the order they were made. One that a full disk
+    /// kept out is tried again with the next.
+    private var unwritten: [CallJournalRecord] = []
+    private var writing: Task<Void, Never>?
+
+    /// One after the other, so that no record passes an earlier one on its way.
+    private func write() async {
+        let before = writing
+        let turn = Task {
+            await before?.value
+            while let record = unwritten.first, await journal(record) { unwritten.removeFirst() }
+        }
+        writing = turn
+        await turn.value
+    }
+
+    // MARK: The end
+
+    private var isDone = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Whether every track was heard to its end, and every line has its text, or had its last try,
+    /// and is in the journal.
+    var isFinished: Bool { isDone && unwritten.isEmpty && !isUnread }
+
+    /// `isFinished`, once nothing more is to come.
+    func finished() async -> Bool {
+        if !isDone { await withCheckedContinuation { waiters.append($0) } }
+        return isFinished
+    }
+}
