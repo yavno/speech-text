@@ -314,7 +314,8 @@ final class Mac {
     }
 
     static func stamp(_ root: URL, _ date: Date) throws {
-        for (path, _) in try tree(root) where path.hasSuffix(".pcm") {
+        // No other file is looked at: a call that is still recorded may be writing its note.
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix(".pcm") {
             try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: root.appendingPathComponent(path).path)
         }
     }
