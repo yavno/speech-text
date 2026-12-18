@@ -619,6 +619,9 @@
         }
       }
     },
+    "(could not be transcribed)" : {
+      "comment" : "A call's note: stands in place of the words of a transcript line that could not be turned into text, in brackets since nobody said it."
+    },
     "1 year" : {
       "comment" : "Settings › History: a stop on the slider for how long History keeps dictations.",
       "localizations" : {

@@ -104,17 +104,20 @@ public struct NoteWords: Sendable {
     public var transcript: String
     /// The user, when they gave no name of their own.
     public var me: String
+    /// What stands in a line that could not be transcribed.
+    public var notTranscribed: String
     /// Someone the call track was told apart into, before anyone named them: "Speaker 2".
     public var speaker: @Sendable (Int) -> String
 
     public init(language: String, summary: String, actionItems: String, questions: String, transcript: String,
-                me: String, speaker: @escaping @Sendable (Int) -> String) {
+                me: String, notTranscribed: String, speaker: @escaping @Sendable (Int) -> String) {
         self.language = language
         self.summary = summary
         self.actionItems = actionItems
         self.questions = questions
         self.transcript = transcript
         self.me = me
+        self.notTranscribed = notTranscribed
         self.speaker = speaker
     }
 
@@ -135,6 +138,8 @@ public struct NoteWords: Sendable {
                                comment: "A call's note: the heading of the call's transcript. Written into the note file in the call's language."),
             me: String(localized: "Me", bundle: bundle, locale: locale,
                        comment: "A call's note: how the user is named in the transcript when they gave no name of their own. One short word."),
+            notTranscribed: String(localized: "(could not be transcribed)", bundle: bundle, locale: locale,
+                                   comment: "A call's note: stands in place of the words of a transcript line that could not be turned into text, in brackets since nobody said it."),
             speaker: { number in
                 String(localized: "Speaker \(number)", bundle: bundle, locale: locale,
                        comment: "A call's note: someone else in the call before anyone named them. %lld is their number, counting from 1.")
@@ -270,13 +275,14 @@ public struct NoteLine: Equatable, Sendable {
         self.translation = translation
     }
 
-    /// A call's lines as its note shows them, in the order they were said.
+    /// A call's lines as its note shows them, in the order they were said. One that could not be
+    /// transcribed says so in the note's language.
     public static func lines(_ lines: [CallLine], names: [Int: String], choices: NoteChoices,
                              words: NoteWords) -> [NoteLine] {
         lines.sorted { $0.place < $1.place }.map { line in
             NoteLine(time: Int(min(max(line.place, 0), Double(latest))),
                      speaker: NoteName.name(speaker: line.speaker, names: names, choices: choices, words: words),
-                     text: line.text, translation: choices.writesTranslation ? line.translation : nil)
+                     text: line.missing == nil ? line.text : words.notTranscribed, translation: choices.writesTranslation ? line.translation : nil)
         }
     }
 
