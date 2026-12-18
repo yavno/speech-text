@@ -9948,6 +9948,9 @@
         }
       }
     },
+    "Nothing to record" : {
+      "comment" : "Notice title: Take Notes was chosen in the menu bar menu, and neither the microphone nor the sound this Mac plays could be opened. Short: it is one line."
+    },
     "Nothing was changed. Try again — or double-press to edit without an instruction." : {
       "comment" : "Notice beside the dictation overlay: text under the title. Edit Selection with AI (rewrites the text selected in another app): 'double-press' means pressing the shortcut twice.",
       "localizations" : {
@@ -9981,9 +9984,6 @@
           }
         }
       }
-    },
-    "Nothing to record yet" : {
-      "comment" : "Notice title: Take Notes was chosen in the menu bar menu, and this version has no way to hear a call. Short: it is one line."
     },
     "Nothing was selected when the instruction ended. Nothing was edited." : {
       "comment" : "Notice beside the dictation overlay: text under the title. Edit Selection with AI (rewrites the text selected in another app): ",
@@ -13584,6 +13584,9 @@
     "SpeechText couldn't make the recording's files on this Mac." : {
       "comment" : "Notice text under 'Couldn't start taking notes': the disk refused, for a reason other than being full."
     },
+    "SpeechText couldn't open your microphone or this Mac's sound. Check its permissions in System Settings › Privacy & Security." : {
+      "comment" : "Notice text under 'Nothing to record'. Its means SpeechText's. System Settings › Privacy & Security is the macOS path; use its names in your language."
+    },
     "SpeechText Debug Log" : {
       "comment" : "Debug Log window: window title.",
       "localizations" : {
@@ -15886,9 +15889,6 @@
           }
         }
       }
-    },
-    "This version of SpeechText can't hear a call." : {
-      "comment" : "Notice text under 'Nothing to record yet'."
     },
     "Three quick settings" : {
       "comment" : "Setup window, permissions: title when Dictation must be turned on too.",

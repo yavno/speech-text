@@ -3054,11 +3054,12 @@ enum WindowSnapshots {
     static var strips: [(name: String, skin: AppSkin, strip: NotetakerStrip)] {
         guard AppState.current?.notetaker != nil else { return [] }
         let note = URL(fileURLWithPath: "/")
-        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked) -> NotetakerStrip {
-            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note))
+        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked, unheard: Set<CallTrack> = []) -> NotetakerStrip {
+            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note, unheard: unheard))
         }
         let states: [(String, NotetakerStrip)] = [
             ("consent", .consent), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("no-call-sound", banner(.recording(761), unheard: [.call])), ("no-microphone", banner(.recording(761), unheard: [.microphone])),
             ("saved", banner(.saved)), ("folder", banner(.asksForFolder)), ("kept-here", banner(.keptHere(folderIsThere: false))),
             ("late", banner(.folderWasLate)), ("waits", banner(.waitsToMove)),
             ("slept", banner(.saved, .sleep)), ("unsaved", banner(.unsaved(.diskFull), .trouble(.diskFull))),

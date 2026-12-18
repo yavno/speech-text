@@ -80,7 +80,8 @@ private struct NotetakerFolderPanel: View {
 // MARK: - First use
 
 /// What has to be known before the first call, on one page: where the notes go, and that the others
-/// have to be told. The steps for hearing a call come with the code that hears one.
+/// have to be told. The permission for the call's sound is asked for by the first call itself, until
+/// this screen has a step for it.
 private struct NotetakerFirstUse: View {
     let notetaker: NotetakerController
     let finish: () -> Void

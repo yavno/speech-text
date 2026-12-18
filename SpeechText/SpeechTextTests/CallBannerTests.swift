@@ -149,6 +149,30 @@ final class CallBannerTests: XCTestCase {
         assertSays(banner(.ended, ending: .sleep), "Saving notes…", "The recording ended when your Mac went to sleep.", [])
     }
 
+    /// A track nobody hears is said while the call is recorded, and at no other time; and the way to
+    /// the permission is offered for the sound that needs it.
+    func testATrackThatIsNotHeard() {
+        func banner(_ unheard: Set<CallTrack>, _ phase: CallPhase = .recording, isStopping: Bool = false) -> CallBanner {
+            CallBanner(callName: "Zoom", phase: phase, recorded: 761, isStopping: isStopping, ending: nil, unheard: unheard)
+        }
+        assertSays(banner([.call]), "Taking notes · Zoom", time: "00:12:41", """
+            Nothing is heard from the call, only your microphone. If someone is speaking, check that SpeechText is on in System Settings › \
+            Privacy & Security › Screen & System Audio Recording.
+            """, [.openSettings, .pause, .stop])
+        assertSays(banner([.microphone]), "Taking notes · Zoom", time: "00:12:41",
+                   """
+                   Nothing is heard from your microphone, only the call. Check it in System Settings › Sound, and that SpeechText is on in \
+                   Privacy & Security › Microphone.
+                   """, [.pause, .stop])
+        assertSays(banner([.call, .microphone]), "Taking notes · Zoom", time: "00:12:41", """
+            Nothing is heard from the call or from your microphone. Check SpeechText's permissions in System Settings › Privacy & Security.
+            """, [.openSettings, .pause, .stop])
+        for both in [banner([.call], .paused), banner([.call], .ended), banner([.call], isStopping: true)] {
+            XCTAssertNil(both.detail)
+            XCTAssertFalse(both.buttons.contains(.openSettings))
+        }
+    }
+
     func testSaved() {
         assertSays(ended(), "Notes saved · Zoom", nil, [.open], goes: true)
         // `live`, its audio kept until the note is final, is saved too.

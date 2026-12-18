@@ -6,6 +6,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>SpeechText brings the app you were typing in back to the front so it can paste your dictation there.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>SpeechText records the sound this Mac plays while you take notes on a call.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>SpeechText saves your call notes in the folder you chose on your Desktop.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
