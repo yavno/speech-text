@@ -165,10 +165,10 @@
       }
     },
     "%@ isn't on this Mac. Download it in Settings › Models." : {
-      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. %@ is the name of a speech model."
+      "comment" : "The Notetaker: why a call gets no transcript, or no summary, and where to change it. In Settings, on the floating strip while a call is recorded, and on the page of a call. %@ is the name of a model."
     },
     "%@ needs an API key. Add it in Settings › API Keys." : {
-      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. %@ is a vendor, such as Groq."
+      "comment" : "The Notetaker: why a call gets no transcript, or no summary, and where to change it. In Settings, on the floating strip while a call is recorded, and on the page of a call. %@ is a vendor, such as OpenAI."
     },
     "%@ only" : {
       "comment" : "A model row's subtitle when the model knows one language: e.g. 'English only'. %@ is the language's name.",
@@ -1357,6 +1357,9 @@
     },
     "Calls are recorded without a transcript." : {
       "comment" : "Settings › Notetaker › Speech engine: there is no engine that could transcribe a call; the reason follows."
+    },
+    "Calls get no summary now." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: when AI Rewrite has no model that can be used. Why follows as a sentence of its own."
     },
     "Can show words as you speak. Its key works for AI Rewrite too." : {
       "comment" : "Settings and setup: what the OpenAI speech service is good at.",
@@ -2917,6 +2920,15 @@
         }
       }
     },
+    "Off. A call's transcript is sent to %@ only when you click Summarize on its page." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch off. %@ is a vendor, such as OpenAI. Summarize is a button."
+    },
+    "Off. A call's transcript is sent to the address you entered for AI Rewrite only when you click Summarize on its page." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch off and AI Rewrite on a server of the user's. Summarize is a button."
+    },
+    "Off. The model on this Mac reads a call's transcript only when you click Summarize on its page." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch off and AI Rewrite on a model on this Mac. Summarize is a button."
+    },
     "On this Mac" : {
       "comment" : "Where an engine runs when it is a model on this Mac rather than an online service: names the local AI provider and the local speech engine in Settings, History and Usage.",
       "localizations" : {
@@ -3610,6 +3622,12 @@
     "The call has ended, and its note isn't final yet." : {
       "comment" : "Notetaker page of the main window: tooltip that says what 'Draft' means."
     },
+    "The call is too long for this model. Choose another one in Settings › Models." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel, why its summary could not be made."
+    },
+    "The call's note isn't where it was, so the summary couldn't be written into it." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel, why its summary could not be made."
+    },
     "The cheapest, for short clean-ups." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name.",
       "localizations" : {
@@ -3812,6 +3830,9 @@
         }
       }
     },
+    "The note's summary was changed while a new one was being made, so it was left as it is." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel, why its summary could not be made."
+    },
     "The previous Luna. Costs about twice as much." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Luna is a model's name.",
       "localizations" : {
@@ -4003,6 +4024,9 @@
     "There's no connection. The lines this call is missing are transcribed once there is one." : {
       "comment" : "Notetaker page of the main window, one call: over its transcript, when its recording ended and the service that transcribes it can't be reached. 'One' is a connection."
     },
+    "There's no network connection." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel, why its summary could not be made."
+    },
     "They go into your notes folder once the notes before them have been moved." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac', while another call's note is being moved into the user's folder. 'They' and 'them' are this call's notes."
     },
@@ -4173,6 +4197,15 @@
           }
         }
       }
+    },
+    "When a call's transcript is ready, its text is sent to %@, as AI Rewrite's is." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch on. %@ is a vendor, such as OpenAI. The last words mean: to the same place as the text of AI Rewrite."
+    },
+    "When a call's transcript is ready, its text is sent to the address you entered for AI Rewrite." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch on and AI Rewrite on a server of the user's."
+    },
+    "When a call's transcript is ready, the model on this Mac reads it. Nothing is sent." : {
+      "comment" : "Settings › Notetaker, under the switch Summarize calls automatically, and Settings › Privacy & Data › Call summaries: with the switch on and AI Rewrite on a model on this Mac."
     },
     "While holding %@, press %@. Press it again to switch back." : {
       "comment" : "Tip text. The first %@ is the held key (e.g. Q), the second the other shortcut (e.g. ⌃⇧W). Two lines at most.",
@@ -4381,6 +4414,9 @@
     },
     "your server" : {
       "comment" : "In the middle of a sentence: the server the user runs, as the one a call waits for. 'The lines this call is missing wait for your server, which it began with.'"
+    },
+    "Your summary prompt is so long that the model has no room left for the call. Make it shorter, or choose another model in Settings › Models." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel, why its summary could not be made."
     },
     "estimated from known prices" : {
       "comment" : "Usage and Home: the note beside every cost — it is an estimate from list prices, not the bill. Lowercase; the app capitalizes it where it starts a line.",

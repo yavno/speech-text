@@ -320,23 +320,35 @@ final class Mac {
 
     static func stamp(_ root: URL, _ date: Date) throws {
         // No other file is looked at: a call that is still recorded may be writing its note.
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix(".pcm") {
+        for path in try names(root) where path.hasSuffix(".pcm") {
             try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: root.appendingPathComponent(path).path)
+        }
+    }
+
+    /// What is in a folder, at any depth, a folder with a slash at its end. Nothing is read, and what
+    /// goes meanwhile is left out: a journal is removed while a test looks whether it has been. The
+    /// listing itself fails on a folder that goes under it, and is then made again.
+    static func names(_ root: URL) throws -> [String] {
+        while true {
+            do {
+                return try FileManager.default.subpathsOfDirectory(atPath: root.path).compactMap { path in
+                    var isDirectory: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path, isDirectory: &isDirectory) else { return nil }
+                    return isDirectory.boolValue ? path + "/" : path
+                }
+            } catch CocoaError.fileReadNoSuchFile where FileManager.default.fileExists(atPath: root.path) {}
         }
     }
 
     static func tree(_ root: URL) throws -> [String: Data] {
         var files: [String: Data] = [:]
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) {
-            let url = root.appendingPathComponent(path)
-            var isDirectory: ObjCBool = false
-            _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            files[isDirectory.boolValue ? path + "/" : path] = isDirectory.boolValue ? Data() : try Data(contentsOf: url, options: .alwaysMapped)
+        for name in try names(root) {
+            files[name] = name.hasSuffix("/") ? Data() : try Data(contentsOf: root.appendingPathComponent(name), options: .alwaysMapped)
         }
         return files
     }
 
-    func files(_ suffix: String) throws -> [String] { try Self.tree(root).keys.filter { $0.hasSuffix(suffix) }.sorted() }
+    func files(_ suffix: String) throws -> [String] { try Self.names(root).filter { $0.hasSuffix(suffix) }.sorted() }
     func note(_ url: URL?) throws -> NoteReading { NoteReading(try String(contentsOf: XCTUnwrap(url), encoding: .utf8)) }
 }
 
@@ -1173,7 +1185,8 @@ final class CallRecoveryTests: XCTestCase {
 
     /// The journal of a call whose audio is in the notes folder goes when its note says exactly
     /// `final`. One whose audio is in the journal's own folder never goes at a launch, whatever
-    /// the note says — `final` typed by hand included — since that audio is the only one.
+    /// the note says — `final` typed by hand included — since that audio is the only one. With the note
+    /// deleted the journal goes too, and the audio in the notes folder stays as its user left it.
     func testWhatANoteThatSaysFinalTakesWithIt() async throws {
         for (index, (edit, says)) in [("final", true), ("done", false), ("Final", false), ("# damaged", false), (nil, false)].enumerated() {
             for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
@@ -1193,6 +1206,12 @@ final class CallRecoveryTests: XCTestCase {
                 let goes = says && audio != .deleteWhenFinal
                 let before = try Mac.tree(root)
                 let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                if edit == nil, audio != .deleteWhenFinal {
+                    XCTAssertEqual(found, [])
+                    XCTAssertEqual(try mac.files(".jsonl"), [])
+                    XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(first.first?.audio)), mac.recorded)
+                    continue
+                }
                 XCTAssertEqual(found.map(\.state), [goes ? .final : .live])
                 XCTAssertEqual(try mac.files(".jsonl").count, goes ? 0 : 1)
                 XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
@@ -1635,7 +1654,7 @@ private final class RealCall {
     }
 
     func relaunched() -> Notetaker { Notetaker(support: support, encoder: encoder, clock: clock.clock) }
-    func files(_ suffix: String) throws -> [String] { try Mac.tree(root).keys.filter { $0.hasSuffix(suffix) }.sorted() }
+    func files(_ suffix: String) throws -> [String] { try Mac.names(root).filter { $0.hasSuffix(suffix) }.sorted() }
 }
 
 /// That a file is this recording: as long, to the sample, and in each channel the sound that was

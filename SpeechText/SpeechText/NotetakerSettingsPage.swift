@@ -54,6 +54,9 @@ struct NotetakerSettingsPage: View {
             SettingsGroup(title: "Transcript") {
                 CallEngineRow(isRecording: notetaker.isRecording)
             }
+            SettingsGroup(title: "Summary") {
+                CallSummaryRow()
+            }
             SettingsGroup(title: "When a call starts") {
                 consentRow
             }

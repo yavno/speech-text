@@ -308,7 +308,7 @@ public func chatModel(provider: LLMProviderType, id: String) -> ChatModelDescrip
 
 // MARK: - Protocol
 
-public protocol ChatClient {
+public protocol ChatClient: Sendable {
     /// Sends a single-turn completion and returns the assistant's plain-text reply, with
     /// the tokens the provider says it billed for it.
     func complete(system: String, user: String) async throws -> ChatReply
@@ -387,7 +387,7 @@ public enum LLMError: LocalizedError, Sendable {
 /// its own message where the body carries one (`providerErrorReason`, as the transcription
 /// errors read it), else what the status means — never the body itself, which may be a
 /// proxy's whole HTML page or a rate-limit reply's JSON. The Debug Log keeps the body.
-private func chatErrorSentence(status: Int, body: String) -> String {
+func chatErrorSentence(status: Int, body: String) -> String {
     let reason = providerErrorReason(in: body) ?? chatErrorReason(forStatus: status)
     return reason.last.map { ".!?".contains($0) } == true ? reason : reason + "."
 }
