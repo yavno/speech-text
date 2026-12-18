@@ -96,12 +96,17 @@ public struct CallJournalReplay: Equatable, Sendable {
     public var start: CallJournalStart?
     /// The lines in the order they were first heard, each as its last record left it.
     public var lines: [CallLine] = []
+    /// How far each track is in lines, in seconds: the end of the last one it ever had, one taken
+    /// out since included. What was said after it was never cut.
+    public var cut: [CallTrack: TimeInterval] = [:]
     public var speakerNames: [Int: String] = [:]
     public var marks: [CallMark] = []
     public var ended: Date?
     public var stop: Stop = .none
     /// The whole samples each track's file holds: half a sample, cut by a crash, is none.
     public var samples: [CallTrack: Int] = [:]
+    /// The lines a note shows: one that still waits for its text has nothing to say.
+    var settled: [CallLine] { lines.filter { $0.missing != .waiting } }
     /// The bytes of the whole lines that were read; what follows is the record a crash cut,
     /// or nothing.
     public var recordBytes = 0
@@ -170,6 +175,21 @@ public enum CallJournal {
         try records.truncate(atOffset: UInt64(replay.recordBytes))
         try records.write(contentsOf: encode(.stop(audio: audio)))
         try records.synchronize()
+    }
+
+    /// A record added to a journal whose writer has closed: a line that came once the recording had
+    /// ended. A last record cut short, by a crash or a full disk, is cut away first, as `stop`
+    /// does it. Never after a stop, which the caller writes only when no line is to come.
+    static func append(_ record: CallJournalRecord, to directory: URL) throws {
+        let file = try FileHandle(forUpdating: recordsURL(in: directory))
+        defer { try? file.close() }
+        let end = try file.seekToEnd()
+        try file.seek(toOffset: max(end, 1) - 1)
+        if try file.read(upToCount: 1) != Data([0x0A]) {
+            try file.truncate(atOffset: UInt64(replay(directory: directory).recordBytes))
+            try file.seekToEnd()
+        }
+        try file.write(contentsOf: encode(record))
     }
 
     /// The journal with its stop taken back, for a call whose stop names a file that is not the
@@ -245,6 +265,7 @@ public enum CallJournal {
                     order.append(line.id)
                 }
                 latest[line.id] = line
+                replay.cut[line.track] = max(replay.cut[line.track] ?? 0, line.end)
             case .lineRemoved(let id):
                 if let index = place.removeValue(forKey: id) { order[index] = nil }
                 latest[id] = nil

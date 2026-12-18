@@ -29,7 +29,8 @@ public struct WaitingNote: Equatable, Sendable {
 
 /// The notetaker as the app holds it, one for the process: records one call at a time, saves
 /// it, recovers what a crash left, and moves the notes that had nowhere to go. The folders, the
-/// encoder and the clock are handed to it once; the captures and the notes folder with each call.
+/// encoder and the clock are handed to it once; the captures and the notes folder with each call;
+/// and what makes lines of a call it asks for as each begins.
 ///
 /// On the main actor, so that a menu and a quit can ask `isRecording` and have the answer at
 /// once; everything that touches the disk runs off it. Observable, for a button that waits while a
@@ -42,6 +43,7 @@ public final class Notetaker {
     private let support: URL
     private let encoder: CallAudioEncoder
     private let clock: CallClock
+    @ObservationIgnored private let hears: @MainActor () -> CallHearing?
     /// The start under way, if any.
     private var opening: Opening?
     private var isStarting: Bool { opening != nil }
@@ -70,11 +72,20 @@ public final class Notetaker {
     /// guess. Meanwhile the folder is asked nothing else for the list (`answer`).
     public nonisolated static let listPatience: TimeInterval = 30
 
+    /// The calls whose outcome is known and whose lines are still to come, each with what it ends as.
+    @ObservationIgnored private(set) var arriving: [UUID: Task<CallOutcome, Never>] = [:]
+    /// When the note of each is written for them.
+    @ObservationIgnored private var lineWrites: [UUID: NoteWrites] = [:]
+    /// The calls whose files a line, a move or the last save is at, and whoever waits for that.
+    @ObservationIgnored private var held: Set<UUID> = []
+    @ObservationIgnored private(set) var holds: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+
     // A test's ways in: to the folder as it is asked, to a disk that fills up, and to the disk between two steps of a stop.
     @ObservationIgnored var journalWrite: CallJournalWriter.Write = { try $0.write(contentsOf: $1) }
     @ObservationIgnored var folderAsked: @Sendable () -> Void = {}
     @ObservationIgnored var folderPatience = Notetaker.folderPatience
     @ObservationIgnored var listPatience = Notetaker.listPatience
+    @ObservationIgnored var lineWaits = CallTranscriptionQueue.Waits()
     @ObservationIgnored var listStep = CallFolderScan.step
     @ObservationIgnored var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
     @ObservationIgnored var beforeClaim: @Sendable () -> Void = {}
@@ -82,11 +93,15 @@ public final class Notetaker {
     /// Where what a crash left of a move is cleared away, one after the other.
     @ObservationIgnored let clearing = DispatchQueue(label: "SpeechText.Notetaker.clearing", qos: .utility)
 
-    /// `support` is the notetaker's own folder under Application Support.
-    public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system) {
+    /// `support` is the notetaker's own folder under Application Support. `hears` is asked as a call
+    /// begins and as a journal is recovered, since what it gives may be loading still at the launch
+    /// and is another's after a change in Settings; nil, and that call is audio and a note with no
+    /// lines.
+    public init(support: URL, encoder: CallAudioEncoder, clock: CallClock = .system, hears: @escaping @MainActor () -> CallHearing? = { nil }) {
         self.support = support
         self.encoder = encoder
         self.clock = clock
+        self.hears = hears
     }
 
     /// Whether a quit or an update would cut a recording short. A call being saved does not
@@ -138,7 +153,7 @@ public final class Notetaker {
                                               asked()
                                               return choosing(isDirectory)
                                           },
-                                          patience: folderPatience, clock: clock,
+                                          patience: folderPatience, noteSeconds: lineWaits.note, clock: clock,
                                           microphone: microphone, call: source, write: journalWrite, opening: opening)
         } catch {
             busy.remove(id)
@@ -146,9 +161,11 @@ public final class Notetaker {
         }
         call = session
         let keeping = session.keeping
+        let queue = hears().map { queue($0, for: id, keeping: keeping, session: session) }
+        if let queue { session.transcribe(with: queue) }
         session.outcome = Task {
             await session.waitUntilEnded()
-            var outcome = await keeping.settle(keeping.journal(id), id: id, recovering: false) ?? CallOutcome(id: id, state: .leftAlone)
+            var outcome = await settle(id, keeping: keeping, queue: queue, recovering: false) ?? CallOutcome(id: id, state: .leftAlone)
             outcome.trouble = session.trouble
             busy.remove(id)
             if call === session { call = nil }
@@ -191,7 +208,7 @@ public final class Notetaker {
     }
 
     private nonisolated static func open(id: UUID, app: String, title: String?, folder chosen: URL?, keeping: CallKeeping,
-                                         choosing: @escaping Choosing, patience: TimeInterval, clock: CallClock,
+                                         choosing: @escaping Choosing, patience: TimeInterval, noteSeconds: TimeInterval, clock: CallClock,
                                          microphone: CallAudioSource, call: CallAudioSource,
                                          write: @escaping CallJournalWriter.Write, opening: Opening) async throws -> CallSession {
         var opened: CallSession?
@@ -225,7 +242,8 @@ public final class Notetaker {
             throw error
         }
         do {
-            let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping, chosenFolder: chosen)
+            let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping, chosenFolder: chosen,
+                                      noteSeconds: noteSeconds)
             try session.begin()
             opened = session
             return session
@@ -318,8 +336,119 @@ public final class Notetaker {
         return (isDirectory(folder), settings.folderStyle(isDirectory: isDirectory))
     }
 
+    // MARK: A call's lines
+
+    /// `found` is a journal from before this launch.
+    private func queue(_ hearing: CallHearing, for id: UUID, keeping: CallKeeping, session: CallSession? = nil,
+                       found: CallJournalReplay? = nil) -> CallTranscriptionQueue {
+        CallTranscriptionQueue(keeping.journal(id), hearing: hearing, found: found, waits: lineWaits, journal: { [weak self, weak session] record in
+            if let isThere = session?.record(record) { return isThere }
+            return await self?.add(record, to: id, keeping: keeping) ?? false
+        }, changed: { [weak session] in session?.show($0, settled: $1) })
+    }
+
+    /// A journal found at launch that has no stop is heard on from where its lines end, unless its
+    /// user has closed its note.
+    private func queue(recovering id: UUID, keeping: CallKeeping) async -> CallTranscriptionQueue? {
+        guard let hearing = hears(), let found = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)) }),
+              found.start != nil, found.stop == .none else { return nil }
+        let asked = await finding(id, keeping)
+        if (try? await Self.offMain({ asked.isClosed(asked.journal(id), found, recovering: true) })) == true { return nil }
+        let queue = queue(hearing, for: id, keeping: keeping, found: found)
+        queue.end()
+        return queue
+    }
+
+    /// Saves a journal. A call is saved as soon as its recording has ended, whatever its lines wait
+    /// for; they go on arriving after its outcome, and the journal is saved once more when the last
+    /// of them is in, which is when its audio goes.
+    private func settle(_ id: UUID, keeping: CallKeeping, queue: CallTranscriptionQueue?, recovering: Bool) async -> CallOutcome? {
+        func settle(_ lines: CallKeeping.Lines) async -> CallOutcome? {
+            await finding(id, keeping).settle(keeping.journal(id), id: id, recovering: recovering, lines: lines)
+        }
+        guard let queue, await !queue.isFinished else { return await settle(.none) }
+        let outcome = await settle(.toCome)
+        if await queue.isFinished { return await settle(.allIn) }
+        lineWrites[id] = NoteWrites(seconds: lineWaits.note)
+        arriving[id] = Task {
+            // Where the disk did not take them all, or a track could not be read, the next launch
+            // hears the rest again.
+            let isWhole = await queue.finished()
+            await hold(id)
+            defer {
+                (arriving[id], lineWrites[id]) = (nil, nil)
+                release(id)
+            }
+            let last = isWhole ? await settle(.allIn) : nil
+            dlog("Notetaker", "the last line is in, the call is \((last ?? outcome).map { "\($0.state)" } ?? "gone")")
+            return last ?? outcome ?? CallOutcome(id: id, state: .leftAlone)
+        }
+        // For the lines that came while the file was made.
+        writeLines(of: id, keeping: keeping)
+        return outcome
+    }
+
+    /// `keeping` for a call whose note its user may have renamed: where that is now. The folder is
+    /// asked as a call asks it, and for no longer.
+    private func finding(_ id: UUID, _ keeping: CallKeeping) async -> CallKeeping {
+        guard let start = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)).start }), let folder = start.folder
+        else { return keeping }
+        var found = keeping
+        let end = DispatchTime.now() + folderPatience
+        found.noteName = await Self.answer(of: folder, within: folderPatience) { keeping.renamed(start, by: end) } ?? nil
+        return found
+    }
+
+    /// A line that came once the recording had ended: into the journal, and, once the call has its
+    /// outcome, into the note. Until then the note is the save's.
+    private func add(_ record: CallJournalRecord, to id: UUID, keeping: CallKeeping) async -> Bool {
+        await hold(id)
+        defer { release(id) }
+        do {
+            try await Self.offMain { try CallJournal.append(record, to: keeping.journal(id)) }
+        } catch {
+            dlog("Notetaker", "a line could not be journaled: \(logged(error))", level: .error)
+            return false
+        }
+        var isSettled = true
+        if case .line(let line) = record { isSettled = line.missing != .waiting }
+        if isSettled { writeLines(of: id, keeping: keeping) }
+        return true
+    }
+
+    /// Has the note written for the lines that have come, as often as while the call was recorded.
+    /// The last save writes it for the last of them.
+    private func writeLines(of id: UUID, keeping: CallKeeping) {
+        guard let due = lineWrites[id]?.settled() else { return }
+        Task {
+            let now = DispatchTime.now()
+            if due > now { try? await Task.sleep(nanoseconds: due.uptimeNanoseconds - now.uptimeNanoseconds) }
+            await hold(id)
+            defer { release(id) }
+            guard lineWrites[id]?.begins(due) == true else { return }
+            let keeping = await finding(id, keeping)
+            do {
+                try await Self.offMain { try keeping.writeLines(keeping.journal(id)) }
+            } catch {
+                dlog("Notetaker", "the note could not be written: \(logged(error))", level: .error)
+            }
+        }
+    }
+
+    /// Waits for a call's files and takes them: a line is added to the journal that a move writes
+    /// anew, and both write the note.
+    private func hold(_ id: UUID) async {
+        while !held.insert(id).inserted { await withCheckedContinuation { holds[id, default: []].append($0) } }
+    }
+
+    private func release(_ id: UUID) {
+        held.remove(id)
+        for waiter in holds.removeValue(forKey: id) ?? [] { waiter.resume() }
+    }
+
     /// What became of a call, once its recording has ended and its file and note are written —
-    /// or could not be. Returns whoever ended it: the recording stops itself on a full disk.
+    /// or could not be. Returns whoever ended it: the recording stops itself on a full disk. A call
+    /// whose lines are still to come is `live` here, and becomes `final` by itself with the last.
     public func outcome(of call: CallSession) async -> CallOutcome {
         await call.outcome?.value ?? CallOutcome(id: call.start.id, state: .leftAlone)
     }
@@ -335,13 +464,13 @@ public final class Notetaker {
         var found: [CallOutcome] = []
         // Those worked on now are left out of the list: one that is done by the time its turn
         // comes has no journal any more.
-        for id in await Self.ids(in: keeping.journals).filter({ !busy.contains($0) }) {
+        for id in await Self.ids(in: keeping.journals).filter({ !busy.contains($0) && arriving[$0] == nil }) {
             while isRecording {
                 await started()
                 await call?.waitUntilEnded()
             }
-            guard busy.insert(id).inserted else { continue }
-            let outcome = await keeping.settle(keeping.journal(id), id: id, recovering: true)
+            guard arriving[id] == nil, busy.insert(id).inserted else { continue }
+            let outcome = await settle(id, keeping: keeping, queue: await queue(recovering: id, keeping: keeping), recovering: true)
             busy.remove(id)
             // Settled again, its note may be somewhere else than a move left it.
             movedNotes[id] = nil
@@ -359,7 +488,7 @@ public final class Notetaker {
     /// Makes a `live` note `final`, as it stands: the journal goes, and with *Delete once the
     /// note is final* the audio.
     public func finish(_ id: UUID, choices: NoteChoices) async throws {
-        let keeping = keeping(choices)
+        let keeping = await finding(id, keeping(choices))
         try await exclusively(id) {
             guard let replay = try? CallJournal.replay(directory: keeping.journal(id)), replay.start != nil, replay.stop != .none else {
                 throw CallError.notStopped
@@ -519,6 +648,8 @@ public final class Notetaker {
     private func exclusively<T: Sendable>(_ id: UUID, _ work: @Sendable () throws -> T) async throws -> T {
         guard busy.insert(id).inserted else { throw CallError.busy }
         defer { busy.remove(id) }
+        await hold(id)
+        defer { release(id) }
         return try await Self.offMain(work)
     }
 
@@ -620,7 +751,7 @@ private final class FolderQuestions: @unchecked Sendable {
 }
 
 /// Which of two threads came first.
-private final class First: @unchecked Sendable {
+final class First: @unchecked Sendable {
     private let lock = NSLock()
     private var isTaken = false
 
