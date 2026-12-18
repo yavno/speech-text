@@ -210,6 +210,9 @@ and nothing of the room recorded:
    chosen they are in a folder of their own under `Notetaker/Waiting`, and the strip asks where
    they should go. The Notetaker page lists the call; with no folder chosen as it opens it is
    the first-use screen instead.
+5. A click on the call opens its page, where the two files are heard together, in both ears. Until
+   lines are written into a note, one typed between the transcript's markers, `[00:00:04] **Me:** Hello.`,
+   is shown there, and so is anything typed between the summary's.
 
 `defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again;
 `consentGiven` and `notesFolder`, deleted the same way, bring back the two questions of a first

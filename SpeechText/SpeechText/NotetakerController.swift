@@ -42,6 +42,7 @@ final class NotetakerController {
             .appendingPathComponent("Notetaker", isDirectory: true)
         notetaker = Notetaker(support: support, encoder: AACCallEncoder())
         page = NotetakerPageModel(notetaker, folder: { Self.settings.folder })
+        callPage = CallPageModel(page, folder: { Self.settings.folder }, yourName: { Self.settings.yourName })
         scripted = support.appendingPathComponent("Scripted", isDirectory: true)
         // With no queue the block runs where the notification is posted, before the post
         // returns, and the Mac waits for that before it sleeps: so the stop is made here, on the
@@ -50,13 +51,37 @@ final class NotetakerController {
             forName: NSWorkspace.willSleepNotification, object: nil, queue: nil
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.notetaker.isRecording else { return }
+                guard let self else { return }
+                self.callPage.player.pause()
+                guard self.notetaker.isRecording else { return }
                 dlog("Notetaker", "the Mac is going to sleep, ending the recording")
                 self.notetaker.stopBeforeSleep()
                 self.refresh()
             }
         }
+        watchWhoListens()
         dlog("Notetaker", "switched on")
+    }
+
+    /// Keeps a call's recording from being played while the app listens, since the microphone would
+    /// hear the loudspeakers. `AppState.isHoldingWords` says so from the first moment of a
+    /// dictation, plain or AI, and of an edit, through their pauses and to their end; for as long as
+    /// the Record Window is open, whose engine is its own; and of a call being recorded. Each says
+    /// so before its microphone is opened, which is off the main thread, so a turn of the run loop
+    /// later is soon enough.
+    private func watchWhoListens() {
+        holdBack(withObservationTracking { isListening } onChange: { [weak self] in
+            // Told before the change is made.
+            Task { @MainActor in self?.watchWhoListens() }
+        })
+    }
+
+    /// The call is asked of its own notetaker, since the app's state has this controller only after
+    /// the first look.
+    private var isListening: Bool { notetaker.isRecording || AppState.current?.isHoldingWords == true }
+
+    private func holdBack(_ isHeldBack: Bool) {
+        if callPage.isHeldBack != isHeldBack { callPage.isHeldBack = isHeldBack }
     }
 
     /// Saves what a crash, a quit or a full disk left in a journal. Nobody waits for it, and it
@@ -73,6 +98,8 @@ final class NotetakerController {
 
     /// *Take Notes*, in the menu and on the page: what could not be started is said in a notice.
     func takeNotes() async {
+        // From the click on, however long the question takes: the call's microphone would hear it.
+        callPage.player.pause()
         do {
             try await start()
         } catch CallStartError.nothingToRecord {
@@ -293,6 +320,8 @@ final class NotetakerController {
         tick(strip != nil)
         if isRecording != notetaker.isRecording {
             isRecording.toggle()
+            // A session that ended by itself is not observed (`watchWhoListens`).
+            holdBack(isListening)
             recordingChanged()
         }
     }
@@ -346,6 +375,8 @@ final class NotetakerController {
 
     /// What the page shows, and when it is read.
     let page: NotetakerPageModel
+    /// The one call that is open on it, if any, and the player of its recording.
+    let callPage: CallPageModel
 
     /// The views that show the page now. A closed window's may say it is gone only after the next
     /// window's has come.
@@ -359,19 +390,20 @@ final class NotetakerController {
         if isOpen { pagesInSight.insert(view) } else { pagesInSight.remove(view) }
         guard page.isOpen == pagesInSight.isEmpty else { return }
         page.isOpen = isOpen
-        if isOpen { Task { await lookForPage() } }
+        if isOpen { Task { await lookForPage() } } else { callPage.close() }
     }
 
     /// Reads the page anew, if it is open, whenever a call starts, ends, is saved or is moved.
     func readCalls() {
         guard page.isOpen else { return }
         page.read()
+        callPage.read()
         Task { await lookForPage() }
     }
 
     /// The same as the page comes into sight in any way, which several notices may tell of at once:
-    /// a reading that is under way will do.
-    func readCallsIfIdle() { if !page.isReading { readCalls() } }
+    /// a reading of the list that is under way will do.
+    func readCallsIfIdle() { if page.isReading { callPage.read() } else { readCalls() } }
 
     /// The page's look at the folder for the rows it shares with Settings. One without an answer
     /// says nothing of the folder, which Settings and a call ask for themselves.

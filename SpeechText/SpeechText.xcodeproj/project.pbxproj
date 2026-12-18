@@ -50,6 +50,7 @@
 		CA110002000000000000000D /* CallDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000D /* CallDevices.swift */; };
 		CA1100020000000000000007 /* NotetakerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000007 /* NotetakerController.swift */; };
 		CA110002000000000000000B /* NotetakerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000B /* NotetakerPage.swift */; };
+		CA11000200000000000002C1 /* CallPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000100000000000002C1 /* CallPageView.swift */; };
 		CA110002000000000000000A /* NotetakerSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA110001000000000000000A /* NotetakerSettingsPage.swift */; };
 		CA1100020000000000000009 /* NotetakerStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100010000000000000009 /* NotetakerStrip.swift */; };
 		C1000001000000000000E5E1 /* SettingsEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000001000000000000E5E1 /* SettingsEngines.swift */; };
@@ -168,6 +169,7 @@
 		CA110001000000000000000D /* CallDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallDevices.swift; sourceTree = "<group>"; };
 		CA1100010000000000000007 /* NotetakerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerController.swift; sourceTree = "<group>"; };
 		CA110001000000000000000B /* NotetakerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerPage.swift; sourceTree = "<group>"; };
+		CA11000100000000000002C1 /* CallPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPageView.swift; sourceTree = "<group>"; };
 		CA110001000000000000000A /* NotetakerSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerSettingsPage.swift; sourceTree = "<group>"; };
 		CA1100010000000000000009 /* NotetakerStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotetakerStrip.swift; sourceTree = "<group>"; };
 		C2000001000000000000E5E1 /* SettingsEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsEngines.swift; sourceTree = "<group>"; };
@@ -352,6 +354,7 @@
 				CA110001000000000000000D /* CallDevices.swift */,
 				CA1100010000000000000007 /* NotetakerController.swift */,
 				CA110001000000000000000B /* NotetakerPage.swift */,
+				CA11000100000000000002C1 /* CallPageView.swift */,
 				CA110001000000000000000A /* NotetakerSettingsPage.swift */,
 				CA1100010000000000000009 /* NotetakerStrip.swift */,
 				C2000001000000000000E5E1 /* SettingsEngines.swift */,
@@ -650,6 +653,7 @@
 				CA110002000000000000000D /* CallDevices.swift in Sources */,
 				CA1100020000000000000007 /* NotetakerController.swift in Sources */,
 				CA110002000000000000000B /* NotetakerPage.swift in Sources */,
+				CA11000200000000000002C1 /* CallPageView.swift in Sources */,
 				CA110002000000000000000A /* NotetakerSettingsPage.swift in Sources */,
 				CA1100020000000000000009 /* NotetakerStrip.swift in Sources */,
 				C1000001000000000000E5E1 /* SettingsEngines.swift in Sources */,
