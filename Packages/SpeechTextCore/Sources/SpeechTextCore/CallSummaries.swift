@@ -149,9 +149,9 @@ public final class CallSummaries {
             if takesOneAtATime { await turn() }
             // Asked before every request: it may be switched off while this call waits behind another.
             guard await self?.isWanted(asked: asked) == true else { throw CancellationError() }
-        }) { [weak self] progress in
+        }, progress: { [weak self] progress in
             await self?.show(progress, of: call)
-        }
+        })
         let summary: CallSummary
         do {
             summary = try await summarizer.summary(of: material, prompt: prompt)
