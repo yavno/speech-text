@@ -26,6 +26,26 @@ final class SileroVoiceActivityDetector: VoiceActivityDetector {
     func speechProbabilities(_ samples: [Float]) async throws -> [Float] {
         try await manager.process(samples).map(\.probability)
     }
+
+    func stream() -> any VoiceActivityStream { SileroVoiceActivityStream(manager: manager) }
+}
+
+/// The same model over audio that is still coming. FluidAudio hands the model's memory out with
+/// each answer and takes it back with the next window, so one `VadManager` serves every track. Its
+/// own start and end of speech are not used: they know no longest utterance (`UtteranceCutter`).
+actor SileroVoiceActivityStream: VoiceActivityStream {
+    private let manager: VadManager
+    private var state = VadStreamState.initial()
+
+    init(manager: VadManager) {
+        self.manager = manager
+    }
+
+    func speechProbability(_ window: [Float]) async throws -> Float {
+        let heard = try await manager.processStreamingChunk(window, state: state)
+        state = heard.state
+        return heard.probability
+    }
 }
 
 /// Loads the model at `modelURL` (the app's own copy unless given one) in the

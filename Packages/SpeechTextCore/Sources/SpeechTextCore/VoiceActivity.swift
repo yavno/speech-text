@@ -16,6 +16,16 @@ import os
 /// Turns a segment's 16 kHz mono samples into one speech probability per window.
 public protocol VoiceActivityDetector: AnyObject, Sendable {
     func speechProbabilities(_ samples: [Float]) async throws -> [Float]
+    /// The same detector for audio that is still coming: a track of a call.
+    func stream() -> any VoiceActivityStream
+}
+
+/// The detector on one track as it comes in. It goes by what it has heard, so each track has one
+/// of its own and hands it everything in order, one window at a time.
+public protocol VoiceActivityStream: Sendable {
+    /// How likely it is that the next `VoiceActivity.windowSamples` samples, at 16 kHz, hold a
+    /// voice. Fewer are the last there are.
+    func speechProbability(_ window: [Float]) async throws -> Float
 }
 
 /// What the detector said about one segment.
@@ -62,6 +72,9 @@ public struct VoiceActivityReading: Equatable, Sendable {
 }
 
 public enum VoiceActivity {
+    /// The samples the model judges at once, 256 ms: `VadManager.chunkSize`, FluidAudio 0.18.7.
+    static let windowSamples = 4_096
+
     /// Set at launch by `registerVoiceActivity`, once the model has loaded; nil — the test
     /// bundle, or a model that would not load — lets every segment through, as before.
     /// Under a lock: the model loads in the background while a dictation may already ask.
