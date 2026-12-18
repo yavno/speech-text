@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ · this Mac" : {
+      "comment" : "Settings › Notetaker › Speech engine: a choice in the menu: a speech model that runs on this Mac. %@ is the model's name."
+    },
     "%@ alone keeps recording, so clicks and ⌘Tab work as usual." : {
       "comment" : "Tip text. %@ is the shortcut's letter key, e.g. Q. Two lines at most.",
       "localizations" : {
@@ -160,6 +163,12 @@
           }
         }
       }
+    },
+    "%@ isn't on this Mac. Download it in Settings › Models." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. %@ is the name of a speech model."
+    },
+    "%@ needs an API key. Add it in Settings › API Keys." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. %@ is a vendor, such as Groq."
     },
     "%@ only" : {
       "comment" : "A model row's subtitle when the model knows one language: e.g. 'English only'. %@ is the language's name.",
@@ -621,6 +630,9 @@
     },
     "(could not be transcribed)" : {
       "comment" : "A call's note: stands in place of the words of a transcript line that could not be turned into text, in brackets since nobody said it."
+    },
+    "(not transcribed)" : {
+      "comment" : "A call's note: stands under the Transcript heading in place of every line, when the call was recorded with no engine to turn it into text. In brackets since nobody said it."
     },
     "1 year" : {
       "comment" : "Settings › History: a stop on the slider for how long History keeps dictations.",
@@ -1169,6 +1181,12 @@
         }
       }
     },
+    "An hour costs about %@ with someone speaking on both sides all the time. Silence isn't sent, but %@ bills a line shorter than %lld seconds as %lld, so many short ones cost more." : {
+      "comment" : "Settings › Notetaker › Speech engine: ends the text under the row. An hour of a call; 'both sides' are the user and the others on it. %1$@ is an amount, such as $0.08, %2$@ a vendor, such as Groq, and both numbers are the same, 10. A line is what someone says between two pauses."
+    },
+    "An hour costs at most about %@, with someone speaking on both sides all the time. Silence isn't sent." : {
+      "comment" : "Settings › Notetaker › Speech engine: ends the text under the row. An hour of a call; 'both sides' are the user and the others on it. %@ is an amount, such as $0.40."
+    },
     "An older Sol." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Sol is a model's name.",
       "localizations" : {
@@ -1236,6 +1254,12 @@
           }
         }
       }
+    },
+    "Apple's recognizer can't transcribe calls. Pick another engine here, or set one up in Settings › Models." : {
+      "comment" : "Settings › Notetaker › Speech engine: why calls get no transcript. 'Here' is the menu above the text. Apple's recognizer is the Mac's own dictation engine."
+    },
+    "Apple's recognizer can't transcribe calls. Pick another engine in Settings › Notetaker, or set one up in Settings › Models." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. Apple's recognizer is the Mac's own dictation engine."
     },
     "As accurate as Turbo, about 30% slower. Needs 24 GB of memory." : {
       "comment" : "Settings › Speech to text and setup: a speech model's row, the line under its name. Turbo is another model.",
@@ -1327,6 +1351,12 @@
     },
     "Call" : {
       "comment" : "The notetaker: what a call is named after when it isn't known in which app it is, or it is in several. A noun, one conversation; in the floating strip ('Taking notes · Call'), in the list of calls, and in the note and its file name ('2026-11-25 14.02 Call')."
+    },
+    "Calls are recorded without a transcript, so nothing is sent." : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac › Your calls: there is no engine that could transcribe a call; the reason follows."
+    },
+    "Calls are recorded without a transcript." : {
+      "comment" : "Settings › Notetaker › Speech engine: there is no engine that could transcribe a call; the reason follows."
     },
     "Can show words as you speak. Its key works for AI Rewrite too." : {
       "comment" : "Settings and setup: what the OpenAI speech service is good at.",
@@ -2402,6 +2432,9 @@
         }
       }
     },
+    "Lines are running late. The recording goes on, and they come as soon as they can." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title. The transcript's lines take longer than they should; 'they' is the lines."
+    },
     "Long dash ( — ), unchanged" : {
       "comment" : "Settings: an option for how a dash in dictated text is written — left as the long dash. Keep the sign in brackets.",
       "localizations" : {
@@ -2658,6 +2691,9 @@
         }
       }
     },
+    "No connection. The recording goes on, and its lines come once there is one." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded without a network: the line under the title. 'Lines' are the transcript's, what someone says between two pauses; 'one' is a connection."
+    },
     "No date" : {
       "comment" : "Notetaker page of the main window: heading over the calls whose notes say no time, last in the list."
     },
@@ -2694,6 +2730,12 @@
           }
         }
       }
+    },
+    "No model is chosen for %@. Choose one in Settings › Models." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. %@ is a vendor, such as Groq."
+    },
+    "No model is chosen for this Mac. Choose one in Settings › Models." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded."
     },
     "No model on this Mac is ready — choose or download one in Settings › Models" : {
       "comment" : "Error shown when AI Rewrite is set to a model on this Mac but none is ready. Settings › Models is a place in Settings.",
@@ -3367,6 +3409,9 @@
         }
       }
     },
+    "Speech engine: %@." : {
+      "comment" : "Begins the line that says where a call's speech goes, on the Notetaker page's first-use screen and on the strip that stands before a recording; a sentence about that follows. %@ is the engine's model and vendor, such as Scribe v2 · ElevenLabs. The same words as Settings › Notetaker › Speech engine."
+    },
     "Speech Recognition is off for SpeechText. Turn it on in System Settings › Privacy & Security." : {
       "comment" : "Error when the Speech Recognition permission is off. Use macOS's own names. Two lines at most.",
       "localizations" : {
@@ -3383,6 +3428,12 @@
           }
         }
       }
+    },
+    "Speech from your microphone and from everything this Mac plays is sent to %@." : {
+      "comment" : "The notetaker's floating strip, for the first seconds of a call that is transcribed by a cloud service: the line under the title. %@ is the service, such as ElevenLabs. Everything the Mac plays: the others on the call, and a video or another tab too."
+    },
+    "Speech from your microphone and from everything this Mac plays is sent to your server." : {
+      "comment" : "The notetaker's floating strip, for the first seconds of a call that is transcribed by a server the user runs: the line under the title."
     },
     "Speech recognizer not available for %@" : {
       "comment" : "Error when Apple's recognizer has no model for a language. %@ is a locale code, e.g. uk-UA.",
@@ -3418,6 +3469,12 @@
     },
     "Start Taking Notes" : {
       "comment" : "The notetaker's floating strip, before a call is recorded: the button that starts the recording. Title case in English."
+    },
+    "Stays on this Mac and costs nothing. Calls use the model picked in Settings › Models, since only one is kept loaded at a time." : {
+      "comment" : "Settings › Notetaker › Speech engine: under the row when a model on this Mac transcribes calls. What stays is what is said on a call."
+    },
+    "Stays on this Mac." : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac › Your calls: what is said on a call is transcribed by a model on this Mac."
     },
     "Stop" : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: button that ends the recording. A verb."
@@ -3620,6 +3677,15 @@
           }
         }
       }
+    },
+    "The last lines couldn't be transcribed. They're recorded, and tried again once another line gets through and after the recording ends." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title. The network is gone, or the service that transcribes refuses. 'Lines' are the transcript's, what someone says between two pauses; 'gets through' means is transcribed."
+    },
+    "The lines this call is missing wait for %@, which it began with. They're transcribed the next time SpeechText opens and can use it, or a model on this Mac." : {
+      "comment" : "Notetaker page of the main window, one call: over its transcript, when the engine that transcribed it can't be used any more. %@ is that engine's company, such as Groq, or 'your server'. 'Lines' are the transcript's, what someone says between two pauses. A button that ends the wait follows."
+    },
+    "The lines this call is missing wait for a model on this Mac, which it began with. They're transcribed the next time SpeechText opens and has one." : {
+      "comment" : "Notetaker page of the main window, one call: over its transcript, when the model on this Mac that transcribed it was removed. 'One' is a model. A button that ends the wait follows."
     },
     "The local model \"%@\" is not installed yet" : {
       "comment" : "Error when a dictation needs a local model that is not downloaded. %@ is the model's name.",
@@ -3934,11 +4000,17 @@
         }
       }
     },
+    "There's no connection. The lines this call is missing are transcribed once there is one." : {
+      "comment" : "Notetaker page of the main window, one call: over its transcript, when its recording ended and the service that transcribes it can't be reached. 'One' is a connection."
+    },
     "They go into your notes folder once the notes before them have been moved." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac', while another call's note is being moved into the user's folder. 'They' and 'them' are this call's notes."
     },
     "They're kept on this Mac until you choose a folder." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Where should these notes go?'. They are the notes."
+    },
+    "This call is recorded, but it won't have a transcript." : {
+      "comment" : "The notetaker's floating strip, shown while a call is recorded: the line under the title when there is nothing to transcribe it with. The reason follows as a sentence of its own, and a change made now is for the next call."
     },
     "This Mac has an Intel processor: a model runs on it alone, and a rewrite can take a minute or more. An online service is much faster." : {
       "comment" : "Settings › AI Rewrite and setup, on an Intel Mac: the warning under the local models.",
@@ -4125,6 +4197,18 @@
         }
       }
     },
+    "While you take notes, speech from your microphone and from everything this Mac plays, a video or another tab included, is sent to %@, a line at a time, with your Dictionary's words where the model takes them." : {
+      "comment" : "Settings › Notetaker › Speech engine, and the line Your calls in Settings › Privacy & Data. The app records the microphone and all the sound of the Mac while a call is recorded. %@ is a vendor, such as ElevenLabs. A line is what someone says between two pauses. Dictionary is the app's page."
+    },
+    "While you take notes, speech from your microphone and from everything this Mac plays, a video or another tab included, is sent to %@, a line at a time." : {
+      "comment" : "Settings › Notetaker › Speech engine, and the line Your calls in Settings › Privacy & Data. The app records the microphone and all the sound of the Mac while a call is recorded. %@ is a vendor, such as ElevenLabs. A line is what someone says between two pauses."
+    },
+    "While you take notes, speech from your microphone and from everything this Mac plays, a video or another tab included, is sent to the address you entered and nowhere else, a line at a time, with your Dictionary's words." : {
+      "comment" : "Settings › Notetaker › Speech engine, and the line Your calls in Settings › Privacy & Data. The app records the microphone and all the sound of the Mac while a call is recorded. The address is of a server the user runs. A line is what someone says between two pauses. Dictionary is the app's page."
+    },
+    "While you take notes, speech from your microphone and from everything this Mac plays, a video or another tab included, is sent to the address you entered and nowhere else, a line at a time." : {
+      "comment" : "Settings › Notetaker › Speech engine, and the line Your calls in Settings › Privacy & Data. The app records the microphone and all the sound of the Mac while a call is recorded. The address is of a server the user runs. A line is what someone says between two pauses."
+    },
     "Words appear as you speak." : {
       "comment" : "Settings › Speech to text and setup: a speech model's row, the line under its name. Live text while recording.",
       "localizations" : {
@@ -4294,6 +4378,9 @@
           }
         }
       }
+    },
+    "your server" : {
+      "comment" : "In the middle of a sentence: the server the user runs, as the one a call waits for. 'The lines this call is missing wait for your server, which it began with.'"
     },
     "estimated from known prices" : {
       "comment" : "Usage and Home: the note beside every cost — it is an estimate from list prices, not the bill. Lowercase; the app capitalizes it where it starts a line.",
@@ -4740,6 +4827,9 @@
     },
     "Your notes folder wasn't available when the call began. You can move them there in Settings › Notetaker." : {
       "comment" : "The notetaker's floating strip, shown while a call is recorded and after it: under 'Notes saved on this Mac': the drive or cloud folder did not answer when the call began and is there now, so nothing was written to it. 'Them' is the notes. Settings › Notetaker is a page of the app's Settings."
+    },
+    "Your server has no address yet. Set it in Settings › Models." : {
+      "comment" : "The Notetaker: why a call gets no transcript, and where to change it. In Settings, and on the floating strip while a call is recorded. The server is one the user runs."
     }
   },
   "version" : "1.0"

@@ -199,6 +199,28 @@ final class CallTranscriptTests: XCTestCase {
         }
     }
 
+    /// What the strip is told of the lines: late once the oldest that waits is too far behind, failing
+    /// while the last one sent failed, and nothing once they come.
+    func testWhenLinesAreInTrouble() {
+        let late = STTTuning.callLateSeconds, first = line(.microphone, 10), second = line(.call, 30), third = line(.microphone, 50)
+        var transcript = CallTranscript([first, second])
+        XCTAssertNil(CallTranscript().trouble(at: 3_600), "nobody spoke")
+        XCTAssertNil(transcript.trouble(at: 11 + late))
+        XCTAssertEqual(transcript.trouble(at: 11.1 + late), .late)
+        _ = transcript.answer(first.id, text: "said", language: nil)
+        XCTAssertNil(transcript.trouble(at: 11.1 + late), "the next is not late yet")
+        _ = transcript.fail(second.id)
+        XCTAssertNil(transcript.trouble(at: 900), "one that failed may be a clip no vendor takes")
+        transcript.add(third)
+        XCTAssertEqual(transcript.trouble(at: 90), .late)
+        _ = transcript.fail(third.id)
+        XCTAssertEqual(transcript.trouble(at: 90), .failing, "two in a row")
+        _ = transcript.answer(third.id, text: "said", language: nil)
+        XCTAssertNil(transcript.trouble(at: 90), "one that failed earlier is the transcript's to say")
+        XCTAssertNil(CallTranscript([line(.call, 1, .failed), line(.call, 3, .failed), line(.call, 5, nil)]).trouble(at: 900))
+        XCTAssertNil(CallTranscript([line(.call, 1, .failed)]).trouble(at: 900))
+    }
+
     /// A journal from before a line could lack its text has none of it, and reads.
     func testALineWithoutTheField() throws {
         let data = Data(#"{"id":"00000000-0000-0000-0000-000000000001","track":"call","speaker":1,"start":1,"end":2,"text":"Hi","isEdited":false}"#.utf8)
@@ -332,11 +354,14 @@ private final class FakeTranscriber: BatchTranscriber, @unchecked Sendable {
         get { lock.withLock { answer } }
         set { lock.withLock { answer = newValue } }
     }
+    private var languages: [String?] = []
+    var asked: [String?] { lock.withLock { languages } }
 
     var requests: [Request] { lock.withLock { made } }
     var said: [String] { requests.map(\.said) }
 
     func transcribe(audioFileURL: URL, language: String?) async throws -> String {
+        lock.withLock { languages.append(language) }
         let reader = try CallAudioReader(audioFileURL)
         var samples: [Int16] = []
         while let heard = try reader.next(1 << 16) { samples += heard[0] }
@@ -362,8 +387,10 @@ final class CallTranscriptionTests: XCTestCase {
     override func setUp() async throws { root = temporaryRoot() }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
-    private func hears(_ transcriber: FakeTranscriber? = nil, corrected: @escaping @Sendable (String) -> String = { $0 }) -> @MainActor () -> CallHearing? {
-        { [detector, transcriber = transcriber ?? self.transcriber] in CallHearing(detector: detector, transcriber: transcriber, corrected: corrected) }
+    private func hears(_ transcriber: FakeTranscriber? = nil, corrected: @escaping @Sendable (String) -> String = { $0 }) -> @MainActor () -> Result<CallHearing, CallEngine.Lack> {
+        { [detector, transcriber = transcriber ?? self.transcriber] in
+            .success(CallHearing(detector: { detector }, party: "fake", transcriber: transcriber, corrected: corrected))
+        }
     }
 
     /// No test but the one it is for waits for a request's limit, which a Mac asleep runs out too.
@@ -395,11 +422,13 @@ final class CallTranscriptionTests: XCTestCase {
     /// A minute is for a Mac with other builds under way, and of its time awake: the lid may close.
     private func until(_ what: String, line: UInt = #line, _ isSo: () throws -> Bool) async rethrows {
         let end = SuspendingClock.now + .seconds(60)
+        var problem: Error?
         while SuspendingClock.now < end {
-            if try isSo() { return }
+            // A note that is not written yet, or is just being replaced, cannot be read.
+            do { if try isSo() { return } } catch { problem = error }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        XCTFail("never came: \(what)", line: line)
+        XCTFail("never came: \(what)\(problem.map { ", \($0)" } ?? "")", line: line)
     }
 
     private func texts(_ mac: Mac) -> [String] { mac.session.transcript.lines.map { $0.missing?.rawValue ?? $0.text } }
@@ -503,7 +532,7 @@ final class CallTranscriptionTests: XCTestCase {
         let window = UtteranceCutter.window
         for length in [160, 256, 441, 480, 512, 800, 1_024, 1_600, 2_048, 4_096] {
             let detector = FakeDetector(), transcriber = FakeTranscriber(), name = "buffers of \(length)"
-            let mac = try Mac(root.appendingPathComponent(name), hears: { CallHearing(detector: detector, transcriber: transcriber, corrected: { $0 }) })
+            let mac = try Mac(root.appendingPathComponent(name), hears: hearing(transcriber, detector: { detector }))
             mac.notetaker.lineWaits = Self.waits()
             try await mac.start(folder: mac.folder)
             func speak(_ value: Int16, _ samples: Int) {
@@ -551,7 +580,7 @@ final class CallTranscriptionTests: XCTestCase {
     func testALineThatFailsIsSentAgain() async throws {
         let mac = try mac(), gone = Door()
         transcriber.behave = { request in
-            if request.number == 1 { throw URLError(.notConnectedToInternet) }
+            if request.number == 1 { throw URLError(.badServerResponse) }
             if request.number == 2 { await gone.pass() }
             return nil
         }
@@ -603,8 +632,9 @@ final class CallTranscriptionTests: XCTestCase {
     /// A vendor's "too many requests" is waited out, and is a failure only when it goes on.
     func testTooManyRequests() async throws {
         for refusals in [2, 4] {
-            let mac = try mac("\(refusals)", waits: Self.waits(refused: [0.01, 0.01, 0.01])), transcriber = FakeTranscriber(), left = Countdown(refusals)
+            let mac = try mac("\(refusals)", waits: Self.waits(refused: [0.01, 0.01, 0.01])), transcriber = FakeTranscriber(), left = Countdown(refusals), cut = Door()
             transcriber.behave = { _ in
+                await cut.pass()
                 if left.counts() { throw TranscriptionError.httpError(.groq, 429, "") }
                 return nil
             }
@@ -612,6 +642,9 @@ final class CallTranscriptionTests: XCTestCase {
             notetaker.lineWaits = mac.notetaker.lineWaits
             let session = try await notetaker.start(app: "Zoom", folder: mac.folder, choices: mac.choices, microphone: mac.microphone, call: mac.call)
             talk(mac)
+            // Answers do not wait for the cuts, and a failed line goes after the ones there are.
+            await until("the cuts") { session.transcript.lines.count == 3 }
+            cut.open()
             await until("the lines") { session.transcript.lines.map(\.text) == Self.said }
             XCTAssertEqual(transcriber.said, refusals == 2 ? ["m1 m2", "m1 m2"] + Self.said
                 : Array(repeating: "m1 m2", count: 4) + ["c4 c5 c6", "m8 m9", "m1 m2"])
@@ -702,13 +735,143 @@ final class CallTranscriptionTests: XCTestCase {
     /// The last try of a line that failed is not made on the heels of the others.
     func testTheLastTryRestsFirst() async throws {
         let mac = try mac(waits: Self.waits(last: 0.5)), transcriber = transcriber
-        transcriber.behave = { _ in throw URLError(.notConnectedToInternet) }
+        transcriber.behave = { _ in throw URLError(.badServerResponse) }
         try await mac.start(folder: mac.folder)
         talk(mac)
         let outcome = await ended(mac, await mac.stop())
         XCTAssertEqual(transcriber.said, Self.said + Self.said)
         XCTAssertGreaterThanOrEqual(transcriber.requests[3].made - transcriber.requests[2].made, .seconds(0.5))
         XCTAssertEqual(outcome.state, .live)
+    }
+
+    // MARK: Without a network
+
+    /// A network that can be cut and brought back, for a transcriber and for who waits for it.
+    private final class Network: @unchecked Sendable {
+        private let up = Countdown(0), back = Door()
+        var isUp: Bool { up.isOn }
+        func comes() { up.isOn = true; back.open() }
+        func goes() { up.isOn = false; back.shut() }
+        func returned() async { await back.pass() }
+    }
+
+    /// Two calls recorded whole without a network, under each kind of *Audio* choice: each is saved at
+    /// its stop with a `live` note, nothing of either is a line that failed, its audio waits, and once
+    /// there is a network both get every line and are whole.
+    func testCallsWithoutANetwork() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
+            let mac = try mac("\(audio)", audio: audio), network = Network(), before = transcriber.requests.count
+            mac.notetaker.lineWaits.network = { await network.returned() }
+            transcriber.behave = { _ in if network.isUp { nil } else { throw URLError(.notConnectedToInternet) } }
+            var outcomes: [CallOutcome] = []
+            for number in 1...2 {
+                try await mac.start(folder: mac.folder)
+                talk(mac)
+                let session = mac.session!
+                await until("the cuts") { texts(mac) == ["waiting", "waiting", "waiting"] && mac.notetaker.waits[session.start.id] == .network }
+                XCTAssertEqual(mac.notetaker.linesTrouble(of: session), .offline)
+                outcomes.append(await mac.stop())
+                XCTAssertEqual(outcomes.last?.state, .live, "\(audio)")
+                XCTAssertEqual(try mac.files(".pcm").count, 2 * number, "\(audio)")
+            }
+            XCTAssertEqual(transcriber.requests.count, before + 2, "each asks once, and then waits")
+            XCTAssertEqual(try outcomes.map { try mac.note($0.note).lines }, [[], []])
+            XCTAssertEqual(try mac.files(".m4a").count { $0.hasPrefix("Notes/") }, audio == .doNotKeep ? 0 : 2)
+            XCTAssertEqual(mac.notetaker.waits.count, 2)
+            network.comes()
+            for outcome in outcomes {
+                // The other may have been whole first.
+                let last = mac.notetaker.asItIs(await ended(mac, outcome))
+                XCTAssertEqual(last.state, .final, "\(audio)")
+                XCTAssertEqual(try mac.note(last.note).status, .final, "\(audio)")
+            }
+            XCTAssertEqual(try outcomes.map { try mac.note($0.note).lines.map(\.text) }, [Self.said, ["m12 m13", "c15 c16 c17", "m19 m20"]])
+            XCTAssertEqual(mac.notetaker.waits, [:])
+            XCTAssertEqual(try mac.files(".pcm") + mac.files(".jsonl"), [], "\(audio)")
+        }
+    }
+
+    /// The app gone while a call waits for a network, opened again without one and gone once more: the
+    /// lines and their audio wait through it all, *Do not keep* or not, and the launch that has one
+    /// makes every line.
+    func testALaunchWithoutANetwork() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
+            let mac = try mac("\(audio)", audio: audio), network = Network()
+            mac.notetaker.lineWaits.network = { await network.returned() }
+            transcriber.behave = { _ in throw URLError(.cannotFindHost) }
+            try await mac.start(folder: mac.folder)
+            talk(mac)
+            try await until("the cuts") { try journal(mac).lines.count == 3 }
+            let outcome = await mac.stop()
+            let without = try mac.relaunched(hears: hears())
+            without.lineWaits = mac.notetaker.lineWaits
+            let found = await without.recover(choices: mac.choices)
+            XCTAssertEqual(found.map(\.state), [.live], "\(audio)")
+            await until("it waits") { without.waits == [outcome.id: .network] }
+            XCTAssertEqual(try journal(mac).lines.map(\.missing), [.waiting, .waiting, .waiting], "\(audio)")
+            XCTAssertEqual(try mac.files(".pcm").count, 2, "\(audio)")
+
+            let other = FakeTranscriber(), with = try mac.relaunched(hears: hears(other))
+            with.lineWaits = Self.waits()
+            _ = await with.recover(choices: mac.choices)
+            let last = await with.arriving[outcome.id]?.value
+            XCTAssertEqual(last?.state, audio == .doNotKeep ? .final : .live)
+            XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), Self.said, "\(audio)")
+            XCTAssertEqual(try mac.files(".pcm"), [], "\(audio)")
+        }
+    }
+
+    /// A vendor that answers with an error has answered: that is a failure with its tries. Only the
+    /// last try that finds no network is none, and is made when there is one.
+    func testTheLastTryWithoutANetwork() async throws {
+        let mac = try mac(), network = Network()
+        mac.notetaker.lineWaits.network = { await network.returned() }
+        transcriber.behave = { request in
+            // The last two are the user's own server, not running and kept from by macOS.
+            if request.number <= 3 { throw [TranscriptionError.httpError(.groq, 500, ""), .serverNoAnswer, .localNetworkDenied][request.number - 1] }
+            if !network.isUp { throw URLError(.notConnectedToInternet) }
+            return nil
+        }
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        await until("the failures") { texts(mac) == ["failed", "failed", "failed"] }
+        XCTAssertNil(mac.notetaker.waits[mac.session.start.id])
+        XCTAssertEqual(mac.notetaker.linesTrouble(of: mac.session), .failing)
+        let outcome = await mac.stop()
+        await until("it waits") { mac.notetaker.waits == [outcome.id: .network] }
+        XCTAssertEqual(try mac.files(".pcm").count, 2)
+        network.comes()
+        let last = await ended(mac, outcome)
+        XCTAssertEqual(last.state, .final)
+        XCTAssertEqual(try mac.note(last.note).lines.map(\.text), Self.said)
+    }
+
+    /// A connection lost while the Mac is on its network is the vendor's doing, or that clip's: it is
+    /// a failure, or one line could hold up the rest for ever. Lost with the network, it is none.
+    func testAConnectionLostWithTheNetworkThere() async throws {
+        defer { NetworkPath.update(isSatisfied: false) }
+        for isThere in [true, false] {
+            NetworkPath.update(isSatisfied: isThere)
+            let mac = try mac("\(isThere)"), network = Network(), before = transcriber.requests.count
+            mac.notetaker.lineWaits.network = { await network.returned() }
+            transcriber.behave = { if $0.number == before + 1 { throw URLError(.networkConnectionLost) } else { nil } }
+            try await mac.start(folder: mac.folder)
+            talk(mac)
+            if isThere {
+                await until("the lines") { texts(mac) == Self.said }
+                XCTAssertEqual(transcriber.said.dropFirst(before).sorted(), (Self.said + ["m1 m2"]).sorted())
+                XCTAssertEqual(mac.notetaker.waits, [:])
+            } else {
+                await until("it waits") { mac.notetaker.waits[mac.session.start.id] == .network && texts(mac).count == 3 }
+                XCTAssertEqual(texts(mac), ["waiting", "waiting", "waiting"])
+                network.comes()
+                await until("the lines") { texts(mac) == Self.said }
+                XCTAssertEqual(Array(transcriber.said.dropFirst(before)), ["m1 m2"] + Self.said)
+                XCTAssertNil(mac.notetaker.waits[mac.session.start.id])
+                XCTAssertNil(mac.notetaker.linesTrouble(of: mac.session), "still recorded, and nothing is wrong any more")
+            }
+            _ = await ended(mac, await mac.stop())
+        }
     }
 
     // MARK: Between the two saves
@@ -946,7 +1109,7 @@ final class CallTranscriptionTests: XCTestCase {
         let writer = try CallJournalWriter(directory: directory, start: start)
         for second in 1...2 { try Array(repeating: Int16(second), count: 16_000).withUnsafeBufferPointer { try writer.append($0, to: .microphone) } }
         let shown = Shown()
-        let queue = CallTranscriptionQueue(directory, hearing: hears()()!, waits: Self.waits(), journal: { (try? writer.record($0)) != nil }, changed: { transcript, _ in shown.show(transcript) })
+        let queue = try CallTranscriptionQueue(directory, hearing: hears()().get(), waits: Self.waits(), journal: { (try? writer.record($0)) != nil }, changed: { transcript, _ in shown.show(transcript) })
         queue.wrote(.microphone, upTo: 32_000)
         queue.end()
         await until("the request") { transcriber.requests.count == 1 }
@@ -1019,6 +1182,435 @@ final class CallTranscriptionTests: XCTestCase {
         let outcome = await ended(mac, await mac.stop())
         XCTAssertEqual(outcome.state, .final)
         XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), Self.said)
+    }
+
+    // MARK: The calls engine
+
+    private func hearing(_ transcriber: any BatchTranscriber, detector: @escaping @Sendable () async -> (any VoiceActivityDetector)?, language: String? = nil,
+                         meter: UsageMeter? = nil) -> @MainActor () -> Result<CallHearing, CallEngine.Lack> {
+        { .success(CallHearing(detector: detector, party: "fake", transcriber: transcriber, language: language, meter: meter, corrected: { $0 })) }
+    }
+
+    /// The one model on this Mac, and who waits for it: a dictation goes before every line of every
+    /// call that waits, so it waits for the one line being transcribed and for no other; and a line
+    /// that was given up while it waited takes none of the model's time.
+    func testADictationGoesFirst() async throws {
+        let model = FakeTranscriber(), turns = LocalModelTurns(), doors = (1...3).map { _ in Door() }
+        model.behave = { if $0.number <= 3 { await doors[$0.number - 1].pass() }; return nil }
+        let ofACall = TakingTurns(transcriber: model, isCall: true, turns: turns), detector = detector
+        let macs = try (1...3).map { try Mac(root.appendingPathComponent("\($0)"), hears: hearing(ofACall, detector: { detector })) }
+        // Three calls at once, as one recorded while the two before it are still owed lines.
+        for (index, mac) in macs.enumerated() {
+            mac.notetaker.lineWaits.answer = index == 2 ? 0.2 : 60
+            try await mac.start(folder: mac.folder)
+            talk(mac)
+            await until("the cuts") { mac.session.transcript.lines.count == 3 }
+        }
+        await until("the first line") { model.requests.count == 1 }
+        // The third call has given up each of its lines by now, one after the other.
+        await until("the third call's lines") { texts(macs[2]) == ["failed", "failed", "failed"] }
+
+        func dictate(_ second: Int16) -> Task<String, Error> {
+            let dictation = TakingTurns(transcriber: model, isCall: false, turns: turns)
+            return Task { try await dictation.transcribe(audioFileURL: AudioBufferWriter.writeAudioFile(pcm16: Array(repeating: second, count: 16_000).withUnsafeBytes { Data($0) }), language: nil) }
+        }
+        let first = dictate(101)
+        await until("it waits") { turns.dictationsWaiting == 1 }
+        XCTAssertEqual(model.requests.count, 1, "one at a time")
+        doors[0].open()
+        await until("the dictation") { model.requests.count == 2 }
+        XCTAssertEqual(model.said[1], "m101", "behind the one line, before the five that waited longer")
+        // Pressed again while the first is transcribed: the same.
+        let second = dictate(102)
+        await until("it waits") { turns.dictationsWaiting == 1 }
+        doors[1].open()
+        await until("the second dictation") { model.requests.count == 3 }
+        XCTAssertEqual(model.said[2], "m102")
+        doors[2].open()
+        let texts = [try await first.value, try await second.value]
+        XCTAssertEqual(texts, ["m101", "m102"])
+        for mac in macs.prefix(2) { await until("the calls' own") { self.texts(mac) == Self.said } }
+        XCTAssertEqual(model.said.filter { $0.hasPrefix("m1 ") }.count, 2)
+        XCTAssertEqual(model.asked.count, model.requests.count, "what was given up was never handed to the model")
+        for mac in macs { _ = await mac.stop() }
+    }
+
+    /// A call may begin before the detector has loaded: its lines wait for that, and nothing of it
+    /// is lost. With none to load, it is cut by its loudness.
+    func testTheDetectorIsWaitedFor() async throws {
+        let loaded = Door(), detector = detector
+        let mac = try Mac(root.appendingPathComponent("late"), hears: hearing(transcriber, detector: { await loaded.pass(); return detector }))
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(mac.session.transcript.lines, [])
+        // Each pause made meanwhile ends what was said before it, though nothing has heard that yet.
+        for _ in 1...2 {
+            mac.play(2, [.microphone], quiet: true)
+            mac.session.pause()
+            mac.session.resume()
+        }
+        mac.play(2, [.microphone], quiet: true)
+        mac.play(2, [], quiet: true)
+        loaded.open()
+        await until("the lines") { texts(mac) == Self.said + ["m12 m13", "m14 m15", "m16 m17"] }
+        _ = await ended(mac, await mac.stop())
+
+        let without = try Mac(root.appendingPathComponent("none"), hears: hearing(transcriber, detector: { nil }))
+        try await without.start(folder: without.folder)
+        for level in [Int16(3_000), 100, 4_000] {
+            without.microphone.play(CallAudioBuffer(hostTime: 5_000 + without.clock.elapsed, samples: Array(repeating: level, count: 48_000)))
+            without.clock.advance(3)
+        }
+        let outcome = await ended(without, await without.stop())
+        XCTAssertEqual(try without.note(outcome.note).lines.map(\.text), ["m3000 m100", "m100 m4000"], "the quiet between them is an end")
+    }
+
+    /// Every request a vendor answered or refused is in the calls' ledger, with the one language and
+    /// the call's length; one that never left this Mac is not, and one that was given up on its way,
+    /// which its vendor may bill, counts as one that is.
+    func testWhatACallComesTo() async throws {
+        let late = Door(), detector = detector, meter = UsageMeter(vendor: .groq, model: "whisper-large-v3-turbo", minimumBilledSeconds: 10)
+        let mac = try Mac(root, hears: hearing(transcriber, detector: { detector }, language: "uk", meter: meter))
+        mac.notetaker.lineWaits = Self.waits(answer: 1, refused: [0.01])
+        mac.notetaker.lineWaits.network = {}
+        transcriber.behave = { request in
+            switch request.number {
+            case 1: throw TranscriptionError.httpError(.groq, 429, "")
+            case 3: throw URLError(.notConnectedToInternet)
+            case 4: throw URLError(.cannotParseResponse)
+            case 5: await late.pass()
+            // As a URL session ends a request whose task is cancelled, and one it has waited for too long itself.
+            case 6: do { try await Task.sleep(for: .seconds(60)) } catch { throw URLError(.cancelled) }
+            case 7: throw URLError(.timedOut)
+            case 8: throw CallEngine.Lack.batch(.key(.groq))
+            default: break
+            }
+            return nil
+        }
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        // Refused and answered; without a network, and then refused for good; and given up, its answer
+        // coming after all.
+        await until("the lines") { texts(mac) == ["m1 m2", "failed", "failed"] }
+        late.open()
+        mac.play(1, [.call], quiet: true)
+        mac.play(2, [], quiet: true)
+        await until("the fourth line") { texts(mac).count == 4 && texts(mac)[3] == "failed" }
+        // Given up on its way, by this Mac and then by the system; with the key gone, nothing sent; and
+        // the fourth line through with its last try.
+        let outcome = await ended(mac, await mac.stop())
+        XCTAssertEqual(outcome.state, .live)
+        XCTAssertEqual(transcriber.requests.count, 9)
+        XCTAssertEqual(transcriber.asked, Array(repeating: "uk", count: transcriber.requests.count))
+        var calls: [CallUse] = []
+        await until("the count") {
+            calls = mac.notetaker.ledger.calls(kept: .forever)
+            return calls.first?.requests.first?.count == 7
+        }
+        XCTAssertEqual(calls.map(\.id), [outcome.id])
+        XCTAssertEqual(calls[0].date, ScriptedClock.began.date)
+        XCTAssertEqual(calls[0].seconds, 14, accuracy: 0.01)
+        XCTAssertEqual(calls[0].requests.map(\.failed), [2], "the one that was refused and the one that failed")
+        XCTAssertEqual(calls[0].requests.map(\.billed), [50], "ten seconds each, as Groq bills")
+    }
+
+    /// With the key taken out in the middle of a call nothing of it is sent, the strip says that its
+    /// lines fail, and what it says of them holds: put back before the last try, it mends them all.
+    func testAKeyTakenOutAndPutBack() async throws {
+        let detector = detector, meter = UsageMeter(vendor: .groq, model: "whisper-large-v3-turbo")
+        let mac = try Mac(root, hears: hearing(transcriber, detector: { detector }, meter: meter))
+        mac.notetaker.lineWaits = Self.waits()
+        transcriber.behave = { if $0.number <= 3 { throw CallEngine.Lack.batch(.key(.groq)) } else { nil } }
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        await until("the failures") { texts(mac) == ["failed", "failed", "failed"] }
+        XCTAssertEqual(mac.session.linesTrouble, .failing)
+        XCTAssertEqual(mac.notetaker.ledger.calls(kept: .forever).flatMap(\.requests), [])
+        let outcome = await ended(mac, await mac.stop())
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), Self.said)
+        XCTAssertNil(mac.session.linesTrouble)
+        var requests: [CallUse.Requests] = []
+        await until("the count") {
+            requests = mac.notetaker.ledger.calls(kept: .forever).flatMap(\.requests)
+            return requests.first?.count == 3
+        }
+        XCTAssertEqual(requests.map(\.failed), [0])
+    }
+
+    /// The page is told when a call that was saved gets more lines, and when it is whole; and an
+    /// outcome from before the last line says what became of it since.
+    func testLinesAfterTheStopAreToldOf() async throws {
+        let mac = try mac(), doors = (1...3).map { _ in Door() }
+        transcriber.behave = { await doors[$0.number - 1].pass(); return nil }
+        let url = mac.folder.appendingPathComponent("2026/11/2026-11-25 14.02 Zoom.md")
+        var told: [(state: CallOutcome.State?, lines: [String]?)] = []
+        mac.notetaker.linesCame = { told.append(($0?.state, (try? mac.note(url))?.lines.map(\.text))) }
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        let outcome = await mac.stop()
+        await until("the cuts") { texts(mac).count == 3 }
+        XCTAssertEqual(outcome.state, .live)
+        XCTAssertEqual(mac.notetaker.asItIs(outcome).state, .live)
+        doors[0].open()
+        await until("told once the note has the first line") { told.last?.lines == ["m1 m2"] }
+        doors[1].open()
+        doors[2].open()
+        let last = await ended(mac, outcome)
+        XCTAssertEqual(told.last?.state, .final)
+        XCTAssertEqual(told.last?.lines, Self.said)
+        XCTAssertTrue(told.dropLast().allSatisfy { $0.state == nil })
+        XCTAssertEqual(mac.notetaker.asItIs(outcome), last)
+    }
+
+    /// The page open on a call goes on from its saved note to the lines that come after, each as the
+    /// note is written for it, and to the last; wired as the app wires it (`NotetakerController`).
+    /// With the note renamed under it meanwhile it finds that and goes on.
+    func testThePageFollowsTheLinesAfterTheStop() async throws {
+        for isRenamed in [false, true] {
+            let mac = try mac("renamed \(isRenamed)"), doors = (1...3).map { _ in Door() }, folder = mac.folder, before = transcriber.requests.count
+            transcriber.behave = { await doors[$0.number - before - 1].pass(); return nil }
+            let list = NotetakerPageModel(mac.notetaker, folder: { folder })
+            let page = CallPageModel(list, folder: { folder }, yourName: { "" }, player: CallPlayer(output: .memory(device: { 1 })), disk: CallPageDisk(), patience: 30)
+            func read() { list.read(); page.read() }
+            mac.notetaker.linesCame = { outcome in
+                if let outcome { list.saved(mac.notetaker.asItIs(outcome)) }
+                read()
+            }
+            var lines: [String]? { if case .note(let note, _)? = page.page?.body { note.lines.map(\.said.text) } else { nil } }
+            list.isOpen = true
+            try await mac.start(folder: folder)
+            list.took(mac.session)
+            page.open(try XCTUnwrap(list.callsInHand.first))
+            talk(mac)
+            await until("the cuts") { texts(mac).count == 3 }
+            XCTAssertEqual(page.page?.body, .atWork)
+            let outcome = await mac.stop()
+            list.saved(mac.notetaker.asItIs(outcome))
+            read()
+            await until("the note") { lines == [] }
+            var note = try XCTUnwrap(outcome.note)
+            if isRenamed {
+                let renamed = note.deletingLastPathComponent().appendingPathComponent("Mine.md")
+                try FileManager.default.moveItem(at: note, to: renamed)
+                note = renamed
+            }
+            for (door, said) in zip(doors, [["m1 m2"], ["m1 m2", "c4 c5 c6"], Self.said]) {
+                XCTAssertEqual(page.page?.state, .draft)
+                door.open()
+                await until("\(said.count) line(s), renamed \(isRenamed)") { lines == said && page.page?.notice == nil }
+            }
+            await until("it is whole") { page.page?.state == .final }
+            XCTAssertEqual(lines, Self.said)
+            XCTAssertEqual(page.note, note)
+            page.close()
+        }
+    }
+
+    /// With nothing to transcribe with the call is recorded and saved all the same, and says why it
+    /// has no lines; its note says that it was not transcribed, and not that nobody spoke.
+    func testACallWithNothingToTranscribeWith() async throws {
+        let lack = CallEngine.Lack.batch(.key(.groq))
+        let mac = try Mac(root.appendingPathComponent("without"), hears: { .failure(lack) })
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        XCTAssertEqual(mac.session.linesTrouble, .noEngine(lack))
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)), mac.recorded)
+        let note = try mac.note(outcome.note)
+        XCTAssertEqual(note.sections[.transcript], "![[2026-11-25 14.02 Zoom.m4a]]\n\n\(NoteWords(language: NoteWords.appLanguage).noTranscript)")
+        XCTAssertEqual(note.lines, [])
+        XCTAssertNil(note.note?.participants)
+        let calls = mac.notetaker.ledger.calls(kept: .forever)
+        XCTAssertEqual(calls.map(\.seconds), [11])
+        XCTAssertEqual(calls.map(\.requests), [[]])
+
+        // Where one was there to hear it, a call nobody spoke in does not say so.
+        let silent = try self.mac("silent")
+        try await silent.start(folder: silent.folder)
+        XCTAssertNil(silent.session.linesTrouble)
+        silent.play(5, [], quiet: true)
+        let heard = await ended(silent, await silent.stop())
+        XCTAssertFalse(try String(contentsOf: XCTUnwrap(heard.note), encoding: .utf8).contains(NoteWords(language: NoteWords.appLanguage).noTranscript))
+
+        // Killed in the middle, and found by a launch that has nothing either.
+        let killed = try Mac(root.appendingPathComponent("killed"), hears: { .failure(lack) })
+        try await killed.start(folder: killed.folder)
+        talk(killed)
+        // A killed app writes no more, and this one's session is still there.
+        await killed.session.notesWritten()
+        let found = await (try killed.relaunched(hears: { .failure(lack) })).recover(choices: killed.choices)
+        XCTAssertEqual(found.map(\.state), [.live])
+        XCTAssertTrue(try String(contentsOf: XCTUnwrap(found[0].note), encoding: .utf8).contains(NoteWords(language: NoteWords.appLanguage).noTranscript))
+    }
+
+    /// A launch that finds the call with the engines in `now` to be used, and each a transcriber that
+    /// counts in its place: what became of the call, and what each was asked.
+    private func launch(_ mac: Mac, with now: Set<String>) async throws -> (found: [CallOutcome], said: [String: [String]], notetaker: Notetaker) {
+        let detector = FakeDetector(), keys = Provider.allCases.filter { now.contains($0.rawValue.lowercased()) }
+        let asked = Dictionary(uniqueKeysWithValues: ["groq", "elevenlabs", "openai", "local"].map { ($0, FakeTranscriber()) })
+        let again = try mac.relaunched { party in
+            CallEngine.heir(of: party) {
+                CallEngine(settings($0, keys: Dictionary(uniqueKeysWithValues: keys.map { ($0, "key") })), modelInstalled: { _ in now.contains("local") })
+            }.map { CallHearing(detector: { detector }, party: $0.party, transcriber: asked[$0.party]!, corrected: { $0 }) }
+        }
+        again.lineWaits = Self.waits()
+        var found = await again.recover(choices: mac.choices)
+        for index in found.indices { found[index] = await again.arriving[found[index].id]?.value ?? found[index] }
+        return (found, asked.mapValues(\.said).filter { !$0.value.isEmpty }, again)
+    }
+
+    /// What the user was told as a call began holds at the next launch: its lines go to the engine it
+    /// began with or to a model on this Mac, whatever is picked by then, and those of a call that began
+    /// with none, or whose engine is gone, go nowhere and its note says so.
+    func testWhoHearsACallFoundAtLaunch() async throws {
+        let detector = detector
+        for (began, now, hears) in [("groq", ["groq", "elevenlabs"], "groq"), ("groq", ["elevenlabs", "local"], "local"), ("groq", ["elevenlabs"], nil),
+                                    ("local", ["groq"], nil), ("local", ["groq", "local"], "local"), (nil, ["groq", "elevenlabs", "local"], nil)] as [(String?, Set<String>, String?)] {
+            let place = "\(began ?? "none") \(now.sorted())", mute = FakeTranscriber(), never = Door()
+            mute.behave = { _ in await never.pass(); return nil }
+            let mac = try Mac(root.appendingPathComponent(place), hears: {
+                began.map { .success(CallHearing(detector: { detector }, party: $0, transcriber: mute, corrected: { $0 })) } ?? .failure(.appleRecognizer)
+            })
+            try await mac.start(folder: mac.folder)
+            // Killed before anything was cut, so all of it is still to be heard.
+            mac.play(2, [.microphone], quiet: true)
+            await mac.session.notesWritten()
+            XCTAssertEqual(try journal(mac).start?.engine, began, place)
+
+            let (found, said, _) = try await launch(mac, with: now)
+            XCTAssertEqual(said, hears.map { [$0: ["m1 m2"]] } ?? [:], place)
+            let note = try mac.note(try XCTUnwrap(found.first?.note))
+            XCTAssertEqual(note.lines.map(\.text), hears == nil ? [] : ["m1 m2"], place)
+            XCTAssertEqual(note.sections[.transcript]?.contains(NoteWords(language: NoteWords.appLanguage).noTranscript), hears == nil, place)
+        }
+    }
+
+    /// A launch that finds a call whose engine cannot be used, and only another that its user was
+    /// never told of: nothing of it is sent, and it fares as with nothing at all to transcribe with.
+    /// Its note, found where its user has put it, says so where it has no line, and one they made
+    /// final is left alone. What still has its audio gets its lines once its own engine is back.
+    func testACallThatMayGoNowhere() async throws {
+        enum Found: CaseIterable { case cut, notCut, unread, madeFinal }
+        let notTranscribed = NoteWords(language: NoteWords.appLanguage).noTranscript
+        for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
+            for how in Found.allCases {
+                let name = "\(audio) \(how)", detector = FakeDetector(), transcriber = FakeTranscriber(), never = Door()
+                let mac = try Mac(root.appendingPathComponent(name), audio: audio, hears: {
+                    .success(CallHearing(detector: { detector }, party: "groq", transcriber: transcriber, corrected: { $0 }))
+                })
+                mac.notetaker.lineWaits = Self.waits()
+                if how != .unread { transcriber.behave = { _ in await never.pass(); return nil } }
+                if how == .notCut || how == .unread { detector.door.shut() }
+                try await mac.start(folder: mac.folder)
+                talk(mac)
+                let track = mac.journal.appendingPathComponent("call.pcm"), whole = try Data(contentsOf: track)
+                if how == .cut || how == .madeFinal { try await until("the cuts") { try journal(mac).lines.count == 3 } }
+                if how == .unread { XCTAssertEqual(truncate(track.path, 8_000), 0) }
+                mac.session.stop()
+                if how == .unread { detector.door.open() }
+                var outcome = await mac.notetaker.outcome(of: mac.session)
+                if how == .unread {
+                    outcome = await ended(mac, outcome)
+                    try whole.write(to: track)
+                }
+                XCTAssertEqual(outcome.state, .live, name)
+                XCTAssertEqual(try mac.files(".pcm").count, 2, name)
+
+                let note = try XCTUnwrap(outcome.note), renamed = note.deletingLastPathComponent().appendingPathComponent("Mine.md")
+                try FileManager.default.moveItem(at: note, to: renamed)
+                if how == .madeFinal { try write(renamed) { $0.replacingOccurrences(of: "status: live", with: "status: final") } }
+                let before = try String(contentsOf: renamed, encoding: .utf8)
+
+                let (found, said, notetaker) = try await launch(mac, with: ["elevenlabs"])
+                XCTAssertEqual(said, [:], name)
+                XCTAssertEqual(found.map(\.note), [renamed], name)
+                XCTAssertEqual(found.map(\.state), [how == .madeFinal || audio == .doNotKeep ? .final : .live], name)
+                XCTAssertEqual(try mac.files(".md").count, 1, name)
+                let text = try String(contentsOf: renamed, encoding: .utf8), waits = how == .cut && audio != .doNotKeep
+                let lines = switch how {
+                case .cut: waits ? [] : [failed, failed, failed]
+                case .unread: ["m1 m2", "m8 m9"]
+                case .notCut, .madeFinal: [String]()
+                }
+                XCTAssertEqual(NoteReading(text).lines.map(\.text), lines, name)
+                XCTAssertEqual(text.contains(notTranscribed), lines.isEmpty && how != .madeFinal, name)
+                if how == .madeFinal { XCTAssertEqual(text, before, name) }
+                XCTAssertEqual(try mac.files(".pcm").count, waits ? 2 : 0, name)
+                XCTAssertEqual(notetaker.waits, waits ? [outcome.id: .engine("Groq")] : [:], name)
+
+                let later = try await launch(mac, with: ["groq", "elevenlabs"]).said
+                XCTAssertEqual(later, waits ? ["groq": Self.said] : [:], name)
+                guard waits else { continue }
+                let last = try String(contentsOf: renamed, encoding: .utf8)
+                XCTAssertEqual(NoteReading(last).lines.map(\.text), Self.said, name)
+                XCTAssertFalse(last.contains(notTranscribed), name)
+                XCTAssertEqual(try mac.files(".pcm"), [], name)
+            }
+        }
+    }
+
+    /// Its user ends the wait of such a call: it is `final`, with every line it has not said to be
+    /// missing and nothing left in the journal, though its recording stays; nobody was asked for
+    /// them. A folder that is away keeps it waiting, and the next time it is done.
+    func testAWaitForAnEngineIsEnded() async throws {
+        let detector = detector, never = Door()
+        transcriber.behave = { if $0.number > 1 { await never.pass() }; return nil }
+        let mac = try Mac(root, hears: { [transcriber] in .success(CallHearing(detector: { detector }, party: "groq", transcriber: transcriber, corrected: { $0 })) })
+        mac.notetaker.lineWaits = Self.waits()
+        try await mac.start(folder: mac.folder)
+        talk(mac)
+        await until("the first line") { texts(mac) == ["m1 m2", "waiting", "waiting"] }
+        let outcome = await mac.stop(), notetaker = try await launch(mac, with: ["elevenlabs"]).notetaker
+        XCTAssertEqual(notetaker.waits, [outcome.id: .engine("Groq")])
+        XCTAssertEqual(try mac.files(".pcm").count, 2)
+
+        let away = mac.folder.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: mac.folder, to: away)
+        do {
+            try await notetaker.finish(outcome.id, choices: mac.choices)
+            XCTFail("finished without its folder")
+        } catch { XCTAssertEqual(error as? CallError, .notStopped) }
+        XCTAssertEqual(notetaker.waits.count, 1)
+        XCTAssertEqual(try mac.files(".pcm").count, 2)
+        XCTAssertEqual(try mac.files(".md").count, 1, "no second note to wait on this Mac")
+        try FileManager.default.moveItem(at: away, to: mac.folder)
+        // Its user has thrown the note away, which is no reason to keep the audio for ever.
+        try FileManager.default.removeItem(at: XCTUnwrap(outcome.note))
+
+        try await notetaker.finish(outcome.id, choices: mac.choices)
+        XCTAssertEqual(notetaker.waits, [:])
+        let note = try mac.note(outcome.note)
+        XCTAssertEqual(note.status, .final)
+        XCTAssertEqual(note.lines.map(\.text), ["m1 m2", failed, failed])
+        XCTAssertEqual(try mac.files(".pcm") + mac.files(".jsonl"), [])
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+        let later = try await launch(mac, with: ["groq"])
+        XCTAssertEqual(later.said, [:])
+        XCTAssertEqual(later.found, [])
+    }
+
+    /// Where what is said is sent is said as every call begins, however it was begun, and then no more;
+    /// of a model on this Mac, nothing.
+    func testTheStripSaysWhereACallGoes() async throws {
+        let detector = detector
+        for sent in ["Speech is sent to Groq.", nil] {
+            let mac = try Mac(root.appendingPathComponent(sent ?? "none"), hears: { [transcriber] in
+                .success(CallHearing(detector: { detector }, party: "x", sent: sent, transcriber: transcriber, corrected: { $0 }))
+            })
+            mac.notetaker.lineWaits = Self.waits()
+            for _ in 1...2 {
+                try await mac.start(folder: mac.folder)
+                XCTAssertEqual(mac.session.sent, sent)
+                mac.play(Int(STTTuning.callSentSeconds) - 1, [], quiet: true)
+                XCTAssertEqual(mac.session.sent, sent)
+                mac.play(1, [], quiet: true)
+                XCTAssertNil(mac.session.sent)
+                _ = await ended(mac, await mac.stop())
+            }
+        }
     }
 
     // MARK: After a crash

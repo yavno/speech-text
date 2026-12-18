@@ -187,6 +187,8 @@ public enum SettingsKeys {
     public static let noteFileName = "noteFileName"
     /// `NoteAudio.rawValue`: what becomes of a call's audio.
     public static let callAudio = "callAudio"
+    /// `STTProviderType.rawValue` of the engine that transcribes calls; empty for dictation's.
+    public static let callEngine = "callEngine"
     /// How notes name the user; empty for "Me", in the note's language.
     public static let yourNameInNotes = "yourNameInNotes"
     /// `ConsentReminder.rawValue`: how often the user is asked to tell the others.
@@ -245,7 +247,7 @@ public enum SettingsKeys {
         promptPresets, defaultPresetID, aiModeInRecordWindow,
         appSkin, accentColor, technoPhosphor, glassTransparency, dockIconMode,
         hotkeyLayoutVersion,
-        notesFolder, noteStyle, noteLayout, noteFileName, callAudio, yourNameInNotes, consentReminder,
+        notesFolder, noteStyle, noteLayout, noteFileName, callAudio, callEngine, yourNameInNotes, consentReminder,
     ] + Provider.allCases.flatMap { provider in
         [provider.descriptor.speechModel, provider.descriptor.chatModel].compactMap { $0?.settingsKey }
     }

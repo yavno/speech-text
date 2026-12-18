@@ -212,6 +212,21 @@ public enum STTTuning {
     /// The least time between two writes of a call's note for lines that have come.
     static let callNoteSeconds: TimeInterval = 15
 
+    /// How far behind the recording the oldest line without its text may be before the strip says
+    /// that lines are running late. One usually comes a few seconds after its pause; this lets the
+    /// first two rests after a refusal (`callRefusedSeconds`) pass without a word.
+    static let callLateSeconds: TimeInterval = 20
+
+    /// How much of a call is recorded before the strip stops saying where what is said is sent. A
+    /// first guess: long enough to read it twice.
+    static let callSentSeconds: TimeInterval = 15
+
+    /// How long, of time the Mac is awake, a line that found no network waits for the network's
+    /// return before it is tried without one: a path that was up all along, as behind a hotel's
+    /// sign-in page, never says that it is back. A request that finds no network costs nothing. A
+    /// first guess.
+    static let callOfflineSeconds: TimeInterval = 60
+
     /// Batch upload timeouts. `URLSession.shared` ignores `URLRequest.timeoutInterval`
     /// and enforces its own 60 s default, which a multi-minute FLAC can exceed. 120 s
     /// per request covers a stalled response; 300 s for the whole resource covers a
@@ -332,7 +347,8 @@ func multipartAudioPart(for fileURL: URL) -> (filename: String, mimeType: String
 /// the same snapshot. The realtime→scribe_v2 and Apple→Groq mappings live on
 /// `RecordingConfiguration.batchModel`. The local tier goes through `LocalSTT` so this
 /// file never names WhisperKit (it is compiled into the standalone test bundle).
-public func makeBatchTranscriber(configuration: RecordingConfiguration) -> BatchTranscriber {
+/// `forCall` is a call's line, which lets a dictation go first on the one model this Mac runs.
+public func makeBatchTranscriber(configuration: RecordingConfiguration, forCall: Bool = false) -> BatchTranscriber {
     switch configuration.provider {
     case .elevenlabs:
         ElevenLabsTranscriber(apiKey: configuration.apiKey(for: .elevenLabs), model: configuration.batchModel,
@@ -344,7 +360,8 @@ public func makeBatchTranscriber(configuration: RecordingConfiguration) -> Batch
                                     model: configuration.batchModel,
                                     prompt: configuration.whisperPrompt, keywords: configuration.batchVocabulary)
     case .local:
-        LocalSTT.transcriberFactory(configuration.modelID(for: .local))
+        TakingTurns(transcriber: LocalSTT.transcriberFactory(configuration.modelID(for: .local)), isCall: forCall,
+                    turns: .of(configuration.modelID(for: .local)))
     case .server:
         ServerTranscriber(endpoint: configuration.serverEndpoint, apiKey: configuration.apiKey(for: .server),
                           model: configuration.batchModel, prompt: configuration.whisperPrompt)
