@@ -465,7 +465,7 @@ final class CallSummariesTests: XCTestCase {
     private func text(_ url: URL?) throws -> String { try String(contentsOf: XCTUnwrap(url), encoding: .utf8) }
     private func page(_ url: URL?) throws -> CallPageNote { try XCTUnwrap(CallPageNote(text(url), at: url!, isWaiting: false, yourName: "")) }
     /// What is left of the journals, their folders included.
-    private var journals: [String] { get throws { try Mac.tree(mac.support).keys.filter { $0.hasPrefix("Journals/") && $0 != "Journals/" } } }
+    private var journals: [String] { get throws { try Mac.names(mac.support).filter { $0.hasPrefix("Journals/") && $0 != "Journals/" } } }
 
     /// Nothing is pressed: the note is `live` until the summary is in it, and `final` from then on.
     func testASummaryComesByItself() async throws {
