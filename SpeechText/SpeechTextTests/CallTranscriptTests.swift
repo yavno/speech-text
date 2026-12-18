@@ -479,6 +479,24 @@ final class CallTranscriptionTests: XCTestCase {
         XCTAssertEqual(try mac.note(outcome.note).lines.map(\.time), [0, 2])
     }
 
+    /// A track of which nothing is recorded yet has nothing to be heard: one whose first buffer is
+    /// empty, or comes after a pause and is from inside it, as a call's is that only just began to play.
+    func testAFirstBufferThatIsLeftOut() async throws {
+        let mac = try mac()
+        try await mac.start(folder: mac.folder)
+        for source in [mac.microphone, mac.call] { source.play(CallAudioBuffer(hostTime: 5_000, samples: [])) }
+        mac.clock.advance(1)
+        mac.session.pause()
+        let inside = 5_000 + mac.clock.elapsed + 0.5
+        mac.clock.advance(1)
+        mac.session.resume()
+        mac.call.play(CallAudioBuffer(hostTime: inside, samples: Array(repeating: 7, count: 1_600)))
+        mac.play(2, [.microphone], quiet: true)
+        let outcome = await ended(mac, await mac.stop())
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), ["m3 m4"])
+    }
+
     /// A pause where a window of the detector's ends, with everything before it heard already, is an
     /// end like any other: at every length of a buffer, after as much speech as puts it there.
     func testAPauseOnTheEdgeOfAWindow() async throws {

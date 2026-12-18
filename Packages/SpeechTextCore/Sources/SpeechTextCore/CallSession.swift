@@ -165,7 +165,7 @@ public final class CallSession: @unchecked Sendable {
             try buffer.samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
             journaled[track] = timeline.written[track]
             // A buffer left out for a pause says that everything before the pause has come.
-            if phase == .paused, writes.isEmpty { queue?.pause(track) } else { queue?.wrote(track, upTo: journaled[track]!) }
+            if phase == .paused, writes.isEmpty { queue?.pause(track) } else if let samples = journaled[track] { queue?.wrote(track, upTo: samples) }
         } catch {
             // The recording ends here (`CallTimeline.place`): nothing more goes to either track.
             // The stop waits for this very delivery to return, so it is made from another thread.
