@@ -19,7 +19,8 @@
 #     vocabulary's `terms` / `keyterms` / `keywords` / `vocabulary`, a call's `title`,
 #     `folder`, `speakerNames`, `participants` and `invited`, what its strip and its settings
 #     hold of those (`callName`, `notesFolder`, `folderShown`, `yourName`,
-#     `fileNamePattern`), or any name ending
+#     `fileNamePattern`), the app a call is in and the microphone it is recorded from (`app`,
+#     `program`, `microphone`, `microphones`, `uid`), or any name ending
 #     in `Text` / `Transcript` (`finalText`, `liveText`, `selection.text`, …) — unless it
 #     is only measured: `.count`, `.utf8.count`, `.utf16.count`, `.isEmpty`, `== nil`,
 #     `!= nil`, or `(x as NSString).length`.
@@ -81,7 +82,7 @@ function judge(s,   rest, name, last, chain) {
         # one is a shortcut'"'"'s, HotkeyManager'"'"'s `action.title`: one of four names written in our own
         # code (ShortcutAction), which no one can type into. Named whole, so that any other `title` is still read.
         if (chain == "action.title") continue
-        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited|notesFolder|folderShown|callName|yourName|fileNamePattern)$/ \
+        if (last ~ /^(text|transcript|partial|committed|delta|instruction|selection|record|reply|windowTitle|terms|keyterms|keywords|vocabulary|title|folder|speakerNames|participants|invited|notesFolder|folderShown|callName|yourName|fileNamePattern|app|program|microphone|microphones|uid)$/ \
             || (last ~ /[a-z](Text|Transcript)$/ && last !~ /^(is|has|shows|wants|should)[A-Z]/))
             return "text-shaped value `" chain "`"
     }
