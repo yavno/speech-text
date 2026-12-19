@@ -90,7 +90,7 @@ func localSTTPick(_ kind: LocalSTTPickKind, for capabilities: SystemCapabilities
     let tier = MacTier(capabilities)
     let picks = localSTTPicks(for: tier)
     let list = kind == .recommended ? picks.recommended : picks.bestQuality
-    let allowed = pickable(for: capabilities, languages: languages)
+    let allowed = pickable(languages: languages)
     func firstFit(_ ids: [String], in models: [LocalSTTModel]) -> LocalSTTModel? {
         firstFitting(ids, in: models, id: \.id, floor: \.memoryFloorBytes, bytes: \.downloadBytes, capabilities: capabilities)
     }

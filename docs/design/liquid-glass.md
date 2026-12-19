@@ -1,7 +1,7 @@
 # Liquid Glass in the minimal skin
 
 On macOS 26 and later the minimal skin's surfaces — the overlay strip and its transcript,
-the status notice, the hold tip and the Record Window — are Liquid Glass; on 14 and 15
+the status notice, the hold tip and the Record Window — are Liquid Glass; on 15
 they keep `.ultraThinMaterial`. Settings › Appearance › Transparency (`GlassTransparency`,
 SpeechTextCore) picks how much they let through; `minimalGlass(in:)` (MinimalChrome.swift)
 is the one place that draws either. The techno skin is untouched: its colours are drawn to
@@ -67,4 +67,4 @@ white panel with white text — unless it is set again from `viewDidMoveToWindow
 ## Not measured
 
 The `.clear.tint` stops at the system setting's two ends (`.clear` without a tint was, and
-did not move); macOS 14 and 15, where the material path runs; other Macs and displays.
+did not move); macOS 15, where the material path runs; other Macs and displays.

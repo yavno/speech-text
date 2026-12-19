@@ -12,7 +12,7 @@ import PackageDescription
 /// on the downloaded zip, or the release asset's `sha256:` digest) and rerun the rewrite evaluation.
 let package = Package(
     name: "LlamaBinary",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.0")],
     products: [
         .library(name: "LlamaBinary", targets: ["llama"]),
     ],

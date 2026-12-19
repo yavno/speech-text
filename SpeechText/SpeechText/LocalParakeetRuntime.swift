@@ -142,7 +142,7 @@ struct ParakeetBuild {
         case .bark3:
             // The Neural Engine, as for Phonon-2: Bark's encoder is the same kind of sparse
             // palette, rebuilt on every GPU load (the repo's README). FluidAudio fetches only
-            // `Encoder.mlmodelc`, not the GPU's `Encoder_lut3`, and refuses Bark below macOS 15.
+            // `Encoder.mlmodelc`, not the GPU's `Encoder_lut3`.
             (version, repo, encoderComputeUnits) = (.bark3, .bark3, nil)
         case .bark3Clean:
             (version, repo, encoderComputeUnits) = (.bark3Clean, .bark3Clean, nil)

@@ -265,6 +265,13 @@ unsigned image.
    when it is behind. Users are not blocked by a cask left behind — the app updates
    itself — but a new install from it starts on the older version.
 
+   The cask also states the oldest macOS, in `depends_on macos:` (`:sequoia` is macOS 15),
+   which moves with the first release that raises the app's minimum. `brew bump-cask-pr`
+   raises it itself unless given `--no-audit`: it runs `brew audit --online --fix` on the
+   cask, which rewrites the line to the app's minimum. A pull request written by hand
+   changes it too, or the tap's *Audit* check (`brew audit --online --strict`) fails. Read
+   in the source of Homebrew 7.0.16 on 2026-12-13, not run against such a release.
+
 ## A signed build without a tag
 
 The Release workflow can also be started by hand, which signs and notarizes a build of
@@ -428,6 +435,13 @@ so one is enough, and it means a release depends on nothing from the release bef
 no archive of old disk images, no re-signing. The consequence to know about is that the
 "what's new" text in the update window covers that version alone; the full history stays
 in `CHANGELOG.md`, which the window links to.
+
+The item also names the oldest macOS it installs on, which `generate_appcast` reads from
+the app in the image (`LSMinimumSystemVersion`, written by Xcode from the deployment
+target). Sparkle does not offer the release to a Mac below it, which keeps the version it
+has. Checked on 2026-12-13 with Sparkle 2.10.0: from a local build whose app said 15.0,
+`generate_appcast` wrote `sparkle:minimumSystemVersion` 15.0. `make-appcast.sh` fails when
+the item it wrote names no minimum, or one other than that of the app in the image.
 
 A release taken back — unpublished or deleted — stops being offered: the `latest` URL
 answers with the release before it again. Copies that already updated stay where they

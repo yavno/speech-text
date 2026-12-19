@@ -351,8 +351,7 @@ struct RecordingOverlayView: View {
 /// sparkle sits on the side the pencil writes from — at the eraser end it read as a wand.
 ///
 /// Composed rather than taken from SF Symbols: the one symbol that draws this,
-/// `apple.writing.tools`, needs macOS 15 (the app runs on 14) and is reserved for Apple's
-/// own Writing Tools.
+/// `apple.writing.tools`, is reserved for Apple's own Writing Tools.
 struct EditGlyph: View {
     var size: CGFloat = 13
 
