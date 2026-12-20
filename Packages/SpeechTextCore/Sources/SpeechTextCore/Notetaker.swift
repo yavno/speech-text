@@ -118,6 +118,10 @@ public final class Notetaker {
     @ObservationIgnored var reached: @Sendable (CallKeeping.Step) -> Void = { _ in }
     @ObservationIgnored var beforeClaim: @Sendable () -> Void = {}
     @ObservationIgnored var nameLost: @Sendable () -> Void = {}
+    /// Whether a call gets a summary by itself now, asked when its transcript is whole; and told of one
+    /// that waits for it. Both are `CallSummaries`'.
+    @ObservationIgnored var summarizes: () -> Bool = { false }
+    @ObservationIgnored var awaitsSummary: (CallOutcome) -> Void = { _ in }
     /// Where what a crash left of a move is cleared away, one after the other.
     @ObservationIgnored let clearing = DispatchQueue(label: "SpeechText.Notetaker.clearing", qos: .utility)
 
@@ -208,6 +212,7 @@ public final class Notetaker {
             outcome.trouble = session.trouble
             busy.remove(id)
             if call === session { call = nil }
+            if outcome.awaitsSummary { awaitsSummary(outcome) }
             return outcome
         }
         return session
@@ -280,6 +285,7 @@ public final class Notetaker {
             rmdir(directory.path)
             throw error
         }
+        keeping.markForSummary(id)
         do {
             let session = CallSession(start: start, microphone: microphone, call: call, clock: clock, writer: writer, keeping: keeping, chosenFolder: chosen,
                                       noteSeconds: noteSeconds)
@@ -412,7 +418,7 @@ public final class Notetaker {
     /// of them is in, which is when its audio goes.
     private func settle(_ id: UUID, keeping: CallKeeping, queue: CallTranscriptionQueue?, recovering: Bool) async -> CallOutcome? {
         func settle(_ lines: CallKeeping.Lines) async -> CallOutcome? {
-            await finding(id, keeping).settle(keeping.journal(id), id: id, recovering: recovering, lines: lines)
+            await finding(id, keeping).settle(keeping.journal(id), id: id, recovering: recovering, lines: lines, summarizes: summarizes())
         }
         // Closed by now, so its tracks are as long as the recording, pauses left out.
         if let replay = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)) }), let start = replay.start,
@@ -437,6 +443,7 @@ public final class Notetaker {
             dlog("Notetaker", "the last line is in, the call is \(became.state)")
             settled[id] = became.state
             linesCame(became)
+            if became.awaitsSummary { awaitsSummary(became) }
             return became
         }
         // For the lines that came while the file was made.
@@ -537,6 +544,7 @@ public final class Notetaker {
             // Settled again, its note may be somewhere else than a move left it.
             movedNotes[id] = nil
             if let outcome { found.append(outcome) }
+            if let outcome, outcome.awaitsSummary { awaitsSummary(outcome) }
         }
         // What a crash left of notes that were moved. It may ask a folder that does not answer,
         // and nobody waits for it.
@@ -576,6 +584,39 @@ public final class Notetaker {
             }
         }
         _ = await settle(id, keeping: keeping, queue: nil, recovering: true)
+    }
+
+    // MARK: A call's summary
+
+    /// Whether lines of a call are still to come, its recording being over.
+    func isArriving(_ id: UUID) -> Bool { arriving[id] != nil }
+
+    /// A call's note for its summary, wherever it was moved or renamed to since it was seen at `url`.
+    func note(of id: UUID, at url: URL) async throws -> (url: URL, text: String) {
+        let keeping = keeping(NoteChoices(style: .markdown)), urls = [url, movedNotes[id]].compactMap { $0 }, end = DispatchTime.now() + folderPatience
+        return try await Self.offMain { try keeping.read(id, at: urls, by: end) }
+    }
+
+    /// Writes a summary into a call's note (`CallKeeping.write`), once nobody else is at its files.
+    func write(_ summary: CallSummary, of id: UUID, at url: URL, over before: CallSummary, asked: Bool) async throws -> CallSummary? {
+        // Whatever it is: a move, a recovery, the call's own save.
+        while busy.contains(id) { try await Task.sleep(for: .milliseconds(100)) }
+        let keeping = keeping(NoteChoices(style: .markdown)), urls = [url, movedNotes[id]].compactMap { $0 }, end = DispatchTime.now() + folderPatience
+        let written = try await exclusively(id) { try keeping.write(summary, of: id, at: urls, over: before, asked: asked, by: end) }
+        // Its last line left it `live` for this, and that is told of it wherever it is still in hand.
+        if settled[id] != nil, !FileManager.default.fileExists(atPath: keeping.journal(id).path) { settled[id] = .final }
+        return written
+    }
+
+    /// A summary that failed is made again when its user asks, and by no launch.
+    func gaveUpSummary(of id: UUID, noteIsGone: Bool) async {
+        // As `write`: a mark that stayed would have the next launch send it again.
+        while busy.contains(id) { try? await Task.sleep(for: .milliseconds(100)) }
+        let keeping = keeping(NoteChoices(style: .markdown)), end = DispatchTime.now() + folderPatience
+        _ = try? await exclusively(id) {
+            keeping.forgetSummary(of: id)
+            if noteIsGone { _ = keeping.dropWithoutNote(id, by: end) }
+        }
     }
 
     /// The notes that wait to be moved, but for the call under way.

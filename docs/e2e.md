@@ -212,7 +212,8 @@ and nothing of the room recorded:
    the first-use screen instead.
 5. A click on the call opens its page, where the two files are heard together, in both ears. Until
    lines are written into a note, one typed between the transcript's markers, `[00:00:04] **Me:** Hello.`,
-   is shown there, and so is anything typed between the summary's.
+   is shown there, and so is anything typed between the summary's. *Summarize* then sends those
+   lines to AI Rewrite's model, as a transcript is by itself once there is one.
 
    The transcript is made by the engine Settings › Notetaker names as the call begins, as a real
    call's is: with a cloud engine the speech in both files is uploaded to it and billed. With

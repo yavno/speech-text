@@ -743,6 +743,8 @@ struct SettingsView: View {
             if AppState.current?.notetaker != nil {
                 SettingsDivider()
                 CallsSentRow()
+                SettingsDivider()
+                CallSummariesSentRow()
             }
         }
 

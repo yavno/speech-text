@@ -2136,6 +2136,9 @@
         }
       }
     },
+    "A new summary couldn't be made." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel with the summary, when a person asked for a new one and it failed; the old one stays above it. Why follows as a sentence of its own."
+    },
     "A note made today goes into %@." : {
       "comment" : "Settings › Notetaker: under Layout. %@ is a folder inside the notes folder, such as 2026/12."
     },
@@ -3838,11 +3841,17 @@
     "By year and month" : {
       "comment" : "Settings › Notetaker: choice of Layout: a subfolder for each year, and in it one for each month."
     },
+    "Call summaries" : {
+      "comment" : "Settings › Privacy & Data › What leaves this Mac: the row that says whom a call's transcript is sent to for its summary."
+    },
     "Calls" : {
       "comment" : "Usage › By kind: the row for the calls the Notetaker took notes on, beside Dictated, Rewritten by AI and Edit selection. A noun."
     },
     "Calls are counted from a list of their own, kept as long. It holds how long they were and what was sent, and never a word." : {
       "comment" : "Usage › How this is counted, under On this Mac, after the sentence about how long History keeps dictations, which 'as long' means. 'They' is the calls; 'what was sent' is how much audio went to be transcribed; 'never a word' of what was said."
+    },
+    "Calls aren't summarized automatically. You can change that in Settings › Notetaker." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary would be, with Summarize under it, when the switch in Settings is off."
     },
     "Can be used for %@" : {
       "comment" : "Settings › API Keys: VoiceOver label of a grey role tag. %@ is a Settings page name: Speech to text or AI Rewrite.",
@@ -4169,6 +4178,9 @@
           }
         }
       }
+    },
+    "Choose a Model" : {
+      "comment" : "Notetaker page of the main window, one call: button in the violet panel of the summary, under the reason why there is no AI model to make one with; it opens Settings › Models. Title case in English."
     },
     "Choose…" : {
       "comment" : "Settings › Notetaker: button that opens the panel for choosing the notes folder."
@@ -6153,6 +6165,9 @@
           }
         }
       }
+    },
+    "Edit Prompt…" : {
+      "comment" : "Notetaker page of the main window, one call: button in the violet panel of the summary: opens the prompt that says what a summary is to be. Title case in English."
     },
     "Edit Selection" : {
       "comment" : "Menu bar menu item: rewrites the text selected in the app in front. Title case, as menu items are; the feature is called Edit selection everywhere else.",
@@ -12094,6 +12109,9 @@
         }
       }
     },
+    "Replace this summary?" : {
+      "comment" : "Notetaker page of the main window, one call: title of the question before a new summary is made, asked only when the person ticked a box or changed a word of the one there is."
+    },
     "Replaced the selection" : {
       "comment" : "History page, an open edit: note after 'Rewritten' — the text replaced what was selected.",
       "localizations" : {
@@ -12212,6 +12230,9 @@
           }
         }
       }
+    },
+    "Restore Default" : {
+      "comment" : "Notetaker page of the main window, one call: button in the small editor of the summary prompt: puts the app's own prompt back into the field. Title case in English."
     },
     "Restore built-in…" : {
       "comment" : "Prompts page: button that brings back the built-in prompts; asks first.",
@@ -12555,6 +12576,9 @@
     },
     "Same as dictation (%@)" : {
       "comment" : "Settings › Notetaker › Speech engine: the first choice in the menu, the engine that dictation uses. %@ is its model and vendor, such as Scribe v2 · ElevenLabs."
+    },
+    "Save" : {
+      "comment" : "Notetaker page of the main window, one call: button in the small editor of the summary prompt: keeps what was typed for later calls, and makes no new summary. Title case in English."
     },
     "Save each streamed inline dictation to Traces/ so it can be replayed as a test. The words you dictate are saved there in plain text." : {
       "comment" : "Debug Log window: tooltip on Record traces. Traces/ is a folder name; keep it.",
@@ -14173,6 +14197,9 @@
         }
       }
     },
+    "Starts when the transcript is ready." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary will be, while the last lines of the call are still being transcribed."
+    },
     "Startup" : {
       "comment" : "Settings › General: group heading.",
       "localizations" : {
@@ -14298,8 +14325,26 @@
         }
       }
     },
+    "Summarize" : {
+      "comment" : "Notetaker page of the main window, one call: button in the violet panel of the summary, for a call that has none: makes it. Title case in English."
+    },
+    "Summarize Again" : {
+      "comment" : "Notetaker page of the main window, one call: button in the violet panel under the summary, in the question before that, and in the editor of its prompt: makes a new one in place of it. Title case in English."
+    },
+    "Summarize calls automatically" : {
+      "comment" : "Settings › Notetaker: the switch for a summary and action items made by AI as soon as a call's transcript is ready. Also named on a call's page and in the docs."
+    },
+    "Summarizing: step %lld of %lld" : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary will be, over a bar: a long call is summarized in parts, and then those together. %lld are numbers, counting from 1."
+    },
+    "Summarizing…" : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary will be, while AI makes it."
+    },
     "Summary" : {
-      "comment" : "Notetaker page of the main window, one call: heading over the summary AI made of the call, in a violet panel."
+      "comment" : "Notetaker page of the main window, one call: heading over the summary AI made of the call, in a violet panel. Also Settings › Notetaker: the group with the switch for summaries."
+    },
+    "Summary prompt" : {
+      "comment" : "Notetaker page of the main window, one call: title of the small editor of the prompt that says what a summary is to be, and VoiceOver's name of its text field."
     },
     "Switch" : {
       "comment" : "Setup window, Speech step: confirms switching to another model, stopping the current download.",
@@ -15376,6 +15421,9 @@
         }
       }
     },
+    "The new one takes the place of the summary and the action items, with every box you ticked and every word you changed in them." : {
+      "comment" : "Notetaker page of the main window, one call: under the question before a new summary is made."
+    },
     "The one you picked is not connected — Automatic decides until it is." : {
       "comment" : "Settings › Dictation › Microphone: caption when the picked microphone is missing. Automatic is a menu item's name.",
       "localizations" : {
@@ -15703,6 +15751,9 @@
         }
       }
     },
+    "The summary couldn't be made." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary would be. Why follows as a sentence of its own."
+    },
     "The text changed while AI was working — left as it is" : {
       "comment" : "Record Window (the app's floating dictation window): status line when the text was edited during AI Rewrite.",
       "localizations" : {
@@ -15861,6 +15912,9 @@
           }
         }
       }
+    },
+    "This call has no summary yet." : {
+      "comment" : "Notetaker page of the main window, one call: in the violet panel where the summary would be, with Summarize under it."
     },
     "This call has no transcript: no speech engine could be used for it. You pick the engine for calls in Settings › Notetaker." : {
       "comment" : "Notetaker page of the main window, one call: in place of the transcript when the call had nothing to turn it into text. Its recording is there, and its lines may still come if the engine it began with can be used again. 'Settings › Notetaker' is a page of the app's settings; it uses the same word as the sidebar."
@@ -16270,6 +16324,9 @@
           }
         }
       }
+    },
+    "Try Again" : {
+      "comment" : "Notetaker page of the main window, one call: button in the violet panel of the summary, after one could not be made. Title case in English."
     },
     "Try again" : {
       "comment" : "Button that starts something over.",
@@ -16843,6 +16900,9 @@
           }
         }
       }
+    },
+    "Used for every new call. Left empty, it's the default one." : {
+      "comment" : "Notetaker page of the main window, one call: under the text field of the summary prompt. 'One' is the prompt."
     },
     "Used instead of %@, so they keep playing at full quality." : {
       "comment" : "Settings › Dictation › Microphone: caption for Automatic when it avoids Bluetooth headphones. %@ is the headphones' name.",
