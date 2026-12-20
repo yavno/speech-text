@@ -739,7 +739,8 @@ struct CallKeeping: Sendable {
             guard DispatchTime.now() < end else { return false }
             scan.advance()
         }
-        // What could not be looked into may be the note, unless it was there before the call was.
+        // A file that could not be looked into may be the note, unless it was there before the call was; a
+        // folder that could not be read may always hold it.
         return scan.unread == 0 && scan.unseen < start.started.date && !scan.calls.contains { $0.call == id }
     }
 
