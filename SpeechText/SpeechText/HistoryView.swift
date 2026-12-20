@@ -71,14 +71,18 @@ struct HistoryView: View {
             Button("Clear History", role: .destructive) {
                 expanded = nil
                 history.clear()
+                notetaker?.notetaker.ledger.clear()
             }
         } message: {
-            Text("Every dictation and the audio kept for a retry are deleted. This can't be undone.")
+            notetaker == nil ? Text("Every dictation and the audio kept for a retry are deleted. This can't be undone.")
+                : Text("Every dictation, the audio kept for a retry and what Usage counts of your calls are deleted. Your call notes stay. This can't be undone.")
         }
         // A notice's Show: the window may be opening on History or already showing it.
         .onAppear(perform: takeRequestedNarrowing)
         .onChange(of: navigation?.historyNarrowing) { takeRequestedNarrowing() }
     }
+
+    private var notetaker: NotetakerController? { AppState.current?.notetaker }
 
     /// Narrows to what a notice asked for, with nothing else hiding it — and gives the
     /// request back, so the narrowing is the user's from here on.

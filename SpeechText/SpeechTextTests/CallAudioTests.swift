@@ -362,6 +362,18 @@ final class ScriptedCallTests: XCTestCase {
         XCTAssertEqual(apart, (due[0] - due[1]) * 16_000, accuracy: Double(CallTimeline.tolerance + 4))
     }
 
+    /// A call is a scripted one only while both of its files are there.
+    func testWhenACallIsScripted() throws {
+        XCTAssertFalse(ScriptedCallSource.isSetUp(in: root.appendingPathComponent("nowhere")))
+        XCTAssertFalse(ScriptedCallSource.isSetUp(in: folder))
+        try write("call.aiff", rate: 16_000, [[0, 0]])
+        XCTAssertFalse(ScriptedCallSource.isSetUp(in: folder))
+        try write("microphone 2.wav", rate: 16_000, [[0, 0]])
+        XCTAssertFalse(ScriptedCallSource.isSetUp(in: folder))
+        try write("microphone.wav", rate: 16_000, [[0, 0]])
+        XCTAssertTrue(ScriptedCallSource.isSetUp(in: folder))
+    }
+
     /// With nothing set up there is nothing to record, and nothing is left on the disk; with one
     /// of the two files the call is recorded without the other.
     func testWithNoFilesNothingStarts() async throws {

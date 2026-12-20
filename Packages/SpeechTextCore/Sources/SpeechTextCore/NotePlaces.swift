@@ -199,12 +199,17 @@ extension NoteStyle {
     /// Obsidian when the notes folder, or a folder above it, is a vault — it holds
     /// `.obsidian/` — and Markdown otherwise. Whether a folder exists is asked of the caller.
     public static func defaultStyle(for folder: URL, isDirectory: (URL) -> Bool) -> NoteStyle {
+        vault(of: folder, isDirectory: isDirectory) == nil ? .markdown : .obsidian
+    }
+
+    /// The vault `folder` is or is in: the nearest folder that holds `.obsidian/`, itself included.
+    static func vault(of folder: URL, isDirectory: (URL) -> Bool) -> URL? {
         var components = folder.standardizedFileURL.pathComponents
         while !components.isEmpty {
             let directory = URL(fileURLWithPath: NSString.path(withComponents: components), isDirectory: true)
-            if isDirectory(directory.appendingPathComponent(".obsidian", isDirectory: true)) { return .obsidian }
+            if isDirectory(directory.appendingPathComponent(".obsidian", isDirectory: true)) { return directory }
             components.removeLast()
         }
-        return .markdown
+        return nil
     }
 }

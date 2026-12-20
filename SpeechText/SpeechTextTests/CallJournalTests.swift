@@ -50,6 +50,7 @@ final class CallJournalTests: XCTestCase {
                 if let index = replay.lines.firstIndex(where: { $0.id == line.id }) { replay.lines[index] = line } else {
                     replay.lines.append(line)
                 }
+                replay.cut[line.track] = max(replay.cut[line.track] ?? 0, line.end)
             case .lineRemoved(let id): replay.lines.removeAll { $0.id == id }
             case .speakerNamed(let speaker, let name): replay.speakerNames[speaker] = name
             case .mark(let mark): replay.marks.append(mark)
