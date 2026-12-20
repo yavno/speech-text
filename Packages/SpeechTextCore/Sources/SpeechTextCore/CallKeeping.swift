@@ -203,6 +203,7 @@ struct CallKeeping: Sendable {
                 case .same: break
                 case .different where canKeepAgain(directory):
                     dlog("Notetaker", "the file a stop names is not the one that was kept, keeping it again", level: .error)
+                    try? FileManager.default.removeItem(at: savedMark(in: directory))
                     try CallJournal.reopen(directory)
                     replay.stop = .none
                 case .different: throw Failed(trouble: .wrongFile)
@@ -725,17 +726,21 @@ struct CallKeeping: Sendable {
     /// a note that is surely gone counts, as in `dropWithoutNote`, and here one moved within the notes
     /// folder is not: lines that nobody has yet hang on it. Not before the save (`savedMark`), when the
     /// recording may be in the journal alone, and not where the audio goes with the final note, for the
-    /// same reason. And not where the folder the note was in is gone too, which is how an empty mount
-    /// point or a folder that a cloud has not brought back yet looks.
+    /// same reason. And not where the folder the note was in is gone too, or the whole notes folder has
+    /// nothing in it, which is how an empty mount point or a folder that a cloud has not brought back
+    /// yet looks.
     func isForgotten(_ id: UUID, _ replay: CallJournalReplay, by end: DispatchTime) -> Bool {
         guard let start = replay.start, replay.stop == .none, replay.ended != nil, start.audio != .deleteWhenFinal,
-              isFile(savedMark(in: journal(id))), isDirectory(home(of: start).note.deletingLastPathComponent()), isGone(start, by: end),
+              isFile(savedMark(in: journal(id))), isDirectory(home(of: start).note.deletingLastPathComponent()),
+              (try? FileManager.default.contentsOfDirectory(atPath: home(of: start).root.path))?.isEmpty == false,
+              isGone(start, by: end),
               var scan = CallFolderScan(home(of: start).root) else { return false }
         while !scan.isDone {
             guard DispatchTime.now() < end else { return false }
             scan.advance()
         }
-        return scan.unread == 0 && !scan.calls.contains { $0.call == id }
+        // What could not be looked into may be the note, unless it was there before the call was.
+        return scan.unread == 0 && scan.unseen < start.started.date && !scan.calls.contains { $0.call == id }
     }
 
     /// In the journal of a call whose lines are still to come once its recording and its note are in the
@@ -821,11 +826,12 @@ struct CallKeeping: Sendable {
             // With this call's note there, the audio finds its own name beside it (`put`).
             return base == nil && isTaken(url) && !(audio.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: url.path) } ?? false)
         } }
-        var home = Home(root: folder, places: free(), waits: false), written = "", lost: Set<String> = [], turns = 0
+        var home = Home(root: folder, places: free(), waits: false), written = "", lost: Set<String> = [], turns = 0, copied: Put?
         try reachable(home)
         while true {
             let put = try audio.map { try self.put($0, in: home, of: id, named: base.flatMap { NoteReading($0).audioFile }) }
             if let put { home = put.home }
+            copied = put
             reached(.audioMoved)
             do {
                 // Copying the recording takes its time, and the note there is open to its user meanwhile.
@@ -861,7 +867,7 @@ struct CallKeeping: Sendable {
         guard try self.text(source) == text else {
             if base == nil, try self.text(home.note) == written {
                 try FileManager.default.removeItem(at: home.note)
-                if let audio, let copy = home.audio, FileManager.default.contentsEqual(atPath: copy.path, andPath: audio.path) { try? FileManager.default.removeItem(at: copy) }
+                if let copied, let audio { takeBack(copied, like: audio) }
             }
             throw CocoaError(.fileWriteUnknown)
         }

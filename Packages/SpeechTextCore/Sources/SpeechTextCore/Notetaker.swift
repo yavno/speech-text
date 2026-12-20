@@ -411,10 +411,15 @@ public final class Notetaker {
         return true
     }
 
-    /// Ends such a call: its journal goes, with the audio of the lines nobody has made.
-    private func forget(_ id: UUID, _ keeping: CallKeeping) async {
-        do { try await Self.offMain { try keeping.forget(id) } } catch {
+    /// Ends such a call: its journal goes, with the audio of the lines nobody has made. Returns what
+    /// became of the call; a journal that could not be deleted is the next launch's.
+    private func forget(_ id: UUID, _ keeping: CallKeeping) async -> CallOutcome {
+        do {
+            try await Self.offMain { try keeping.forget(id) }
+            return CallOutcome(id: id, state: .final)
+        } catch {
             dlog("Notetaker", "the journal of a call whose note was deleted stays for the next launch: \(logged(error))", level: .error)
+            return CallOutcome(id: id, state: .leftAlone)
         }
     }
 
@@ -466,8 +471,7 @@ public final class Notetaker {
             }
             var isOver = await queue.isGivenUp
             if !isOver { isOver = await isForgotten(id, keeping) }
-            if isOver { await forget(id, keeping) }
-            let last = isOver ? CallOutcome(id: id, state: .final) : isWhole ? await settle(.allIn) : nil
+            let last = isOver ? await forget(id, keeping) : isWhole ? await settle(.allIn) : nil
             let became = last ?? outcome ?? CallOutcome(id: id, state: .leftAlone)
             dlog("Notetaker", "the last line is in, the call is \(became.state)")
             settled[id] = became.state
@@ -566,7 +570,7 @@ public final class Notetaker {
             guard arriving[id] == nil, busy.insert(id).inserted else { continue }
             (settled[id], waits[id]) = (nil, nil)
             if await isForgotten(id, keeping) {
-                await forget(id, keeping)
+                _ = await forget(id, keeping)
                 busy.remove(id)
                 continue
             }
@@ -647,11 +651,13 @@ public final class Notetaker {
     func gaveUpSummary(of id: UUID, noteIsGone: Bool) async {
         // As `write`: a mark that stayed would have the next launch send it again.
         while busy.contains(id) { try? await Task.sleep(for: .milliseconds(100)) }
-        let keeping = keeping(NoteChoices(style: .markdown)), end = DispatchTime.now() + folderPatience
-        _ = try? await exclusively(id) {
-            keeping.forgetSummary(of: id)
-            if noteIsGone { _ = keeping.dropWithoutNote(id, by: end) }
-        }
+        let keeping = keeping(NoteChoices(style: .markdown))
+        _ = try? await exclusively(id) { keeping.forgetSummary(of: id) }
+        guard noteIsGone else { return }
+        // Looked for twice, as by `isForgotten`: it was gone a moment ago, and may have been for that moment.
+        try? await Task.sleep(for: .seconds(lineWaits.gone))
+        let end = DispatchTime.now() + folderPatience
+        _ = try? await exclusively(id) { _ = keeping.dropWithoutNote(id, by: end) }
     }
 
     /// The notes that wait to be moved, but for the call under way.

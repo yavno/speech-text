@@ -90,7 +90,7 @@ final class CallEngineTests: XCTestCase {
 
     /// A key stored for another server is never sent to the one the call began with, which goes on with
     /// its own; a new key for the same server is used.
-    func testAnotherServersKeyStaysWithIt() throws {
+    func testAnotherServersKeyStaysWithIt() async throws {
         var one = settings(.server, keys: [.server: "first"], models: [.server: "whisper"])
         one.serverEndpoint = ServerEndpoint(address: "http://one:8080/v1")
         let stored = OSAllocatedUnfairLock(initialState: (address: "http://one:8080/v1", key: "first"))
@@ -104,6 +104,13 @@ final class CallEngineTests: XCTestCase {
             XCTAssertEqual(try current().apiKey, sent, address)
             XCTAssertEqual(try current().endpoint, one.serverEndpoint, address)
         }
+
+        // For a request both are read where Settings stores them, so never one of them in between.
+        let read = OSAllocatedUnfairLock(initialState: [Bool]())
+        let watched = try engine(one).hearing(detector: { nil }, key: { _ in read.withLock { $0.append(Thread.isMainThread) }; return "first" },
+                                              server: { read.withLock { $0.append(Thread.isMainThread) }; return ServerEndpoint(address: "http://one:8080/v1") }).get()
+        await Task.detached { _ = try? await watched.transcriber.transcribe(audioFileURL: URL(fileURLWithPath: "/none"), language: nil) }.value
+        XCTAssertEqual(read.withLock { $0 }, [true, true])
     }
 
     /// Who may transcribe a call found at launch, by whom it began with and who can now. Whoever is
@@ -357,6 +364,14 @@ final class CallLedgerTests: XCTestCase {
             XCTAssertEqual(ledger.calls(kept: retention, now: now).count, left, "\(retention)")
             XCTAssertEqual(try files(), left, "\(retention): what is not kept is not left behind")
         }
+        // A request that was on its way as they were cleared brings nothing back; a later one counts.
+        let emptied = ledger(), sent = Date(timeIntervalSinceNow: -1)
+        emptied.clear()
+        for date in [sent, Date()] {
+            emptied.add(groq.event(.upload, audioSeconds: 5, billing: nil, succeeded: true, latency: 1, date: date), to: UUID())
+        }
+        XCTAssertEqual(try files(), 1)
+
         // A line that comes for a call that has gone brings it back, until it is read again.
         let late = ledger()
         _ = late.calls(kept: .session, now: now)

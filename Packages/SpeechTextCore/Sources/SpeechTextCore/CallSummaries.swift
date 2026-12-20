@@ -81,7 +81,7 @@ public final class CallSummaries {
         marks = (try? Data(contentsOf: marksFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         notetaker.summarizes = { settings().isAutomatic && (try? model().get()) != nil }
         notetaker.awaitsSummary = { [weak self] outcome in
-            if let note = outcome.note { self?.make(of: outcome.id, at: note, asked: false) }
+            if let note = outcome.note { self?.make(of: outcome.id, at: note, asked: false, seen: CallSummary(summary: "", actionItems: "")) }
         }
     }
 
@@ -124,7 +124,8 @@ public final class CallSummaries {
     /// waits behind another's summary.
     public func make(of note: CallPageNote) { make(of: note.call.call, at: note.call.note, asked: true, seen: note.written) }
 
-    private func make(of call: UUID, at note: URL, asked: Bool, seen: CallSummary? = nil) {
+    /// `seen` is what is there to be replaced: nothing, for one that nobody asked for.
+    private func make(of call: UUID, at note: URL, asked: Bool, seen: CallSummary) {
         if case .running = work[call] { return }
         work[call] = .running(nil)
         let before = last
@@ -143,11 +144,11 @@ public final class CallSummaries {
         }
     }
 
-    private func write(_ call: UUID, at url: URL, asked: Bool, seen: CallSummary?) async throws {
+    private func write(_ call: UUID, at url: URL, asked: Bool, seen: CallSummary) async throws {
         let model = try model().get(), prompt = settings().prompt, began = DispatchTime.now()
         let (url, text) = try await notetaker.note(of: call, at: url)
         let (material, before) = try await Self.material(text, at: url, yourName: yourName())
-        guard seen == nil || seen == before else { throw CallSummaryFailure.changed }
+        guard seen == before else { throw CallSummaryFailure.changed }
         let takesOneAtATime = [.local, .server].contains(model.provider)
         let summarizer = CallSummarizer(model: model, waits: waits, turn: { [weak self, turn] in
             if takesOneAtATime { await turn() }

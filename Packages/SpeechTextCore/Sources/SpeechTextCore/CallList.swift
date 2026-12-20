@@ -332,6 +332,10 @@ struct CallFolderScan: Sendable {
     private(set) var calls: [ListedCall] = []
     private(set) var unread = 0
     private(set) var notDownloaded = 0
+    /// When the newest of what could not be looked into came to be there, for who has to know that a note
+    /// is nowhere: a file kept by a cloud or that cannot be read by when it was made, which a rename
+    /// leaves as it is, and a folder by when something was last put in it.
+    private(set) var unseen = Date.distantPast
 
     /// Names not looked at yet, with how many folders are above each.
     private var names: [(path: String, depth: Int)] = []
@@ -360,9 +364,13 @@ struct CallFolderScan: Sendable {
                 files.sort { $0.changed < $1.changed }
                 unread = max(0, files.count - limit)
                 files.removeFirst(unread)
-            } else if let file = files.popLast(), let head = Self.head(of: file.path),
-                      let call = ListedCall(head: head, of: URL(fileURLWithPath: file.path, isDirectory: false), isWaiting: false) {
-                calls.append(call)
+            } else if let file = files.popLast() {
+                if let call = Self.head(of: file.path).flatMap({ ListedCall(head: $0, of: URL(fileURLWithPath: file.path, isDirectory: false), isWaiting: false) }) {
+                    calls.append(call)
+                } else if access(file.path, R_OK) != 0 {
+                    var info = stat()
+                    if lstat(file.path, &info) == 0 { miss(info.st_birthtimespec) }
+                }
             }
         } while !isDone && DispatchTime.now() < end
     }
@@ -379,11 +387,18 @@ struct CallFolderScan: Sendable {
         guard isNote || (kind == S_IFDIR && depth < Self.depth) else { return }
         if info.st_flags & UInt32(SF_DATALESS) != 0 {
             notDownloaded += 1
+            miss(isNote ? info.st_birthtimespec : info.st_mtimespec)
         } else if isNote {
             files.append((path, TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9))
+        } else if let inside = Self.names(in: path, depth: depth + 1) {
+            names += inside
         } else {
-            names += Self.names(in: path, depth: depth + 1) ?? []
+            miss(info.st_mtimespec)
         }
+    }
+
+    private mutating func miss(_ time: timespec) {
+        unseen = max(unseen, Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1e9))
     }
 
     private static func names(in folder: String, depth: Int) -> [(path: String, depth: Int)]? {

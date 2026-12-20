@@ -206,9 +206,7 @@ struct CallUpload: BatchTranscriber {
     func current() throws -> any BatchTranscriber {
         var settings = settings
         let vendor = settings.batchDescriptor.vendor
-        // The key first: a new address is stored before its key, so a new key is never read beside the old one.
-        let stored = key(vendor)
-        if vendor != .server || server() == settings.serverEndpoint { settings.apiKeys[vendor] = stored }
+        if vendor != .server || server() == settings.serverEndpoint { settings.apiKeys[vendor] = key(vendor) }
         if let lack = settings.batchLacks(modelInstalled: { _ in true }) { throw CallEngine.Lack.batch(lack) }
         return makeBatchTranscriber(configuration: settings, forCall: true)
     }
@@ -218,7 +216,10 @@ struct CallUpload: BatchTranscriber {
     }
 
     func transcribeMetered(audioFileURL: URL, language: String?) async throws -> Transcription {
-        try await current().transcribeMetered(audioFileURL: audioFileURL, language: language)
+        // On the main actor, where Settings and setup store a server's address and its key in one go: read
+        // anywhere else, the two could be of two servers.
+        let transcriber = try await MainActor.run { try current() }
+        return try await transcriber.transcribeMetered(audioFileURL: audioFileURL, language: language)
     }
 }
 

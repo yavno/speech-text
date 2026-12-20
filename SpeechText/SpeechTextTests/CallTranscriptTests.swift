@@ -1010,19 +1010,26 @@ final class CallTranscriptionTests: XCTestCase {
     }
 
     /// A note that is missing before the call was saved ends nothing: until the recording is in the notes
-    /// folder the journal has the only one. Nor does one missing with its whole folder.
+    /// folder the journal has the only one. Nor does one missing with its whole folder, or with all there
+    /// was in the notes folder, where that is the note's own.
     func testANoteMissingBeforeTheSaveEndsNothing() async throws {
         for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
-            for isSaved in [false, true] {
+            for (isSaved, isEmptied) in [(false, false), (true, false), (true, true)] {
                 // The app that is gone is still here in a test: it is not to write the note beside the next one.
-                let name = "\(audio) \(isSaved)", mac = try mac(name, audio: audio, waits: Self.waits(note: 3_600)), never = Door(), other = FakeTranscriber()
+                let name = "\(audio) \(isSaved) \(isEmptied)", mac = try mac(name, audio: audio, waits: Self.waits(note: 3_600)), never = Door(), other = FakeTranscriber()
                 transcriber.behave = { _ in await never.pass(); return nil }
+                if isEmptied { mac.choices.layout = .oneFolder }
                 try await mac.start(folder: mac.folder)
                 talk(mac)
                 try await until("the cuts") { try journal(mac).lines.count == 3 }
                 let outcome = await mac.stop(), note = try XCTUnwrap(outcome.note), mark = mac.journal.appendingPathComponent("saved")
                 XCTAssertTrue(FileManager.default.fileExists(atPath: mark.path), name)
-                if isSaved { try FileManager.default.removeItem(at: note.deletingLastPathComponent()) } else {
+                let folder = note.deletingLastPathComponent()
+                if isSaved {
+                    XCTAssertEqual(folder.path == mac.folder.path, isEmptied, name)
+                    try FileManager.default.removeItem(at: folder)
+                    if isEmptied { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+                } else {
                     // As a crash leaves it once the file is made and before it is in the folder.
                     try FileManager.default.removeItem(at: mark)
                     try FileManager.default.removeItem(at: note)
@@ -1040,9 +1047,10 @@ final class CallTranscriptionTests: XCTestCase {
     }
 
     /// The same for a call that waits for a network, when that is back and at the next launch. With the
-    /// notes folder away nothing is known of the note, and the call gets its lines.
+    /// notes folder away, or one in it that cannot be read, nothing is known of the note, and the call
+    /// gets its lines.
     func testANoteDeletedWhileTheNetworkIsGone() async throws {
-        enum How: CaseIterable { case deleted, deletedBeforeALaunch, away }
+        enum How: CaseIterable { case deleted, deletedBeforeALaunch, away, outOfSight }
         for how in How.allCases {
             let name = "\(how)", mac = try mac(name), network = Network(), other = FakeTranscriber()
             mac.notetaker.lineWaits.network = { await network.returned() }
@@ -1053,8 +1061,15 @@ final class CallTranscriptionTests: XCTestCase {
             let outcome = await mac.stop()
             await until("it waits") { mac.notetaker.waits == [outcome.id: .network] }
             let before = transcriber.requests.count
+            let locked = mac.folder.appendingPathComponent("Locked"), goesOn = how == .away || how == .outOfSight
+            defer { _ = chmod(locked.path, 0o755) }
             if how == .away { try FileManager.default.moveItem(at: mac.folder, to: mac.folder.appendingPathExtension("away")) }
-            else { try FileManager.default.removeItem(at: XCTUnwrap(outcome.note)) }
+            else if how == .outOfSight {
+                // Moved into a folder that cannot be listed.
+                try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: XCTUnwrap(outcome.note), to: locked.appendingPathComponent("Mine.md"))
+                XCTAssertEqual(chmod(locked.path, 0o000), 0)
+            } else { try FileManager.default.removeItem(at: XCTUnwrap(outcome.note)) }
             if how == .deletedBeforeALaunch {
                 let next = try mac.relaunched(hears: hears(other))
                 next.lineWaits = Self.waits()
@@ -1065,10 +1080,10 @@ final class CallTranscriptionTests: XCTestCase {
             } else {
                 network.comes()
                 _ = await ended(mac, outcome)
-                XCTAssertEqual(transcriber.requests.count, before + (how == .away ? 3 : 0), name)
+                XCTAssertEqual(transcriber.requests.count, before + (goesOn ? 3 : 0), name)
                 XCTAssertEqual(mac.notetaker.waits, [:], name)
             }
-            guard how != .away else { continue }
+            guard !goesOn else { continue }
             XCTAssertEqual(try mac.files(".md") + mac.files(".pcm") + mac.files(".jsonl"), [], name)
             XCTAssertEqual(try mac.files(".m4a").count, 1, name)
         }

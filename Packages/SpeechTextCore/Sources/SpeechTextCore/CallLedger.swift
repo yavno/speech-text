@@ -78,13 +78,19 @@ public final class CallLedger: Sendable {
     private let folder: URL
     private let sessionStart: Date
     private let lock = NSLock()
+    /// When the user last cleared it, under `lock`.
+    private nonisolated(unsafe) var cleared = Date.distantPast
 
     /// `sessionStart` is when this run of the app began, which *Don't keep* keeps from.
     init(_ folder: URL, sessionStart: Date = Date()) { (self.folder, self.sessionStart) = (folder, sessionStart) }
 
     /// A request was made for a call. `began` is the call's, for one whose file is gone by then: its line
     /// may have waited past the time History keeps, and is not to count as a call of today.
-    func add(_ event: UsageEvent, to id: UUID, began: Date? = nil) { change(id, began: began ?? event.date) { $0.add(event) } }
+    /// One that was on its way when the user cleared them is not counted: it would bring its call back.
+    func add(_ event: UsageEvent, to id: UUID, began: Date? = nil) {
+        guard lock.withLock({ event.date >= cleared }) else { return }
+        change(id, began: began ?? event.date) { $0.add(event) }
+    }
 
     /// A call's recording has ended.
     func recorded(_ id: UUID, began: Date, seconds: Double) { change(id, began: began) { ($0.date, $0.seconds) = (began, seconds) } }
@@ -116,7 +122,10 @@ public final class CallLedger: Sendable {
 
     /// *Clear History*: every call goes, the files that cannot be read too.
     public func clear() {
-        lock.withLock { for url in files { try? FileManager.default.removeItem(at: url) } }
+        lock.withLock {
+            cleared = Date()
+            for url in files { try? FileManager.default.removeItem(at: url) }
+        }
     }
 
     private static func read(_ url: URL) -> CallUse? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(CallUse.self, from: $0) } }

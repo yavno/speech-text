@@ -750,6 +750,22 @@ final class CallSummariesTests: XCTestCase {
         XCTAssertFalse(try String(contentsOf: mac.support.appendingPathComponent("summaries.json"), encoding: .utf8).contains("words"))
     }
 
+    /// One that nobody asked for is made for a note with none: what its user writes into it while the call
+    /// waits behind another's is not replaced.
+    func testASummaryWrittenByHandWhileTheTurnCame() async throws {
+        let gate = Gate()
+        chat.answers { _, _ in await gate.pass(); return "We ship." }
+        _ = try await call()
+        let second = try await call()
+        try await until("the first is asked for") { gate.count == 1 }
+        let mine = try NoteEdit.replacing(.summary, with: "By hand.", in: text(second.note), call: second.id, words: NoteWords(language: "en"), choices: mac.choices)
+        try mine.write(to: second.note!, atomically: true, encoding: .utf8)
+        gate.open()
+        try await until("it is left") { summaries.work[second.id] == .failed(CallSummaryFailure.words(for: CallSummaryFailure.changed)) }
+        XCTAssertEqual(try text(second.note), mine)
+        XCTAssertEqual(chat.requests.count, 1)
+    }
+
     /// A person agrees to replace what they saw. What somebody writes into the summary while theirs waits
     /// behind another call's is not that, and stays.
     func testASummaryChangedWhileItsTurnCame() async throws {

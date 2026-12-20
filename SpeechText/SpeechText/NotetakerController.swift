@@ -243,8 +243,9 @@ final class NotetakerController {
             banners.show(first, for: outcome.id)
             refresh()
         }
-        outcome = await notetaker.placed(outcome, of: call, folder: folderStatus?.isThere == true ? settings.folder : nil,
-                                         choices: await Self.choices(settings))
+        // What was seen is of the folder chosen now, which may be another by then.
+        let isThere = folderStatus?.isThere == true && settings.folder == Self.settings.folder
+        outcome = await notetaker.placed(outcome, of: call, folder: isThere ? settings.folder : nil, choices: await Self.choices(settings))
         await look()
         // Nothing is waited for from here, so no move can come between.
         outcome = notetaker.asItIs(outcome)
@@ -554,8 +555,8 @@ final class NotetakerController {
         isMoving = true
         await look()
         // A folder that does not answer would hold every move after this one, and one that is
-        // away has refused nothing.
-        let moved = folderStatus?.isThere == true
+        // away has refused nothing. Nor is one moved into that is no longer the chosen one.
+        let moved = folderStatus?.isThere == true && folder == Self.settings.folder
             ? await notetaker.moveWaitingNotes(to: folder, choices: await Self.choices(settings))
             : Notetaker.Moved()
         await look()
