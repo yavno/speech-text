@@ -1065,9 +1065,11 @@ final class CallTranscriptionTests: XCTestCase {
             defer { _ = chmod(locked.path, 0o755) }
             if how == .away { try FileManager.default.moveItem(at: mac.folder, to: mac.folder.appendingPathExtension("away")) }
             else if how == .outOfSight {
-                // Moved into a folder that cannot be listed.
-                try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
-                try FileManager.default.moveItem(at: XCTUnwrap(outcome.note), to: locked.appendingPathComponent("Mine.md"))
+                // Moved deep into a folder that cannot be listed, which was there before the call was.
+                let inside = locked.appendingPathComponent("Inside")
+                try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: XCTUnwrap(outcome.note), to: inside.appendingPathComponent("Mine.md"))
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: locked.path)
                 XCTAssertEqual(chmod(locked.path, 0o000), 0)
             } else { try FileManager.default.removeItem(at: XCTUnwrap(outcome.note)) }
             if how == .deletedBeforeALaunch {

@@ -88,8 +88,7 @@ public final class CallLedger: Sendable {
     /// may have waited past the time History keeps, and is not to count as a call of today.
     /// One that was on its way when the user cleared them is not counted: it would bring its call back.
     func add(_ event: UsageEvent, to id: UUID, began: Date? = nil) {
-        guard lock.withLock({ event.date >= cleared }) else { return }
-        change(id, began: began ?? event.date) { $0.add(event) }
+        change(id, began: began ?? event.date, asked: event.date) { $0.add(event) }
     }
 
     /// A call's recording has ended.
@@ -130,9 +129,10 @@ public final class CallLedger: Sendable {
 
     private static func read(_ url: URL) -> CallUse? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(CallUse.self, from: $0) } }
 
-    private func change(_ id: UUID, began: Date, _ change: (inout CallUse) -> Void) {
+    private func change(_ id: UUID, began: Date, asked: Date = .distantFuture, _ change: (inout CallUse) -> Void) {
         lock.lock()
         defer { lock.unlock() }
+        guard asked >= cleared else { return }
         let url = folder.appendingPathComponent("\(id.uuidString.lowercased()).json", isDirectory: false)
         let before = Self.read(url)
         var after = before ?? CallUse(id: id, date: began)

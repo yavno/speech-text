@@ -334,7 +334,8 @@ struct CallFolderScan: Sendable {
     private(set) var notDownloaded = 0
     /// When the newest of what could not be looked into came to be there, for who has to know that a note
     /// is nowhere: a file kept by a cloud or that cannot be read by when it was made, which a rename
-    /// leaves as it is, and a folder by when something was last put in it.
+    /// leaves as it is, and a folder kept by a cloud by when something was last put in it. A folder that
+    /// cannot be read may have had it put deeper, which it does not say, so it is always the newest.
     private(set) var unseen = Date.distantPast
 
     /// Names not looked at yet, with how many folders are above each.
@@ -393,7 +394,7 @@ struct CallFolderScan: Sendable {
         } else if let inside = Self.names(in: path, depth: depth + 1) {
             names += inside
         } else {
-            miss(info.st_mtimespec)
+            unseen = .distantFuture
         }
     }
 
