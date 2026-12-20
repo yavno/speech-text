@@ -824,6 +824,20 @@ final class CallSummariesTests: XCTestCase {
         XCTAssertEqual(chat.requests.count, 2)
     }
 
+    /// A long call goes in pieces, and once its note is deleted the next is not sent.
+    func testANoteDeletedBetweenTwoPieces() async throws {
+        let gate = Gate()
+        chat.answers { _, _ in await gate.pass(); return "We ship." }
+        let long = String(repeating: "We ship on Friday. ", count: 700)
+        let outcome = try await call([long, long, long])
+        let note = try XCTUnwrap(outcome.note)
+        try await until("the first piece is asked for") { gate.count == 1 }
+        try FileManager.default.removeItem(at: note)
+        gate.open()
+        try await until("it is over") { if case .failed = summaries.work[outcome.id] { try journals.isEmpty } else { false } }
+        XCTAssertEqual(chat.requests.count, 1)
+    }
+
     /// With lines still to come when the call is saved, the summary waits for the last of them.
     func testItWaitsForTheLastLine() async throws {
         let gate = Gate()

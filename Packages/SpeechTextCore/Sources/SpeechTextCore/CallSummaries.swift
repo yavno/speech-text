@@ -149,6 +149,8 @@ public final class CallSummaries {
             if takesOneAtATime { await turn() }
             // Asked before every request: it may be switched off while this call waits behind another.
             guard await self?.isWanted(asked: asked) == true else { throw CancellationError() }
+            // And its note may be deleted between two pieces of a long call: then no more of it is sent.
+            _ = try await self?.notetaker.note(of: call, at: url)
         }, progress: { [weak self] progress in
             await self?.show(progress, of: call)
         })

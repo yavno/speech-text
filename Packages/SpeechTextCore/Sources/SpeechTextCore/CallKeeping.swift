@@ -122,7 +122,8 @@ struct CallKeeping: Sendable {
     /// What its user has renamed the call's note to: a note is addressed by its id, not by its
     /// path. Looked for where the journal's path has no note of this call, among the notes beside
     /// it and no further, until `end`. Nil when it is where it was, when it waits, and when it is
-    /// not found: one moved elsewhere or deleted is written again under its first name.
+    /// not found: one moved elsewhere is written again under its first name, and so is one that was
+    /// deleted, where that has not ended the call (`isForgotten`).
     ///
     /// The file that changed last is looked into first, since a rename is a change of the file: so a
     /// folder of thousands is not read through, and of two copies it is the one in use.
@@ -229,6 +230,7 @@ struct CallKeeping: Sendable {
                 let audio = try await keep(directory, &replay, stops: !waits, writes: !isClosed)
                 if waits {
                     let home = home(of: start)
+                    if !home.waits, isFile(home.note) { FileManager.default.createFile(atPath: savedMark(in: directory).path, contents: nil) }
                     return CallOutcome(id: id, state: .live, note: isFile(home.note) ? home.note : nil, audio: audio, waits: home.waits)
                 }
             }
@@ -703,15 +705,48 @@ struct CallKeeping: Sendable {
     func dropWithoutNote(_ id: UUID, by end: DispatchTime) -> Bool {
         let directory = journal(id)
         guard let replay = try? CallJournal.replay(directory: directory), let start = replay.start, replay.stop != .none,
-              start.audio != .deleteWhenFinal else { return false }
+              start.audio != .deleteWhenFinal, isGone(start, by: end) else { return false }
+        dlog("Notetaker", "a saved call's note is gone, and its journal goes too", level: .notice)
+        return (try? remove(directory)) != nil
+    }
+
+    /// Whether a call's note is surely neither where it was nor beside that under another name.
+    private func isGone(_ start: CallJournalStart, by end: DispatchTime) -> Bool {
         let home = home(of: start), folder = home.note.deletingLastPathComponent()
         var info = stat()
         // What cannot be seen is not gone: the folder has to list what it holds, or not be there at all.
-        guard !home.waits, isInReach(start), lstat(home.note.path, &info) != 0, [ENOENT, ENOTDIR].contains(errno),
-              !exists(folder) || (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil,
-              note(of: id, in: folder, by: end) == nil, DispatchTime.now() < end else { return false }
-        dlog("Notetaker", "a saved call's note is gone, and its journal goes too", level: .notice)
-        return (try? remove(directory)) != nil
+        return !home.waits && isInReach(start) && lstat(home.note.path, &info) != 0 && [ENOENT, ENOTDIR].contains(errno)
+            && (!exists(folder) || (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil)
+            && note(of: start.id, in: folder, by: end) == nil && DispatchTime.now() < end
+    }
+
+    /// Whether the user has deleted the note of a call that was saved while lines of it were still to
+    /// come: then they are done with the call, and what is left of it is not to be sent to anyone. Only
+    /// a note that is surely gone counts, as in `dropWithoutNote`, and here one moved within the notes
+    /// folder is not: lines that nobody has yet hang on it. Not before the save (`savedMark`), when the
+    /// recording may be in the journal alone, and not where the audio goes with the final note, for the
+    /// same reason. And not where the folder the note was in is gone too, which is how an empty mount
+    /// point or a folder that a cloud has not brought back yet looks.
+    func isForgotten(_ id: UUID, _ replay: CallJournalReplay, by end: DispatchTime) -> Bool {
+        guard let start = replay.start, replay.stop == .none, replay.ended != nil, start.audio != .deleteWhenFinal,
+              isFile(savedMark(in: journal(id))), isDirectory(home(of: start).note.deletingLastPathComponent()), isGone(start, by: end),
+              var scan = CallFolderScan(home(of: start).root) else { return false }
+        while !scan.isDone {
+            guard DispatchTime.now() < end else { return false }
+            scan.advance()
+        }
+        return scan.unread == 0 && !scan.calls.contains { $0.call == id }
+    }
+
+    /// In the journal of a call whose lines are still to come once its recording and its note are in the
+    /// notes folder: an empty file. Without it a note that is not there may never have been.
+    private func savedMark(in directory: URL) -> URL { directory.appendingPathComponent("saved", isDirectory: false) }
+
+    /// Deletes the journal of such a call. Its recording stays in the notes folder, where the user can
+    /// see it: that is theirs to delete, as the note was.
+    func forget(_ id: UUID) throws {
+        dlog("Notetaker", "the note of a call was deleted with lines still to come, they are given up", level: .notice)
+        try remove(journal(id))
     }
 
     // MARK: A waiting note, moved

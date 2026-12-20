@@ -40,6 +40,7 @@ actor CallTranscriptionQueue {
         var refused = STTTuning.callRefusedSeconds
         var last = STTTuning.callLastTrySeconds
         var note = STTTuning.callNoteSeconds
+        var gone = STTTuning.callNoteGoneSeconds
         /// Returns when a line that found no network is to be tried again.
         var network: @Sendable () async -> Void = { await NetworkPath.back(within: STTTuning.callOfflineSeconds) }
     }
@@ -55,6 +56,9 @@ actor CallTranscriptionQueue {
     private let used: @Sendable (UsageEvent) async -> Void
     /// Told when a line finds no network, and when one is no longer without.
     private let offline: @Sendable (Bool) async -> Void
+    /// Asked before every request; after a no there is never another.
+    private let isWanted: @Sendable () async -> Bool
+    private(set) var isGivenUp = false
 
     private(set) var transcript: CallTranscript
 
@@ -63,9 +67,10 @@ actor CallTranscriptionQueue {
          journal: @escaping @Sendable (CallJournalRecord) async -> Bool,
          changed: @escaping @Sendable (CallTranscript, _ settled: Bool) -> Void,
          used: @escaping @Sendable (UsageEvent) async -> Void = { _ in },
-         offline: @escaping @Sendable (Bool) async -> Void = { _ in }) {
+         offline: @escaping @Sendable (Bool) async -> Void = { _ in },
+         isWanted: @escaping @Sendable () async -> Bool = { true }) {
         (self.directory, self.hearing, self.waits, self.journal, self.changed) = (directory, hearing, waits, journal, changed)
-        (self.used, self.offline) = (used, offline)
+        (self.used, self.offline, self.isWanted) = (used, offline, isWanted)
         transcript = CallTranscript(found?.lines ?? [])
         // Of a line that failed before the crash only the last try is left.
         triedAgain = Set(transcript.lines.filter { $0.missing == .failed }.map(\.id))
@@ -145,8 +150,8 @@ actor CallTranscriptionQueue {
         if detector == nil { dlog("Notetaker", "there is no voice detector, the call is cut by its loudness", level: .error) }
         for track in CallTrack.allCases { ears[track]!.stream = detector?.stream() }
         for await _ in written.stream {
-            while let (track, frames, end) = nextWindow() { await hear(frames, of: track, end: end) }
-            if ears.values.allSatisfy(\.isDone) { break }
+            while !isGivenUp, let (track, frames, end) = nextWindow() { await hear(frames, of: track, end: end) }
+            if isGivenUp || ears.values.allSatisfy(\.isDone) { break }
         }
         isHeard = true
         queued.continuation.yield()
@@ -235,14 +240,14 @@ actor CallTranscriptionQueue {
     /// (decision 29; that it goes before the next is `LocalModelTurns`').
     private func transcribe() async {
         for await _ in queued.stream {
-            while let line = nextLine() { await transcribe(line) }
-            if isHeard { break }
+            while !isGivenUp, let line = nextLine() { await transcribe(line) }
+            if isHeard || isGivenUp { break }
         }
         let left = transcript.lines.filter { $0.missing == .failed }
-        if !left.isEmpty {
+        if !left.isEmpty, !isGivenUp {
             // Of time awake, so that a call the sleeping Mac ended tries with its network back.
             try? await Task.sleep(for: .seconds(waits.last), clock: .suspending)
-            for line in left { await transcribe(line) }
+            for line in left where !isGivenUp { await transcribe(line) }
         }
         await write()
         let failed = transcript.lines.count { $0.missing == .failed }
@@ -268,6 +273,10 @@ actor CallTranscriptionQueue {
         var refusals = 0
         // A person may write the line while its request rests.
         while transcript[line.id]?.missing != nil {
+            guard await isWanted() else {
+                isGivenUp = true
+                return
+            }
             do {
                 guard let pcm = samples(frames, of: line.track) else { throw CocoaError(.fileReadCorruptFile) }
                 let answer = try await ask(AudioBufferWriter.writeAudioFile(pcm16: pcm), seconds: line.end - line.start)

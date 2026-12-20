@@ -396,7 +396,7 @@ final class CallTranscriptionTests: XCTestCase {
     /// No test but the one it is for waits for a request's limit, which a Mac asleep runs out too.
     private static func waits(answer: TimeInterval = 86_400, refused: [TimeInterval] = STTTuning.callRefusedSeconds,
                               last: TimeInterval = 0, note: TimeInterval = 0) -> CallTranscriptionQueue.Waits {
-        CallTranscriptionQueue.Waits(answer: answer, refused: refused, last: last, note: note)
+        CallTranscriptionQueue.Waits(answer: answer, refused: refused, last: last, note: note, gone: 0)
     }
 
     private func mac(_ name: String = "mac", audio: NoteAudio = .attachmentsFolder, waits: CallTranscriptionQueue.Waits = waits()) throws -> Mac {
@@ -954,20 +954,97 @@ final class CallTranscriptionTests: XCTestCase {
         XCTAssertEqual(try mac.files(".m4a"), ["Notes/2026/11/attachments/2026-11-25 14.02 Zoom.m4a"])
     }
 
-    /// One that was deleted, or moved to another folder, is not looked for further: it is written
-    /// again under its first name, and what was moved stays as it is.
+    /// One moved to another folder is not looked for further: it is written again under its first name,
+    /// and what was moved stays as it is.
     func testANoteTakenAwayWhileLinesCome() async throws {
-        for isDeleted in [true, false] {
-            let name = "deleted \(isDeleted)"
-            let (mac, note, last) = try await saved(name) { mac, note in
-                if isDeleted { try FileManager.default.removeItem(at: note) } else {
-                    try FileManager.default.moveItem(at: note, to: mac.folder.appendingPathComponent("Elsewhere.md"))
-                }
+        let (mac, note, last) = try await saved("moved") { mac, note in
+            try FileManager.default.moveItem(at: note, to: mac.folder.appendingPathComponent("Elsewhere.md"))
+        }
+        XCTAssertEqual(last.note, note)
+        XCTAssertEqual(last.state, .final)
+        XCTAssertEqual(try mac.note(note).lines.map(\.text), Self.said)
+        XCTAssertEqual(try mac.files(".md").count, 2)
+        XCTAssertEqual(try mac.files(".m4a").count, 1)
+    }
+
+    /// One that was deleted ends the call: the answer under way is the last, nothing more is sent, not
+    /// for a summary either, no note is written, and the journal goes. The recording stays.
+    func testANoteDeletedWhileLinesCome() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .besideNote, .doNotKeep] {
+            let before = transcriber.requests.count
+            let (mac, _, last) = try await saved("\(audio)", audio: audio) { mac, note in
+                mac.notetaker.summarizes = { true }
+                mac.notetaker.awaitsSummary = { _ in XCTFail("a summary is asked for") }
+                try FileManager.default.removeItem(at: note)
             }
-            XCTAssertEqual(last.note, note, name)
-            XCTAssertEqual(last.state, .final, name)
-            XCTAssertEqual(try mac.note(note).lines.map(\.text), Self.said, name)
-            XCTAssertEqual(try mac.files(".md").count, isDeleted ? 1 : 2, name)
+            XCTAssertEqual(last, CallOutcome(id: last.id, state: .final), "\(audio)")
+            XCTAssertEqual(transcriber.requests.count, before + 1, "\(audio)")
+            XCTAssertEqual(try mac.files(".md") + mac.files(".pcm") + mac.files(".jsonl"), [], "\(audio)")
+            XCTAssertEqual(try mac.files(".m4a").count, audio == .doNotKeep ? 0 : 1, "\(audio)")
+        }
+    }
+
+    /// A note that is missing before the call was saved ends nothing: until the recording is in the notes
+    /// folder the journal has the only one. Nor does one missing with its whole folder.
+    func testANoteMissingBeforeTheSaveEndsNothing() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
+            for isSaved in [false, true] {
+                // The app that is gone is still here in a test: it is not to write the note beside the next one.
+                let name = "\(audio) \(isSaved)", mac = try mac(name, audio: audio, waits: Self.waits(note: 3_600)), never = Door(), other = FakeTranscriber()
+                transcriber.behave = { _ in await never.pass(); return nil }
+                try await mac.start(folder: mac.folder)
+                talk(mac)
+                try await until("the cuts") { try journal(mac).lines.count == 3 }
+                let outcome = await mac.stop(), note = try XCTUnwrap(outcome.note), mark = mac.journal.appendingPathComponent("saved")
+                XCTAssertTrue(FileManager.default.fileExists(atPath: mark.path), name)
+                if isSaved { try FileManager.default.removeItem(at: note.deletingLastPathComponent()) } else {
+                    // As a crash leaves it once the file is made and before it is in the folder.
+                    try FileManager.default.removeItem(at: mark)
+                    try FileManager.default.removeItem(at: note)
+                    if let audio = outcome.audio { try FileManager.default.removeItem(at: audio) }
+                }
+                let next = try mac.relaunched(hears: hears(other))
+                next.lineWaits = Self.waits()
+                let found = await next.recover(choices: mac.choices)
+                XCTAssertEqual(found.map(\.id), [outcome.id], name)
+                _ = await next.arriving[outcome.id]?.value
+                XCTAssertEqual(try mac.note(note).lines.map(\.text), Self.said, name)
+                XCTAssertEqual(try mac.files(".m4a").count, audio == .doNotKeep ? 0 : 1, name)
+            }
+        }
+    }
+
+    /// The same for a call that waits for a network, when that is back and at the next launch. With the
+    /// notes folder away nothing is known of the note, and the call gets its lines.
+    func testANoteDeletedWhileTheNetworkIsGone() async throws {
+        enum How: CaseIterable { case deleted, deletedBeforeALaunch, away }
+        for how in How.allCases {
+            let name = "\(how)", mac = try mac(name), network = Network(), other = FakeTranscriber()
+            mac.notetaker.lineWaits.network = { await network.returned() }
+            transcriber.behave = { _ in if network.isUp { nil } else { throw URLError(.notConnectedToInternet) } }
+            try await mac.start(folder: mac.folder)
+            talk(mac)
+            try await until("the cuts") { try journal(mac).lines.count == 3 }
+            let outcome = await mac.stop()
+            await until("it waits") { mac.notetaker.waits == [outcome.id: .network] }
+            let before = transcriber.requests.count
+            if how == .away { try FileManager.default.moveItem(at: mac.folder, to: mac.folder.appendingPathExtension("away")) }
+            else { try FileManager.default.removeItem(at: XCTUnwrap(outcome.note)) }
+            if how == .deletedBeforeALaunch {
+                let next = try mac.relaunched(hears: hears(other))
+                next.lineWaits = Self.waits()
+                let found = await next.recover(choices: mac.choices)
+                XCTAssertEqual(found, [])
+                XCTAssertTrue(next.arriving.isEmpty)
+                XCTAssertEqual(other.said, [])
+            } else {
+                network.comes()
+                _ = await ended(mac, outcome)
+                XCTAssertEqual(transcriber.requests.count, before + (how == .away ? 3 : 0), name)
+                XCTAssertEqual(mac.notetaker.waits, [:], name)
+            }
+            guard how != .away else { continue }
+            XCTAssertEqual(try mac.files(".md") + mac.files(".pcm") + mac.files(".jsonl"), [], name)
             XCTAssertEqual(try mac.files(".m4a").count, 1, name)
         }
     }

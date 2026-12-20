@@ -211,6 +211,9 @@ public enum STTTuning {
 
     /// The least time between two writes of a call's note for lines that have come.
     static let callNoteSeconds: TimeInterval = 15
+    /// How long after a call's note was found to be gone it is looked for again, before the call is ended for
+    /// it: a program that saves or syncs a note may take it away for a moment. A first guess.
+    static let callNoteGoneSeconds: TimeInterval = 2
 
     /// How far behind the recording the oldest line without its text may be before the strip says
     /// that lines are running late. One usually comes a few seconds after its pause; this lets the

@@ -389,7 +389,32 @@ public final class Notetaker {
         CallTranscriptionQueue(keeping.journal(id), hearing: hearing, found: found, waits: lineWaits, journal: { [weak self, weak session] record in
             if let isThere = session?.record(record) { return isThere }
             return await self?.add(record, to: id, keeping: keeping) ?? false
-        }, changed: { [weak session] in session?.show($0, settled: $1) }, used: { [ledger] in ledger.add($0, to: id) }, offline: { [weak self] in await self?.waits(id, for: $0 ? .network : nil) })
+        }, changed: { [weak session] in session?.show($0, settled: $1) }, used: { [ledger] in ledger.add($0, to: id) }, offline: { [weak self] in await self?.waits(id, for: $0 ? .network : nil) }, isWanted: { [weak self] in
+            // While a call is recorded its note is written again whatever became of it.
+            guard let self, await isArriving(id) else { return true }
+            return await !isForgotten(id, keeping)
+        })
+    }
+
+    /// Whether the user has deleted the note of a call that still has lines to come
+    /// (`CallKeeping.isForgotten`). Looked at twice, a little apart: the lines cannot be had back, and
+    /// a program that syncs the folder or saves the note may take it away for a moment.
+    private func isForgotten(_ id: UUID, _ keeping: CallKeeping) async -> Bool {
+        for look in 1...2 {
+            if look == 2 { try? await Task.sleep(for: .seconds(lineWaits.gone)) }
+            guard let replay = try? await Self.offMain({ try CallJournal.replay(directory: keeping.journal(id)) }), let folder = replay.start?.folder
+            else { return false }
+            let end = DispatchTime.now() + folderPatience
+            guard await Self.answer(of: folder, within: folderPatience, { keeping.isForgotten(id, replay, by: end) }) == true else { return false }
+        }
+        return true
+    }
+
+    /// Ends such a call: its journal goes, with the audio of the lines nobody has made.
+    private func forget(_ id: UUID, _ keeping: CallKeeping) async {
+        do { try await Self.offMain { try keeping.forget(id) } } catch {
+            dlog("Notetaker", "the journal of a call whose note was deleted stays for the next launch: \(logged(error))", level: .error)
+        }
     }
 
     private func waits(_ id: UUID, for wait: CallWait?) { waits[id] = wait }
@@ -438,7 +463,10 @@ public final class Notetaker {
                 (arriving[id], lineWrites[id], waits[id]) = (nil, nil, nil)
                 release(id)
             }
-            let last = isWhole ? await settle(.allIn) : nil
+            var isOver = await queue.isGivenUp
+            if !isOver { isOver = await isForgotten(id, keeping) }
+            if isOver { await forget(id, keeping) }
+            let last = isOver ? CallOutcome(id: id, state: .final) : isWhole ? await settle(.allIn) : nil
             let became = last ?? outcome ?? CallOutcome(id: id, state: .leftAlone)
             dlog("Notetaker", "the last line is in, the call is \(became.state)")
             settled[id] = became.state
@@ -488,7 +516,8 @@ public final class Notetaker {
             if due > now { try? await Task.sleep(nanoseconds: due.uptimeNanoseconds - now.uptimeNanoseconds) }
             await hold(id)
             defer { release(id) }
-            guard lineWrites[id]?.begins(due) == true else { return }
+            // One that was deleted is not written again: whoever asks next ends the call.
+            guard lineWrites[id]?.begins(due) == true, await !isForgotten(id, keeping) else { return }
             let keeping = await finding(id, keeping)
             do {
                 try await Self.offMain { try keeping.writeLines(keeping.journal(id)) }
@@ -535,6 +564,11 @@ public final class Notetaker {
             }
             guard arriving[id] == nil, busy.insert(id).inserted else { continue }
             (settled[id], waits[id]) = (nil, nil)
+            if await isForgotten(id, keeping) {
+                await forget(id, keeping)
+                busy.remove(id)
+                continue
+            }
             var keeping = keeping
             let queue = await queue(recovering: id, keeping: &keeping)
             let outcome = await settle(id, keeping: keeping, queue: queue, recovering: true)
