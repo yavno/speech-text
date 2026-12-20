@@ -96,7 +96,7 @@ public struct CallTimeline: Equatable, Sendable {
     }
 
     /// Seconds as samples, held to `farthest` either way.
-    private static func frames(_ seconds: TimeInterval) -> Int {
+    static func frames(_ seconds: TimeInterval) -> Int {
         guard seconds.isFinite else { return 0 }
         return Int((min(max(seconds, -farthest), farthest) * Double(CallJournal.sampleRate)).rounded())
     }

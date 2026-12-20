@@ -177,7 +177,7 @@ public struct CallDay: Identifiable, Equatable, Sendable {
         return first != second ? first > second : a.note.path < b.note.path
     }
 
-    private static func title(of day: Date?, now: Date, calendar: Calendar, locale: Locale) -> String {
+    static func title(of day: Date?, now: Date, calendar: Calendar, locale: Locale) -> String {
         guard let day else { return localized("No date") }
         if calendar.isDate(day, inSameDayAs: now) { return localized("Today") }
         if let before = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: before) { return localized("Yesterday") }

@@ -159,7 +159,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: "How the recording overlay and the Record Window look."
         case .dictation: "How you dictate: the shortcuts, the microphone, your languages and how the text is written."
         case .models: "What turns your voice into text, and what rewrites it — on this Mac, online or on your own server."
-        case .notetaker: "Where the notes on a call go, what they look like, and what happens before one is recorded."
+        case .notetaker: "Where the notes on a call go, what they look like, what transcribes a call, and what happens before one is recorded."
         case .privacy: "What is kept on this Mac, what is sent, and what macOS allows."
         case .apiKeys: "Every key SpeechText holds. The ones your choices use come first."
         }
@@ -506,16 +506,20 @@ struct SettingsDivider: View {
 
 /// An explanation that belongs to the row above it but is too long to sit beside a control.
 struct SettingsNote: View {
-    let text: LocalizedStringKey
+    let text: Text
     var tone: Color = SetupColor.label2
 
     init(_ text: LocalizedStringKey, tone: Color = SetupColor.label2) {
+        self.init(Text(text), tone: tone)
+    }
+
+    init(_ text: Text, tone: Color = SetupColor.label2) {
         self.text = text
         self.tone = tone
     }
 
     var body: some View {
-        Text(text)
+        text
             .font(.system(size: 11.5))
             .foregroundStyle(tone)
             .lineSpacing(1.5)

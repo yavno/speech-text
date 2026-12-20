@@ -16,8 +16,8 @@ import SpeechTextCore
 @MainActor @Observable
 final class NotetakerController {
     let notetaker: Notetaker
-    /// Where the two files of a scripted call are put by hand (`ScriptedCallSource`), since
-    /// there is no capture of a real one yet. Never made by the app.
+    /// Where the two files of a scripted call are put by hand: with both there they are the call,
+    /// and nothing real is recorded (`ScriptedCallSource.isSetUp`). Never made by the app.
     private let scripted: URL
     /// The user has asked for the end already, so a quit right after it asks nothing.
     @ObservationIgnored private var isStopping = false
@@ -40,9 +40,22 @@ final class NotetakerController {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(E2EMode.supportFolderName, isDirectory: true)
             .appendingPathComponent("Notetaker", isDirectory: true)
-        notetaker = Notetaker(support: support, encoder: AACCallEncoder())
+        notetaker = Notetaker(support: support, encoder: AACCallEncoder(), hears: { CallEngine.current(Self.settings.engine).hearing },
+                              hearsAgain: { CallEngine.hearing(again: $0) })
         page = NotetakerPageModel(notetaker, folder: { Self.settings.folder })
+        callPage = CallPageModel(page, folder: { Self.settings.folder }, yourName: { Self.settings.yourName })
+        summaries = CallSummaries(notetaker, support: support, model: CallSummaryModel.current,
+                                  settings: { CallSummarySettings { UserDefaults.standard.object(forKey: $0) } }, yourName: { Self.settings.yourName }, turn: {
+            // Asked again and again and not observed: it changes with several things, and nobody is kept
+            // waiting by a quarter of a second between two pieces that take the better part of a minute.
+            while AppState.current?.isDictatingOrEditing == true { try? await Task.sleep(for: .milliseconds(250)) }
+        })
         scripted = support.appendingPathComponent("Scripted", isDirectory: true)
+        notetaker.linesCame = { [weak self] outcome in
+            guard let self else { return }
+            if let outcome { page.saved(notetaker.asItIs(outcome)) }
+            readCalls()
+        }
         // With no queue the block runs where the notification is posted, before the post
         // returns, and the Mac waits for that before it sleeps: so the stop is made here, on the
         // main thread, the one place it may hold it up. Anything handed on would run after waking.
@@ -50,13 +63,41 @@ final class NotetakerController {
             forName: NSWorkspace.willSleepNotification, object: nil, queue: nil
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.notetaker.isRecording else { return }
+                guard let self else { return }
+                self.callPage.player.pause()
+                guard self.notetaker.isRecording else { return }
                 dlog("Notetaker", "the Mac is going to sleep, ending the recording")
                 self.notetaker.stopBeforeSleep()
                 self.refresh()
             }
         }
+        summaries.ended = { [weak self] in
+            self?.readCalls()
+            await self?.callPage.isRead()
+        }
+        watchWhoListens()
         dlog("Notetaker", "switched on")
+    }
+
+    /// Keeps a call's recording from being played while the app listens, since the microphone would
+    /// hear the loudspeakers. `AppState.isHoldingWords` says so from the first moment of a
+    /// dictation, plain or AI, and of an edit, through their pauses and to their end; for as long as
+    /// the Record Window is open, whose engine is its own; and of a call being recorded. Each says
+    /// so before its microphone is opened, which is off the main thread, so a turn of the run loop
+    /// later is soon enough.
+    private func watchWhoListens() {
+        holdBack(withObservationTracking { isListening } onChange: { [weak self] in
+            // Told before the change is made.
+            Task { @MainActor in self?.watchWhoListens() }
+        })
+    }
+
+    /// The call is asked of its own notetaker, since the app's state has this controller only after
+    /// the first look.
+    private var isListening: Bool { notetaker.isRecording || AppState.current?.isHoldingWords == true }
+
+    private func holdBack(_ isHeldBack: Bool) {
+        if callPage.isHeldBack != isHeldBack { callPage.isHeldBack = isHeldBack }
     }
 
     /// Saves what a crash, a quit or a full disk left in a journal. Nobody waits for it, and it
@@ -66,18 +107,33 @@ final class NotetakerController {
         Task(priority: .utility) {
             _ = await notetaker.recover(choices: await Self.choices(Self.settings))
             readCalls()
+            _ = await countedCalls()
         }
+    }
+
+    /// The calls Usage counts. Reading them lets go of those that History's setting does not keep, as
+    /// History lets go of its dictations: so it is asked for at launch and when that setting changes
+    /// too. Off the main thread, since each call is a file.
+    func countedCalls() async -> [CallUse] {
+        await Self.calls(in: notetaker.ledger, kept: TranscriptionHistory.shared.retention)
+    }
+
+    private nonisolated static func calls(in ledger: CallLedger, kept retention: HistoryRetention) async -> [CallUse] {
+        ledger.calls(kept: retention)
     }
 
     // MARK: A call
 
     /// *Take Notes*, in the menu and on the page: what could not be started is said in a notice.
     func takeNotes() async {
+        // From the click on, however long the question takes: the call's microphone would hear it.
+        callPage.player.pause()
         do {
             try await start()
         } catch CallStartError.nothingToRecord {
-            AppState.current?.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record yet"),
-                                         detail: String(localized: "This version of SpeechText can't hear a call."), tint: .orange, duration: 8)
+            AppState.current?.showStatus(icon: "waveform.slash", title: String(localized: "Nothing to record"),
+                                         detail: String(localized: "SpeechText couldn't open your microphone or this Mac's sound. Check its permissions in System Settings › Privacy & Security."),
+                                         tint: .orange, duration: 8)
         } catch {
             let detail = switch (error as? CallStartError, CallTrouble(writing: error)) {
             case (.recording?, _): String(localized: "A call is being recorded already.")
@@ -103,11 +159,25 @@ final class NotetakerController {
         }
         // Runs once the start waits for its folder: the icon is red from there.
         Task { refresh() }
-        guard let call = try await notetaker.start(
-            app: "Scripted call", settings: { Self.settings }, consents: consents,
-            microphone: ScriptedCallSource(.microphone, in: scripted), call: ScriptedCallSource(.call, in: scripted))
+        let app: String, microphone: CallAudioSource, sound: CallAudioSource
+        var captures: [CallTrackCapture] = []
+        if ScriptedCallSource.isSetUp(in: scripted) {
+            dlog("Notetaker", "a scripted call: both of its files are there")
+            app = "Scripted call"
+            (microphone, sound) = (ScriptedCallSource(.microphone, in: scripted), ScriptedCallSource(.call, in: scripted))
+        } else {
+            app = await Self.callName()
+            let choice = MicrophoneChoice(stored: UserDefaults.standard.string(forKey: SettingsKeys.microphone) ?? "")
+            captures = [CallTrackCapture(.microphone, device: CallMicrophone(choice)), CallTrackCapture(.call, device: MacSound())]
+            (microphone, sound) = (captures[0], captures[1])
+        }
+        guard let call = try await notetaker.start(app: app, settings: { Self.settings }, consents: consents, microphone: microphone, call: sound)
         else { return }
+        self.captures = captures
         recording = call
+        // As a dictation's start does: loaded by the time the first line is cut.
+        let engine = CallEngine.current(Self.settings.engine)
+        if engine.id == .local, engine.lack == nil { LocalSTT.prewarm(engine.modelID) }
         page.took(call)
         refresh()
         Task {
@@ -118,12 +188,16 @@ final class NotetakerController {
         Task {
             let outcome = await notetaker.outcome(of: call)
             dlog("Notetaker", "the call is \(outcome.state), trouble: \(outcome.trouble.map { "\($0)" } ?? "none")")
-            page.saved(outcome)
+            // Its last line may have come already.
+            page.saved(notetaker.asItIs(outcome))
             refresh()
             readCalls()
             await land(call, outcome)
         }
     }
+
+    /// Off the main thread, as everything that asks Core Audio: it may take its time to answer.
+    private nonisolated static func callName() async -> String { CallApps.name(AudioProcesses.all()) }
 
     func stop() async {
         isStopping = true
@@ -141,6 +215,8 @@ final class NotetakerController {
 
     @ObservationIgnored private var isStarting = false
     @ObservationIgnored private var recording: CallSession?
+    /// What `recording` is recorded with, to ask whether it is heard; none for a scripted call.
+    @ObservationIgnored private var captures: [CallTrackCapture] = []
     @ObservationIgnored private var ended: [UUID: Ended] = [:]
     @ObservationIgnored private var banners = CallBanners()
     /// Pauses and resumes, one after the other and off the main thread: each waits for the
@@ -184,6 +260,19 @@ final class NotetakerController {
         readCalls()
     }
 
+    /// Ends a call's wait for its engine, which was asked about (`CallWaitNotice`).
+    func finish(_ id: UUID) async {
+        do {
+            try await notetaker.finish(id, choices: await Self.choices(Self.settings))
+        } catch {
+            dlog("Notetaker", "a call that waits could not be finished (\((error as NSError).code))", level: .error)
+            AppState.current?.showStatus(icon: "exclamationmark.triangle.fill", title: String(localized: "Couldn't finish this call"),
+                                         detail: String(localized: "SpeechText couldn't write its note. Check that your notes folder is available, then try again."),
+                                         tint: .orange, duration: 8)
+        }
+        readCalls()
+    }
+
     private func press(_ button: CallBanner.Button) {
         let id = banners.shownID
         switch button {
@@ -196,8 +285,14 @@ final class NotetakerController {
         case .chooseFolder: chooseFolder()
         case .tryAgain: if let id { Task { await tryAgain(id) } }
         case .close: id.map(close)
+        case .openSettings: NSWorkspace.shared.open(Self.soundSettings)
         }
     }
+
+    /// System Settings › Privacy & Security › Screen & System Audio Recording, at its second list,
+    /// *System Audio Recording Only*. The anchor is in the Privacy & Security extension's binary
+    /// (macOS 27.0.1, 2026-12-17) beside `Privacy_Microphone`, which works, and is yet to be tried.
+    private static let soundSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
 
     private func change(_ press: @escaping @Sendable (CallSession) -> Void) {
         guard let call = recording else { return }
@@ -247,9 +342,10 @@ final class NotetakerController {
         page.refresh(stopping: isStopping ? recording : nil)
         if let call = recording {
             let banner = CallBanner(callName: call.name, phase: call.phase, recorded: call.recorded, isStopping: isStopping,
-                                    ending: call.ending)
+                                    ending: call.ending, unheard: call.missing.union(captures.filter(\.isUnheard).map(\.track)),
+                                    lines: notetaker.linesTrouble(of: call), sent: call.sent)
             if call.phase == .ended {
-                recording = nil
+                (recording, captures) = (nil, [])
                 banners.show(underWay: nil)
                 banners.show(banner, for: call.start.id)
             } else {
@@ -259,7 +355,8 @@ final class NotetakerController {
         banners.leaveInTime(Date(), isUp: consent == nil, pointerIsOn: strip?.frame.contains(NSEvent.mouseLocation) == true)
         ended = ended.filter { banners.banner(for: $0.key) != nil }
 
-        if let shown = consent != nil ? NotetakerStrip.consent : banners.shown.map(NotetakerStrip.banner) {
+        // The engine as it is now, which Settings may change while the question stands.
+        if let shown = consent != nil ? NotetakerStrip.consent(CallEngine.current(Self.settings.engine).line) : banners.shown.map(NotetakerStrip.banner) {
             let panel = strip ?? NotetakerStripPanel()
             strip = panel
             panel.show(shown, press: { [weak self] in self?.press($0) }, answer: { [weak self] in self?.answer($0) })
@@ -270,6 +367,8 @@ final class NotetakerController {
         tick(strip != nil)
         if isRecording != notetaker.isRecording {
             isRecording.toggle()
+            // A session that ended by itself is not observed (`watchWhoListens`).
+            holdBack(isListening)
             recordingChanged()
         }
     }
@@ -323,6 +422,10 @@ final class NotetakerController {
 
     /// What the page shows, and when it is read.
     let page: NotetakerPageModel
+    /// The one call that is open on it, if any, and the player of its recording.
+    let callPage: CallPageModel
+    /// The calls' summaries, on a page or not.
+    let summaries: CallSummaries
 
     /// The views that show the page now. A closed window's may say it is gone only after the next
     /// window's has come.
@@ -336,19 +439,20 @@ final class NotetakerController {
         if isOpen { pagesInSight.insert(view) } else { pagesInSight.remove(view) }
         guard page.isOpen == pagesInSight.isEmpty else { return }
         page.isOpen = isOpen
-        if isOpen { Task { await lookForPage() } }
+        if isOpen { Task { await lookForPage() } } else { callPage.close() }
     }
 
     /// Reads the page anew, if it is open, whenever a call starts, ends, is saved or is moved.
     func readCalls() {
         guard page.isOpen else { return }
         page.read()
+        callPage.read()
         Task { await lookForPage() }
     }
 
     /// The same as the page comes into sight in any way, which several notices may tell of at once:
-    /// a reading that is under way will do.
-    func readCallsIfIdle() { if !page.isReading { readCalls() } }
+    /// a reading of the list that is under way will do.
+    func readCallsIfIdle() { if page.isReading { callPage.read() } else { readCalls() } }
 
     /// The page's look at the folder for the rows it shares with Settings. One without an answer
     /// says nothing of the folder, which Settings and a call ask for themselves.

@@ -206,8 +206,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             appState.notetaker = notetaker
             notetaker.recordingChanged = { [weak self] in self?.updateIcon() }
             rebuildMenu()
-            // A snapshot run draws its page and its strips, and saves nothing.
-            if !isSnapshotRun { notetaker.recover() }
         }
 
         if setupGate == .show {
@@ -248,6 +246,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerSpellCheckedJoins()
         registerVocabularyHistory()
         registerVoiceActivity()
+        // After the engines and the detector, which a call's lines are made with. A snapshot run
+        // draws the Notetaker's page and its strips, and saves nothing.
+        if !isSnapshotRun { appState.notetaker?.recover() }
         dockIcon = DockIconController()
         migrateHotkeyLayoutIfNeeded()
 
@@ -410,6 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // History writes are coalesced; a record made in the last quarter second is
         // still pending here. What *Don't keep* kept for this session goes first.
         TranscriptionHistory.shared.applyRetentionAtQuit()
+        appState.notetaker?.notetaker.ledger.quit(kept: TranscriptionHistory.shared.retention)
         TranscriptionHistory.shared.flush()
     }
 
@@ -945,10 +947,15 @@ final class AppState {
     /// still on its way to History. Or a call being recorded, whose rest would be lost: a quit
     /// and Sparkle's own window ask about that one instead (`NotetakerController`).
     var isHoldingWords: Bool {
-        speechEngine.phase != .idle || speechEngine.isTranscribing || isRefining || isEditMode
-            || editDeliveriesWaiting > 0 || directRecordingPanel != nil
-            || releasedRecordWindowEngines.contains { $0.phase != .idle || $0.isTranscribing }
-            || notetaker?.notetaker.isRecording == true
+        isDictatingOrEditing || directRecordingPanel != nil || notetaker?.notetaker.isRecording == true
+    }
+
+    /// A dictation from before its microphone opens to the end of its rewrite, or an edit to its end, or
+    /// one in the Record Window, whose own rewrite is the window's and not known here. No piece of a
+    /// call's summary is begun meanwhile on a model that takes one thing at a time.
+    var isDictatingOrEditing: Bool {
+        speechEngine.phase != .idle || speechEngine.isTranscribing || isRefining || isEditMode || editDeliveriesWaiting > 0
+            || (releasedRecordWindowEngines + [directRecordingSpeechEngine].compactMap { $0 }).contains { $0.phase != .idle || $0.isTranscribing }
     }
 
     /// What ends `isHoldingWords`: the tooltip of a button that waits for it. Empty when none does.
@@ -3008,7 +3015,7 @@ enum WindowSnapshots {
     /// Every window a run draws, by the name of its picture, in the order drawn.
     static let names: [String] =
         (OnboardingStep.named + [.done]).map(setupName) + MainPage.rail.map(mainName)
-        + notetakerPages.dropFirst().map(\.name) + SettingsCategory.shown.map(settingsName) + strips.map(\.name) + [recordWindowName]
+        + notetakerPages.dropFirst().map(\.name) + callPages.map(\.name) + SettingsCategory.shown.map(settingsName) + strips.map(\.name) + [recordWindowName]
 
     nonisolated static func setupName(_ step: OnboardingStep) -> String { "setup-\(step.rawValue)" }
     nonisolated static func mainName(_ page: MainPage) -> String { "main-\(page.rawValue)" }
@@ -3049,16 +3056,56 @@ enum WindowSnapshots {
         ]
     }
 
+    /// The page of one call in its main states, `main-notetaker-call` with everything there is; none
+    /// with the switch off. Made up as the list is: no note is read and nothing can be played.
+    static var callPages: [(name: String, page: CallPage, note: String?, length: TimeInterval?)] {
+        guard AppState.current?.notetaker != nil else { return [] }
+        let name = mainName(.notetaker) + "-call", now = Date(), started = NoteDate(now.addingTimeInterval(-7200), in: .current), length = 686.0
+        let said = NoteLine.transcript([
+            NoteLine(time: 4, speaker: "Them", text: "¡Hola! ¿Qué tal la semana?", translation: "Hi! How was your week?"),
+            NoteLine(time: 9, speaker: "Me", text: "Good, thanks. Today I'd like to talk about my vacation."),
+            NoteLine(time: 245, speaker: "Them", text: "¿Adónde fuiste el verano pasado?", translation: "Where did you go last summer?"),
+            NoteLine(time: 252, speaker: "Me", text: "I went to Valencia in July. How do I say that I liked it a lot?"),
+            NoteLine(time: 259, speaker: "Them", text: "Puedes decir: me gustó mucho. Repite, por favor."),
+            NoteLine(time: 265, speaker: "Me", text: "Me gustó mucho. I'll write that down. What's next?"),
+            NoteLine(time: 271, speaker: "Them", text: "Ahora practicamos el pasado. Para el viernes, escribe diez frases."),
+            NoteLine(time: 284, speaker: "Me", text: "Ten sentences by Friday. Deal."),
+        ])
+        let summary = "You talked about the past tense and a trip to Valencia, and how to say that you liked something: *me gustó mucho*."
+        let tasks = "- [ ] Write ten sentences in the past tense by Friday\n- [x] Repeat *me gustó*"
+        func call(_ state: String, _ sections: [NoteSection: String], length: TimeInterval? = length) -> (String, CallPage, String?, TimeInterval?) {
+            let note = try? CallNote(id: UUID(), status: .final, app: "Zoom", title: "Spanish lesson", started: started,
+                                     ended: NoteDate(started.date.addingTimeInterval(686), in: .current), sections: sections)
+                .written(over: nil, words: NoteWords(language: "en"), choices: NoteChoices(style: .obsidian))
+            let listed = note.flatMap { ListedCall(head: $0, of: URL(fileURLWithPath: "/Spanish lesson.md"), isWaiting: false) }
+            return (name + state, CallPage(call: listed), note, length)
+        }
+        let inHand = CallInHand(id: UUID(), app: "Zoom", started: now.addingTimeInterval(-761), banner: CallBanner(state: .recording(761), callName: "Weekly sync"))
+        return [
+            call("", [.summary: summary, .actionItems: tasks, .transcript: said]),
+            call("-no-summary", [.transcript: said]),
+            call("-no-transcript", [.transcript: ""]),
+            call("-not-transcribed", [.transcript: NoteWords(language: NoteWords.appLanguage).noTranscript]),
+            call("-no-recording", [.summary: summary, .actionItems: tasks, .transcript: said], length: nil),
+            (name + "-recording", CallPage(inHand: inHand), nil, nil),
+        ]
+    }
+
     /// The notetaker's strip in each of its states and in both skins, `strip-recording-techno`;
     /// none with its switch off. What each shows is made up, so no call is recorded for it.
     static var strips: [(name: String, skin: AppSkin, strip: NotetakerStrip)] {
         guard AppState.current?.notetaker != nil else { return [] }
         let note = URL(fileURLWithPath: "/")
-        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked) -> NotetakerStrip {
-            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note))
+        func banner(_ state: CallBanner.State, _ ending: CallEnding = .asked, unheard: Set<CallTrack> = [], lines: CallLinesTrouble? = nil, sent: String? = nil) -> NotetakerStrip {
+            .banner(CallBanner(state: state, callName: "FaceTime", ending: ending, note: note, unheard: unheard, lines: lines, sent: sent))
         }
+        let engine = CallEngine.current(NotetakerController.settings.engine)
         let states: [(String, NotetakerStrip)] = [
-            ("consent", .consent), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("consent", .consent(engine.line)), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("no-call-sound", banner(.recording(761), unheard: [.call])), ("no-microphone", banner(.recording(761), unheard: [.microphone])),
+            ("begins", banner(.recording(3), sent: engine.sentShort)), ("lines-offline", banner(.recording(761), lines: .offline)),
+            ("lines-late", banner(.recording(761), lines: .late)), ("lines-failing", banner(.recording(761), lines: .failing)),
+            ("no-transcript", banner(.recording(761), lines: .noEngine(.appleRecognizer))),
             ("saved", banner(.saved)), ("folder", banner(.asksForFolder)), ("kept-here", banner(.keptHere(folderIsThere: false))),
             ("late", banner(.folderWasLate)), ("waits", banner(.waitsToMove)),
             ("slept", banner(.saved, .sleep)), ("unsaved", banner(.unsaved(.diskFull), .trouble(.diskFull))),
@@ -3224,8 +3271,19 @@ extension AppDelegate {
             showMainWindow(on: .notetaker)
             await WindowSnapshots.capture(mainWindow, page.name, into: folder, settling: .seconds(1))
         }
+        for page in WindowSnapshots.callPages where selection.includes(page.name) {
+            // Over an empty list, so that the one scroll view there is to go through is the call's.
+            UserDefaults.standard.set(NSHomeDirectory() + "/Documents/Vault/Calls", forKey: SettingsKeys.notesFolder)
+            appState.notetaker?.pose((NotesFolderStatus(isThere: true, style: .obsidian, waiting: []), nil, []))
+            mainWindow?.navigation.page = .notepad
+            try? await Task.sleep(for: .milliseconds(100))
+            showMainWindow(on: .notetaker)
+            appState.notetaker?.callPage.pose(page.page, note: page.note, length: page.length, at: 252)
+            await WindowSnapshots.capture(mainWindow, page.name, into: folder, settling: .seconds(1))
+        }
         if let notetaker = appState.notetaker {
             notetaker.pose(nil)
+            notetaker.callPage.close()
             UserDefaults.standard.set(notesFolder, forKey: SettingsKeys.notesFolder)
         }
 

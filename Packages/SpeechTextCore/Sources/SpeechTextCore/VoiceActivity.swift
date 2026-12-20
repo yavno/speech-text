@@ -16,6 +16,16 @@ import os
 /// Turns a segment's 16 kHz mono samples into one speech probability per window.
 public protocol VoiceActivityDetector: AnyObject, Sendable {
     func speechProbabilities(_ samples: [Float]) async throws -> [Float]
+    /// The same detector for audio that is still coming: a track of a call.
+    func stream() -> any VoiceActivityStream
+}
+
+/// The detector on one track as it comes in. It goes by what it has heard, so each track has one
+/// of its own and hands it everything in order, one window at a time.
+public protocol VoiceActivityStream: Sendable {
+    /// How likely it is that the next `VoiceActivity.windowSamples` samples, at 16 kHz, hold a
+    /// voice. Fewer are the last there are.
+    func speechProbability(_ window: [Float]) async throws -> Float
 }
 
 /// What the detector said about one segment.
@@ -62,6 +72,9 @@ public struct VoiceActivityReading: Equatable, Sendable {
 }
 
 public enum VoiceActivity {
+    /// The samples the model judges at once, 256 ms: `VadManager.chunkSize`, FluidAudio 0.18.7.
+    static let windowSamples = 4_096
+
     /// Set at launch by `registerVoiceActivity`, once the model has loaded; nil — the test
     /// bundle, or a model that would not load — lets every segment through, as before.
     /// Under a lock: the model loads in the background while a dictation may already ask.
@@ -70,6 +83,20 @@ public enum VoiceActivity {
         set { detectorLock.withLock { $0 = newValue } }
     }
     private static let detectorLock = OSAllocatedUnfairLock<VoiceActivityDetector?>(initialState: nil)
+
+    /// The load `detector` comes from, set where it is begun.
+    public static var loading: Task<Void, Never>? {
+        get { loadingLock.withLock { $0 } }
+        set { loadingLock.withLock { $0 = newValue } }
+    }
+    private static let loadingLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+    /// The detector once its load is over, or nil when there is none: for a call, which is cut by
+    /// it from the first second and can wait, where a dictation goes without.
+    @Sendable static func loaded() async -> VoiceActivityDetector? {
+        await loading?.value
+        return detector
+    }
 
     /// The detector's reading of what `writer` holds; nil when there is nothing to judge
     /// with — no detector, audio that was never converted (the native fallback, which is

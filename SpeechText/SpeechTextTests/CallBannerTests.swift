@@ -149,6 +149,56 @@ final class CallBannerTests: XCTestCase {
         assertSays(banner(.ended, ending: .sleep), "Saving notes…", "The recording ended when your Mac went to sleep.", [])
     }
 
+    /// A track nobody hears is said while the call is recorded, and at no other time; and the way to
+    /// the permission is offered for the sound that needs it.
+    func testATrackThatIsNotHeard() {
+        func banner(_ unheard: Set<CallTrack>, _ phase: CallPhase = .recording, isStopping: Bool = false) -> CallBanner {
+            CallBanner(callName: "Zoom", phase: phase, recorded: 761, isStopping: isStopping, ending: nil, unheard: unheard)
+        }
+        assertSays(banner([.call]), "Taking notes · Zoom", time: "00:12:41", """
+            Nothing is heard from the call, only your microphone. If someone is speaking, check that SpeechText is on in System Settings › \
+            Privacy & Security › Screen & System Audio Recording.
+            """, [.openSettings, .pause, .stop])
+        assertSays(banner([.microphone]), "Taking notes · Zoom", time: "00:12:41",
+                   """
+                   Nothing is heard from your microphone, only the call. Check it in System Settings › Sound, and that SpeechText is on in \
+                   Privacy & Security › Microphone.
+                   """, [.pause, .stop])
+        assertSays(banner([.call, .microphone]), "Taking notes · Zoom", time: "00:12:41", """
+            Nothing is heard from the call or from your microphone. Check SpeechText's permissions in System Settings › Privacy & Security.
+            """, [.openSettings, .pause, .stop])
+        for both in [banner([.call], .paused), banner([.call], .ended), banner([.call], isStopping: true)] {
+            XCTAssertNil(both.detail)
+            XCTAssertFalse(both.buttons.contains(.openSettings))
+        }
+    }
+
+    /// Lines that run late, that cannot be had, and a call that gets none, said while it is recorded
+    /// or paused and gone as soon as it is so no more; after a track that nobody hears.
+    func testLinesThatAreNotThere() {
+        func banner(_ lines: CallLinesTrouble?, _ phase: CallPhase = .recording, unheard: Set<CallTrack> = [], isStopping: Bool = false) -> CallBanner {
+            CallBanner(callName: "Zoom", phase: phase, recorded: 761, isStopping: isStopping, ending: nil, unheard: unheard, lines: lines)
+        }
+        let late = "Lines are running late. The recording goes on, and they come as soon as they can."
+        let failing = "The last lines couldn't be transcribed. They're recorded, and tried again once another line gets through and after the recording ends."
+        assertSays(banner(.late), "Taking notes · Zoom", time: "00:12:41", late, [.pause, .stop])
+        assertSays(banner(.failing), "Taking notes · Zoom", time: "00:12:41", failing, [.pause, .stop])
+        assertSays(banner(.noEngine(.batch(.key(.groq)))), "Taking notes · Zoom", time: "00:12:41",
+                   "This call is recorded, but it won't have a transcript. Groq needs an API key. Add it in Settings › API Keys.", [.pause, .stop])
+        assertSays(banner(.offline), "Taking notes · Zoom", time: "00:12:41", "No connection. The recording goes on, and its lines come once there is one.", [.pause, .stop])
+        XCTAssertEqual(banner(.late, .paused).detail, late)
+        XCTAssertNil(banner(nil).detail)
+        let silence = banner(nil, unheard: [.microphone]).detail, both = banner(.noEngine(.appleRecognizer), unheard: [.microphone]).detail
+        XCTAssertEqual(both, (silence ?? "nothing") + " This call is recorded, but it won't have a transcript. " + CallEngine.Lack.appleRecognizer.reason)
+        for after in [banner(.late, .ended), banner(.late, isStopping: true)] { XCTAssertNil(after.detail) }
+
+        // Where what is said is sent comes first, while the call is under way.
+        func sent(_ phase: CallPhase, _ lines: CallLinesTrouble? = nil) -> String? {
+            CallBanner(callName: "Zoom", phase: phase, recorded: 1, isStopping: false, ending: nil, lines: lines, sent: "It goes to Groq.").detail
+        }
+        XCTAssertEqual([sent(.recording), sent(.recording, .late), sent(.paused), sent(.ended)], ["It goes to Groq.", "It goes to Groq. " + late, "It goes to Groq.", nil])
+    }
+
     func testSaved() {
         assertSays(ended(), "Notes saved · Zoom", nil, [.open], goes: true)
         // `live`, its audio kept until the note is final, is saved too.
