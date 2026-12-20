@@ -42,6 +42,43 @@ final class NetworkFailureTests: XCTestCase {
     }
 }
 
+// MARK: - The network's return (NetworkFailure.swift)
+
+final class NetworkPathTests: XCTestCase {
+
+    /// Whoever waits for the network goes on when it comes back, and after the limit where it was
+    /// never gone: a report that says what was known already is no return.
+    func testWaitingForTheNetwork() async {
+        defer { NetworkPath.update(isSatisfied: false) }
+        let comesAndGoes = Task {
+            while !Task.isCancelled {
+                for isUp in [false, true] {
+                    NetworkPath.update(isSatisfied: isUp)
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+        async let one: Void = NetworkPath.back(within: 86_400, settle: 0)
+        async let other: Void = NetworkPath.back(within: 86_400, settle: 0)
+        _ = await (one, other)
+        comesAndGoes.cancel()
+        await comesAndGoes.value
+
+        NetworkPath.update(isSatisfied: true)
+        let stays = Task {
+            while !Task.isCancelled {
+                NetworkPath.update(isSatisfied: true)
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        let began = ContinuousClock.now
+        await NetworkPath.back(within: 0.2, settle: 86_400)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - began, .seconds(0.2))
+        stays.cancel()
+        await stays.value
+    }
+}
+
 // MARK: - Local Network access, not offline (NetworkFailure.swift, #228)
 
 final class LocalNetworkFailureTests: XCTestCase {

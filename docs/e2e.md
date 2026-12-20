@@ -210,6 +210,15 @@ and nothing of the room recorded:
    chosen they are in a folder of their own under `Notetaker/Waiting`, and the strip asks where
    they should go. The Notetaker page lists the call; with no folder chosen as it opens it is
    the first-use screen instead.
+5. A click on the call opens its page, where the two files are heard together, in both ears. Until
+   lines are written into a note, one typed between the transcript's markers, `[00:00:04] **Me:** Hello.`,
+   is shown there, and so is anything typed between the summary's. *Summarize* then sends those
+   lines to AI Rewrite's model, as a transcript is by itself once there is one.
+
+   The transcript is made by the engine Settings › Notetaker names as the call begins, as a real
+   call's is: with a cloud engine the speech in both files is uploaded to it and billed. With
+   dictation on Apple's engine and no other picked, the strip says why there is none, and nothing
+   is sent, at a later launch neither.
 
 `defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again;
 `consentGiven` and `notesFolder`, deleted the same way, bring back the two questions of a first

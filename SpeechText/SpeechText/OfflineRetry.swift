@@ -30,12 +30,6 @@ final class OfflineRetry {
     /// Dictations saved offline and not yet transcribed — what the "No connection" notice counts.
     var pendingCount: Int { queue.pending.count }
 
-    /// How long the network has to stay up before the first retry. The path turns
-    /// satisfied as soon as an interface has an address, which is often a moment before
-    /// DNS answers — a retry sent at once would find "no network" and wait for the
-    /// next outage to end.
-    static let settleDelay: TimeInterval = 2
-
     private var queue = OfflineRetryQueue()
     private let monitor = NWPathMonitor()
     private var settleTask: Task<Void, Never>?
@@ -79,7 +73,7 @@ final class OfflineRetry {
     private func scheduleDrain() {
         settleTask?.cancel()
         settleTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.settleDelay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(NetworkPath.settleDelay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             self.settleTask = nil
             await self.drain()

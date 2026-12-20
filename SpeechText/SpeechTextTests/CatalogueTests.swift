@@ -363,7 +363,8 @@ final class StoredProviderNameTests: XCTestCase {
             "promptPresets", "defaultPresetID", "aiModeInRecordWindow",
             "appSkin", "accentColor", "technoPhosphor", "glassTransparency", "dockIconMode",
             "hotkeyLayoutVersion",
-            "notesFolder", "noteStyle", "noteLayout", "noteFileName", "callAudio", "yourNameInNotes", "consentReminder",
+            "notesFolder", "noteStyle", "noteLayout", "noteFileName", "callAudio", "callEngine", "yourNameInNotes", "consentReminder",
+            "callSummary", "callSummaryPrompt",
         ])
         XCTAssertEqual(SettingsKeys.portable.count, Set(SettingsKeys.portable).count, "listed twice")
     }

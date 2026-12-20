@@ -29,6 +29,10 @@ public final class NotetakerPageModel {
         init(_ folder: URL?) { self.folder = folder }
     }
 
+    /// Told whenever either may have changed, for the page of the one call that is open
+    /// (`CallPageModel`).
+    @ObservationIgnored var changed: () -> Void = {}
+
     private let notetaker: Notetaker
     private let folder: () -> URL?
     @ObservationIgnored private var inHand: [InHand] = []
@@ -74,6 +78,7 @@ public final class NotetakerPageModel {
                               outcome: entry.outcome, lasted: entry.outcome == nil ? nil : call.recorded)
         }
         if callsInHand != shown { callsInHand = shown }
+        changed()
     }
 
     // MARK: The list

@@ -262,6 +262,16 @@ public enum NoteEdit {
                                                              newline: note.newline))
     }
 
+    /// The two sections a summary is written into, made again in one write, and the note `final` with
+    /// it where `isFinal` says so. One that is switched off is left out.
+    static func summarizing(with summary: CallSummary, in text: String, call: UUID, isFinal: Bool, words: NoteWords, choices: NoteChoices) throws -> String {
+        let note = NoteText(text)
+        var matter = try note.callMatter(for: call)
+        if isFinal { matter.set("status", .text(NoteStatus.final.rawValue), quoting: .whenNeeded, order: CallNote.keys, newline: note.newline) }
+        let sections = [NoteSection.summary: summary.summary, .actionItems: summary.actionItems].filter { choices.sections.contains($0.key) }
+        return note.joined(matter: matter, body: NoteBody(note.body).written(sections, headings: nil, words: words, newline: note.newline))
+    }
+
     /// A speaker renamed — "Speaker 2" to "Taras": every transcript line that names them,
     /// and their entry in the participants, linked in the Obsidian style. Nothing else on
     /// those lines changes. A name typed as a link, `[[Taras]]`, is the name inside it; one
