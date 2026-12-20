@@ -1318,7 +1318,7 @@ struct AppLanguageMenu: View {
         .buttonStyle(.plain)
         .disabled(holdingWords)
         .opacity(holdingWords ? 0.5 : 1)
-        .help(holdingWords ? Text("Finish the dictation and close the Record Window first.") : Text(verbatim: ""))
+        .help(AppState.current?.holdingWordsHelp ?? Text(verbatim: ""))
         .onHover { hovering = $0 }
         .fixedSize()
         .accessibilityLabel(Text("App language"))

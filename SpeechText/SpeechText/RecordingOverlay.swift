@@ -480,7 +480,7 @@ struct StatusOverlayView: View {
 /// The notice's button, drawn here rather than `.bordered`: the notice's panel never
 /// becomes key, so a bordered button kept its inactive look and followed the system's
 /// appearance, not the notice's — dark text on techno's always-dark screen (#239).
-private struct NoticeActionButtonStyle: ButtonStyle {
+struct NoticeActionButtonStyle: ButtonStyle {
     let foreground: Color
     let fill: Color
 

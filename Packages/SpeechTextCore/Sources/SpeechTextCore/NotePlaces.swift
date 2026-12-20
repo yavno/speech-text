@@ -55,6 +55,25 @@ public struct NotePlaces: Equatable, Sendable {
         } while isTaken(note) || audio.map(isTaken) == true
     }
 
+    /// The places of a note that has its path already, as a call's journal names it, with no
+    /// search for a free name.
+    init(note: String, audio choice: NoteAudio) {
+        folder = (note as NSString).deletingLastPathComponent
+        name = ((note as NSString).lastPathComponent as NSString).deletingPathExtension
+        audioFromNote = Self.audio(choice, name: name)
+        audio = audioFromNote.map { [folder] in Self.join(folder, $0) }
+    }
+
+    /// The same places with the audio under another name in its folder, for a call whose own
+    /// name was taken there after it began. The note names the file it has.
+    func withAudio(named file: String) -> NotePlaces {
+        var places = self
+        func renamed(_ path: String) -> String { Self.join((path as NSString).deletingLastPathComponent, file) }
+        places.audio = audio.map(renamed)
+        places.audioFromNote = audioFromNote.map(renamed)
+        return places
+    }
+
     private static func audio(_ choice: NoteAudio, name: String) -> String? {
         switch choice {
         case .besideNote: name + ".m4a"
@@ -159,7 +178,7 @@ public struct NotePlaces: Equatable, Sendable {
     /// Nil when the audio is not kept in the notes folder.
     public func audioLink(style: NoteStyle) -> AudioLink? {
         guard let audio else { return nil }
-        let file = name + ".m4a"
+        let file = (audio as NSString).lastPathComponent
         let relative = audioFromNote ?? audio
         switch style {
         case .obsidian:
@@ -180,12 +199,17 @@ extension NoteStyle {
     /// Obsidian when the notes folder, or a folder above it, is a vault — it holds
     /// `.obsidian/` — and Markdown otherwise. Whether a folder exists is asked of the caller.
     public static func defaultStyle(for folder: URL, isDirectory: (URL) -> Bool) -> NoteStyle {
+        vault(of: folder, isDirectory: isDirectory) == nil ? .markdown : .obsidian
+    }
+
+    /// The vault `folder` is or is in: the nearest folder that holds `.obsidian/`, itself included.
+    static func vault(of folder: URL, isDirectory: (URL) -> Bool) -> URL? {
         var components = folder.standardizedFileURL.pathComponents
         while !components.isEmpty {
             let directory = URL(fileURLWithPath: NSString.path(withComponents: components), isDirectory: true)
-            if isDirectory(directory.appendingPathComponent(".obsidian", isDirectory: true)) { return .obsidian }
+            if isDirectory(directory.appendingPathComponent(".obsidian", isDirectory: true)) { return directory }
             components.removeLast()
         }
-        return .markdown
+        return nil
     }
 }

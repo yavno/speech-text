@@ -84,6 +84,7 @@ Neutral Spanish, addressed as *tú*, as macOS's Spanish is. Quotation marks “ 
 | Accessibility | Accesibilidad |
 | Microphone · Speech Recognition · Automation | Micrófono · Reconocimiento de voz · Automatización |
 | Local Network (the privacy setting) | Red local; the permission in a sentence: acceso a Red local |
+| Screen & System Audio Recording · System Audio Recording Only (the privacy setting and its second list) | Grabación de pantalla y del audio del sistema · Solo grabación del audio del sistema |
 | Sound | Sonido |
 | Login Items & Extensions | Ítems de inicio y extensiones |
 | menu bar · Dock · Control Center | barra de menús · Dock · Centro de control |
@@ -135,6 +136,7 @@ Addressed as *ви*, lowercase, as macOS's Ukrainian is. Quotation marks « ».
 | Accessibility | Доступність, as macOS names it; the permission in a sentence: дозвіл «Доступність» |
 | Microphone · Speech Recognition · Automation | Мікрофон · Розпізнавання мовлення · Автоматизація |
 | Local Network (the privacy setting) | Локальна мережа; the permission in a sentence: дозвіл «Локальна мережа» |
+| Screen & System Audio Recording · System Audio Recording Only (the privacy setting and its second list) | Записування системного звуку й екрана · Тільки записування системного звуку |
 | Sound | Звук |
 | Login Items & Extensions | Автозапуск і розширення |
 | menu bar · Dock · Control Center | смуга меню · Dock · Центр керування |

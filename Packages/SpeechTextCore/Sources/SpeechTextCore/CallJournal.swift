@@ -19,18 +19,29 @@ public struct CallJournalStart: Codable, Equatable, Sendable {
     /// The *Audio* choice the call began with, so that a recovery does what was chosen then
     /// and not what a setting changed since says.
     public var audio: NoteAudio
-    /// The note's path in the notes folder when the call began.
+    /// The notes folder when the call began, so that a recovery writes where the call did and
+    /// not into a folder chosen since; nil when none was chosen yet.
+    public var folder: URL?
+    /// The note's path in the notes folder when the call began. Its audio's is made from it
+    /// (`NotePlaces.init(note:audio:)`), never searched for again: a search would meet the
+    /// call's own files and name them " 2".
     public var note: String?
+    /// Who transcribes the call (`CallEngine.party`), so that a recovery sends its lines to nobody
+    /// the user was not told of as it began. Nil for a call with no transcript, and in a journal
+    /// from before this was written down.
+    public var engine: String?
 
-    public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, note: String? = nil,
-                format: Int = CallJournalStart.currentFormat) {
+    public init(id: UUID, started: NoteDate, app: String, title: String? = nil, audio: NoteAudio, folder: URL? = nil,
+                note: String? = nil, engine: String? = nil, format: Int = CallJournalStart.currentFormat) {
         self.format = format
         self.id = id
         self.started = started
         self.app = app
         self.title = title
         self.audio = audio
+        self.folder = folder
         self.note = note
+        self.engine = engine
     }
 }
 
@@ -75,7 +86,7 @@ public enum CallJournalRecord: Equatable, Sendable {
 
 /// What a journal held when it was read back.
 public struct CallJournalReplay: Equatable, Sendable {
-    /// How far a call got. Each case is a different recovery, and slice (b) acts on it.
+    /// How far a call got. Each case is a different recovery (`CallKeeping`).
     public enum Stop: Equatable, Sendable {
         /// No stop record: the call did not end, or its stop did not get as far as writing
         /// one. Its audio is whole in the journal.
@@ -90,12 +101,17 @@ public struct CallJournalReplay: Equatable, Sendable {
     public var start: CallJournalStart?
     /// The lines in the order they were first heard, each as its last record left it.
     public var lines: [CallLine] = []
+    /// How far each track is in lines, in seconds: the end of the last one it ever had, one taken
+    /// out since included. What was said after it was never cut.
+    public var cut: [CallTrack: TimeInterval] = [:]
     public var speakerNames: [Int: String] = [:]
     public var marks: [CallMark] = []
     public var ended: Date?
     public var stop: Stop = .none
     /// The whole samples each track's file holds: half a sample, cut by a crash, is none.
     public var samples: [CallTrack: Int] = [:]
+    /// The lines a note shows: one that still waits for its text has nothing to say.
+    var settled: [CallLine] { lines.filter { $0.missing != .waiting } }
     /// The bytes of the whole lines that were read; what follows is the record a crash cut,
     /// or nothing.
     public var recordBytes = 0
@@ -166,6 +182,55 @@ public enum CallJournal {
         try records.synchronize()
     }
 
+    /// A record added to a journal whose writer has closed: a line that came once the recording had
+    /// ended. A last record cut short, by a crash or a full disk, is cut away first, as `stop`
+    /// does it. Never after a stop, which the caller writes only when no line is to come.
+    static func append(_ record: CallJournalRecord, to directory: URL) throws {
+        let file = try FileHandle(forUpdating: recordsURL(in: directory))
+        defer { try? file.close() }
+        let end = try file.seekToEnd()
+        try file.seek(toOffset: max(end, 1) - 1)
+        if try file.read(upToCount: 1) != Data([0x0A]) {
+            try file.truncate(atOffset: UInt64(replay(directory: directory).recordBytes))
+            try file.seekToEnd()
+        }
+        try file.write(contentsOf: encode(record))
+    }
+
+    /// The journal with its stop taken back, for a call whose stop names a file that is not the
+    /// one that was kept: it is stopped again once its audio is kept again. Replaced whole, as
+    /// `moved` does it.
+    static func reopen(_ directory: URL) throws {
+        let url = recordsURL(in: directory)
+        let records = try Data(contentsOf: url)
+        let read = records.prefix(try replay(directory: directory).recordBytes)
+        let last = read.dropLast().lastIndex(of: 0x0A).map { $0 + 1 } ?? read.startIndex
+        guard case .record(.stop) = decode(read[last...].dropLast()) else { return }
+        try Data(read[..<last]).write(to: url, options: .atomic)
+    }
+
+    /// The journal of a call whose note was moved to another folder: its start naming the new
+    /// place, and its stop the audio's new one when `audio` is given. Whoever opens the journal
+    /// next — a recovery, the note's last write — looks where it says. The one time records are
+    /// written over rather than added to, so the file is replaced whole: a crash leaves the old
+    /// one or the new one. Every line between the two is kept as it is.
+    static func moved(_ directory: URL, folder: URL, note: String, audio: URL?) throws {
+        let url = recordsURL(in: directory)
+        let records = try Data(contentsOf: url)
+        guard let first = records.firstIndex(of: 0x0A), case .record(.start(var start)) = decode(records[..<first]) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        (start.folder, start.note) = (folder, note)
+        var rest = records[(first + 1)...].prefix(try replay(directory: directory).recordBytes - first - 1)
+        if let audio {
+            let last = rest.dropLast().lastIndex(of: 0x0A).map { $0 + 1 } ?? rest.startIndex
+            if case .record(.stop(.some)) = decode(rest[last...].dropLast()) {
+                rest = rest[..<last] + (try encode(.stop(audio: audio)))
+            }
+        }
+        try (encode(.start(start)) + rest).write(to: url, options: .atomic)
+    }
+
     /// A journal read back from its records and the length of each track's file. A record
     /// is whole once its line feed is written; the piece after the last one is the record a
     /// crash cut, and is not read. A whole line this version cannot read — a later version's
@@ -205,6 +270,7 @@ public enum CallJournal {
                     order.append(line.id)
                 }
                 latest[line.id] = line
+                replay.cut[line.track] = max(replay.cut[line.track] ?? 0, line.end)
             case .lineRemoved(let id):
                 if let index = place.removeValue(forKey: id) { order[index] = nil }
                 latest[id] = nil
@@ -374,10 +440,20 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// files it made and no others, so that the folder can be tried again; and a start that no
     /// replay could read back — another version's format, a time that is no number — is refused
     /// before any is made.
-    public init(directory: URL, start: CallJournalStart) throws {
+    public convenience init(directory: URL, start: CallJournalStart) throws {
+        try self.init(directory: directory, start: start) { try $0.write(contentsOf: $1) }
+    }
+
+    /// How bytes reach a file: a test's way to a disk that fills up.
+    typealias Write = @Sendable (FileHandle, Data) throws -> Void
+
+    private let write: Write
+
+    init(directory: URL, start: CallJournalStart, write: @escaping Write) throws {
         guard start.format == CallJournalStart.currentFormat else { throw CallJournalError.laterFormat(start.format) }
         let first = try CallJournal.encode(.start(start))
         self.directory = directory
+        self.write = write
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         var made: [URL] = []
@@ -484,7 +560,7 @@ public final class CallJournalWriter: @unchecked Sendable {
     /// would be read a byte off. So the file is cut back to its last whole one; and where that
     /// fails too, nothing more is written to it until it is, each write trying the cut first and
     /// throwing what stopped it.
-    private func append(_ data: some DataProtocol, to handle: FileHandle) throws {
+    private func append(_ data: Data, to handle: FileHandle) throws {
         let file = ObjectIdentifier(handle)
         let length = lengths[file] ?? 0
         if torn.contains(file) {
@@ -492,7 +568,7 @@ public final class CallJournalWriter: @unchecked Sendable {
             torn.remove(file)
         }
         do {
-            try handle.write(contentsOf: data)
+            try write(handle, data)
             lengths[file] = length + UInt64(data.count)
         } catch {
             do { try handle.truncate(atOffset: length) } catch { torn.insert(file) }
