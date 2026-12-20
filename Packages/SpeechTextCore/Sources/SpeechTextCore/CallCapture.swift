@@ -65,20 +65,61 @@ public struct CallTracks: Equatable, Sendable {
 
 /// What an audio file turned out to hold once it was opened again and read to its end.
 public struct CallAudioFile: Equatable, Sendable {
+    /// What the container says of its length, in frames, as its writer recorded it.
+    public struct Recorded: Equatable, Sendable {
+        /// The frames of the recording itself.
+        public var valid: Int
+        /// What AAC put before the sound, and after it to fill the last packet. A decoder takes
+        /// both off by this very record, or leaves them in.
+        public var priming: Int
+        public var remainder: Int
+
+        public init(valid: Int, priming: Int, remainder: Int) {
+            (self.valid, self.priming, self.remainder) = (valid, priming, remainder)
+        }
+    }
+
     public var channels: Int
-    /// Its length in samples at 16 kHz, whatever rate it was written at.
+    /// How many samples it decoded to at 16 kHz, counted as they were read.
     public var samples: Int
-    /// The channels that decoded to nothing but silence, every sample zero at 16 bits.
+    public var recorded: Recorded
+    /// The channels that decoded to no sound: nothing louder than what the other channel leaves
+    /// in an empty one (`CallKeeping.leak`).
     public var silent: Set<CallTrack>
 
-    public init(channels: Int, samples: Int, silent: Set<CallTrack>) {
-        self.channels = channels
-        self.samples = samples
-        self.silent = silent
+    public init(channels: Int, samples: Int, recorded: Recorded, silent: Set<CallTrack>) {
+        (self.channels, self.samples, self.recorded, self.silent) = (channels, samples, recorded, silent)
+    }
+
+    /// Whether every packet of a recording of `length` samples is there: the container says it
+    /// holds exactly that many, and it decoded to that many, or to that many with what AAC added
+    /// still on it at either end or at both.
+    ///
+    /// Measured at 64 kbit/s on macOS 27.0.1, 2026-12-15, and on no other: files of every length
+    /// from one sample to two hours say their length exactly and decode to exactly that. A packet
+    /// that is spoiled decodes, with no error, to none of its 1,024 frames, while the container
+    /// goes on saying what it said; the file then reads short by those less the remainder, which
+    /// can be a single sample. So no shorter count passes, by however little, nor any other
+    /// longer one: from a decoder that takes nothing off, a file with a packet gone is longer
+    /// than the recording too.
+    ///
+    /// Of a macOS nobody measured it assumes that the writer records these three numbers truly,
+    /// as `kAudioFilePropertyPacketTableInfo` is there to hold them, and that a decoder takes an
+    /// end off whole or leaves it whole. Where that does not hold every call is refused and stays
+    /// in its journal. From a decoder that takes nothing off, three packets gone from a file
+    /// whose remainder is exactly 960 would pass: 2,112 + 960 is three packets.
+    ///
+    /// It finds a packet that is gone and not a sound that is wrong: of 60 files with one byte
+    /// changed, 49 still read back at the right length. Nothing here compares the sound with the
+    /// journal's. What guards the file once it has passed is that the kept copy has to be this
+    /// one byte for byte (`CallKeeping`).
+    func isWhole(_ length: Int) -> Bool {
+        let (priming, remainder) = (recorded.priming, recorded.remainder)
+        return recorded.valid == length && [0, priming, remainder, priming + remainder].contains(samples - length)
     }
 }
 
-/// Makes the file that is kept of a call. It is the app's, since it needs AVFoundation.
+/// Makes the file that is kept of a call (`AACCallEncoder`).
 ///
 /// Two calls and not one that answers for itself: the journal's audio is deleted on the
 /// strength of `read`, so what an encoder believes it wrote is no answer. `read` opens the
@@ -89,8 +130,8 @@ public protocol CallAudioEncoder: Sendable {
     /// the file is closed.
     func encode(_ tracks: CallTracks, to url: URL) async throws
 
-    /// What the file at `url` holds, from its decoded samples and not from its header: how many
-    /// there are, and which channels hold no sound at all. A file of the right length can still
+    /// What the file at `url` holds: how many samples it says it has, how many it decodes to, and
+    /// which channels hold no sound at all, the last two from the samples themselves. A file of the right length can still
     /// be silence — an encoder fed the wrong buffer, a channel never filled — and the journal's
     /// audio would be deleted for it, so a channel that is silent where the journal's track was
     /// heard is refused (`CallKeeping.audible`).
@@ -114,7 +155,8 @@ public enum CallTrouble: Equatable, Sendable {
     /// not mounted.
     case outOfReach
 
-    init(writing error: Error) {
+    /// What a write that failed is to be called.
+    public init(writing error: Error) {
         self = Self.isDiskFull(error as NSError) ? .diskFull : .writeFailed
     }
 

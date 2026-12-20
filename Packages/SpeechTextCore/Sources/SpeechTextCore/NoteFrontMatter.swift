@@ -90,7 +90,7 @@ public struct FrontMatter: Equatable, Sendable {
         guard let first = written.first else { return true }
         if first == "#" { return false }
         if first == "\"" || first == "'" { return text.isEmpty }
-        return ["null", "Null", "NULL", "~"].contains(text)
+        return Self.nulls.contains(text)
     }
 
     /// The list under `key` when every item in it is text: quoted, or plain and read by YAML as
@@ -100,6 +100,16 @@ public struct FrontMatter: Equatable, Sendable {
         else { return nil }
         return list
     }
+
+    /// The list under `key` without its nulls, as a person means a list: an unquoted `null` in it
+    /// is nothing, and a quoted one the word.
+    func listWithoutNulls(_ key: String) -> [String]? {
+        guard case .list(let list)? = items.first(where: { $0.key == key }).flatMap({ Self.value(of: $0.raw, dropsNulls: true) })
+        else { return nil }
+        return list
+    }
+
+    private static let nulls: Set<String> = ["null", "Null", "NULL", "~"]
 
     var raw: String { items.map(\.raw).joined() }
 
@@ -189,7 +199,7 @@ public struct FrontMatter: Equatable, Sendable {
         return nil
     }
 
-    private static func value(of raw: String, textOnly: Bool = false) -> Value? {
+    private static func value(of raw: String, textOnly: Bool = false, dropsNulls: Bool = false) -> Value? {
         let lines = physicalLines(Substring(raw)).map { scalars(lineContent($0)) }
         guard let first = lines.first, let (_, after) = keyAndValue(first) else { return nil }
         var rest = trimmed(after)
@@ -208,12 +218,13 @@ public struct FrontMatter: Equatable, Sendable {
                       item.count == 1 || isSpace(item[item.startIndex + 1]) else { return nil }
                 guard let value = scalar(item.dropFirst()) else { return nil }
                 if textOnly, !isQuoted(item.dropFirst()), needsQuotes(value, inList: false) { return nil }
+                if dropsNulls, !isQuoted(item.dropFirst()), nulls.contains(value) { continue }
                 list.append(value)
             }
             return .list(list)
         }
         guard more.isEmpty else { return nil }
-        if rest.first == "[" { return flowList(rest, textOnly: textOnly).map(Value.list) }
+        if rest.first == "[" { return flowList(rest, textOnly: textOnly, dropsNulls: dropsNulls).map(Value.list) }
         return scalar(rest).map(Value.text)
     }
 
@@ -298,7 +309,7 @@ public struct FrontMatter: Equatable, Sendable {
     }
 
     /// `[a, "b, c", 'd']`, or nil for a list with a list or a map inside it.
-    private static func flowList(_ text: Scalars, textOnly: Bool = false) -> [String]? {
+    private static func flowList(_ text: Scalars, textOnly: Bool = false, dropsNulls: Bool = false) -> [String]? {
         var body = text.dropFirst()
         var items: [String] = []
         while true {
@@ -317,7 +328,7 @@ public struct FrontMatter: Equatable, Sendable {
                 let end = body.firstIndex { $0 == "," || $0 == "]" } ?? body.endIndex
                 guard let value = scalar(body[..<end]) else { return nil }
                 if textOnly, needsQuotes(value, inList: true) { return nil }
-                items.append(value)
+                if !dropsNulls || !nulls.contains(value) { items.append(value) }
                 body = body[end...]
             }
             if body.first == "," { body = body.dropFirst() } else if body.first != "]" { return nil }

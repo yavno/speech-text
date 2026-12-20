@@ -12,9 +12,20 @@ public enum CallPhase: Equatable, Sendable {
     case ended
 }
 
+/// Who ended a recording.
+public enum CallEnding: Equatable, Sendable {
+    /// The user: a stop, or a quit or an update they agreed to.
+    case asked
+    /// The Mac going to sleep.
+    case sleep
+    /// A write that failed (`CallSession.trouble`).
+    case trouble(CallTrouble)
+}
+
 /// One call while it is recorded: its two captures go through the timeline into the journal,
-/// and its note is written as `recording`. It ends by closing the journal and no more; what
-/// becomes of the journal is `CallKeeping`'s, the same after a stop as after a crash.
+/// and its note is written as `recording`, with the lines a `CallTranscriptionQueue` makes of the
+/// journal, where there is one. It ends by closing the journal and no more; what becomes of the
+/// journal is `CallKeeping`'s, the same after a stop as after a crash.
 ///
 /// Every call is synchronous and may come from any thread, so that a quit or the Mac going to
 /// sleep can close the journal before it lets go. `Notetaker` makes it and keeps it.
@@ -30,11 +41,18 @@ public enum CallPhase: Equatable, Sendable {
 public final class CallSession: @unchecked Sendable {
     /// What the journal opened with; `start.id` is the note's id.
     public let start: CallJournalStart
+    /// The notes folder that was chosen when the call began. `start.folder` is nil where this is
+    /// not when the folder did not answer in time: the call then goes on as with one away.
+    public let chosenFolder: URL?
+    /// Whether the call began without the folder chosen for it. Its note waits as with a folder
+    /// that is away, but nothing was written to that folder, so nothing is said to have failed
+    /// there.
+    public var beganWithoutItsFolder: Bool { start.folder == nil && chosenFolder != nil }
 
     private let sources: [(track: CallTrack, source: CallAudioSource)]
     private let clock: CallClock
     private let writer: CallJournalWriter
-    private let keeping: CallKeeping
+    let keeping: CallKeeping
     /// The note's writes, in order and off the audio's way: a notes folder on a slow volume
     /// holds up neither a buffer nor a pause.
     private let notes = DispatchQueue(label: "SpeechText.CallSession.notes", qos: .utility)
@@ -44,32 +62,44 @@ public final class CallSession: @unchecked Sendable {
     private var timeline: CallTimeline
     private var stopAsked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// What the timeline placed and the journal took, which after a failed write is less.
+    private var journaled: [CallTrack: Int] = [:]
+    private var queue: CallTranscriptionQueue?
 
     /// What the session shows of itself.
     private struct Shown {
         var phase = CallPhase.recording
         var trouble: CallTrouble?
         var missing: Set<CallTrack> = []
+        var ending: CallEnding?
         /// The timeline as it was at the last pause, resume or end, all that a time is read from.
         var timeline: CallTimeline
         /// What becomes of the call (`Notetaker.outcome(of:)`), kept here so that it lasts as long
         /// as someone can ask.
         var outcome: Task<CallOutcome, Never>?
+        var transcript = CallTranscript()
+        var writes: NoteWrites
+        var engineLack: CallEngine.Lack?
+        var sent: String?
     }
 
     private let showing = NSLock()
     private var shown: Shown
 
     init(start: CallJournalStart, microphone: CallAudioSource, call: CallAudioSource, clock: CallClock,
-         writer: CallJournalWriter, keeping: CallKeeping) {
+         writer: CallJournalWriter, keeping: CallKeeping, chosenFolder: URL?, noteSeconds: TimeInterval = STTTuning.callNoteSeconds) {
         self.start = start
+        self.chosenFolder = chosenFolder
         sources = [(.microphone, microphone), (.call, call)]
         self.clock = clock
         self.writer = writer
         self.keeping = keeping
         timeline = CallTimeline(start: clock.hostTime())
-        shown = Shown(timeline: timeline)
+        shown = Shown(timeline: timeline, writes: NoteWrites(seconds: noteSeconds))
     }
+
+    /// The call's title, or its app when no calendar named it.
+    public var name: String { start.title ?? start.app }
 
     public var phase: CallPhase { showing.withLock { shown.phase } }
 
@@ -78,8 +108,31 @@ public final class CallSession: @unchecked Sendable {
     /// of what was recorded last.
     public var trouble: CallTrouble? { showing.withLock { shown.trouble } }
 
+    /// Who ended the recording; nil until a stop begins.
+    public var ending: CallEnding? { showing.withLock { shown.ending } }
+
     /// The tracks whose capture could not start: the call is recorded without them.
     public var missing: Set<CallTrack> { showing.withLock { shown.missing } }
+
+    /// What was said so far: every line, those that still wait for their text included. It goes on
+    /// changing after the recording has ended, until the last line is in.
+    public var transcript: CallTranscript { showing.withLock { shown.transcript } }
+
+    /// Why the call has no transcript at all; nil for one that has an engine to make it.
+    public internal(set) var engineLack: CallEngine.Lack? {
+        get { showing.withLock { shown.engineLack } }
+        set { showing.withLock { shown.engineLack = newValue } }
+    }
+
+    /// Where what is said is sent, for the call's first seconds (`STTTuning.callSentSeconds`): the
+    /// engine may be another than the one its user last read about.
+    public internal(set) var sent: String? {
+        get { recorded < STTTuning.callSentSeconds ? showing.withLock { shown.sent } : nil }
+        set { showing.withLock { shown.sent = newValue } }
+    }
+
+    /// What is wrong with the call's lines at this moment.
+    public var linesTrouble: CallLinesTrouble? { engineLack.map { .noEngine($0) } ?? transcript.trouble(at: recorded) }
 
     /// How long the recording is, pauses cut out.
     public var recorded: TimeInterval {
@@ -128,12 +181,16 @@ public final class CallSession: @unchecked Sendable {
         let writes = timeline.place(track, hostTime: buffer.hostTime, frameCount: buffer.samples.count, now: now)
         do {
             try buffer.samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
+            journaled[track] = timeline.written[track]
+            // A buffer left out for a pause says that everything before the pause has come.
+            if phase == .paused, writes.isEmpty { queue?.pause(track) } else if let samples = journaled[track] { queue?.wrote(track, upTo: samples) }
         } catch {
             // The recording ends here (`CallTimeline.place`): nothing more goes to either track.
             // The stop waits for this very delivery to return, so it is made from another thread.
             fail(error)
             dlog("Notetaker", "the journal could not be written, stopping: \(logged(error))", level: .error)
-            DispatchQueue.global(qos: .userInitiated).async { self.stop() }
+            // Not the shared queue's, which questions to a folder that hangs may hold.
+            DispatchQueue(label: "SpeechText.CallSession.stop", qos: .userInitiated).async { self.stop() }
         }
     }
 
@@ -159,6 +216,7 @@ public final class CallSession: @unchecked Sendable {
         lock.withLock {
             guard phase == .paused, !stopAsked else { return }
             timeline.resume(at: now, now: now)
+            for track in CallTrack.allCases { queue?.pause(track) }
             show(.recording)
         }
     }
@@ -168,11 +226,15 @@ public final class CallSession: @unchecked Sendable {
     /// stop, the Mac about to sleep, and a quit, logout or shutdown that goes ahead are all
     /// this. The file and the note come after it (`Notetaker.outcome(of:)`), and a process that
     /// ends before they do leaves them to the next launch.
-    public func stop() {
+    ///
+    /// `ending` is who asks. A write that failed before they did has ended the recording already,
+    /// and its own stop may come second.
+    public func stop(_ ending: CallEnding = .asked) {
         let asked = clock.hostTime(), date = clock.date()
         stopping.lock()
         defer { stopping.unlock() }
         guard phase != .ended else { return }
+        showing.withLock { shown.ending = shown.trouble.map { .trouble($0) } ?? ending }
         lock.withLock { stopAsked = true }
         for (track, source) in sources where !missing.contains(track) { source.stop() }
 
@@ -183,7 +245,10 @@ public final class CallSession: @unchecked Sendable {
         let owed = timeline.end(at: asked, now: clock.hostTime())
         if trouble == nil {
             do {
-                for (track, count) in owed { try writer.appendSilence(count, to: track) }
+                for (track, count) in owed {
+                    try writer.appendSilence(count, to: track)
+                    journaled[track] = timeline.written[track]
+                }
             } catch {
                 fail(error)
             }
@@ -198,6 +263,7 @@ public final class CallSession: @unchecked Sendable {
         }
         writer.close()
         show(.ended)
+        queue.map(endLines)
         let waiting = waiters
         waiters = []
         lock.unlock()
@@ -219,23 +285,97 @@ public final class CallSession: @unchecked Sendable {
     }
 
     /// Returns once every write of the note asked for so far is done.
-    func notesWritten() async {
+    public func notesWritten() async {
         await withCheckedContinuation { waiter in notes.async { waiter.resume() } }
     }
 
-    /// The note while the call runs: at the start and at every pause, and the stop's writes come
-    /// after. The write every 15 s is for lines that have settled, and there are none yet.
-    func writeNote() {
-        notes.async { [self] in
+    // MARK: Its lines
+
+    /// Has `queue` make the call's lines, from its first second on whenever this is called: it reads
+    /// the journal, and has only to be told how far that goes.
+    func transcribe(with queue: CallTranscriptionQueue) {
+        lock.withLock {
+            self.queue = queue
+            if phase == .ended { endLines(queue) } else { tell(queue) }
+        }
+    }
+
+    private func tell(_ queue: CallTranscriptionQueue) {
+        for (track, samples) in journaled { queue.wrote(track, upTo: samples) }
+    }
+
+    private func endLines(_ queue: CallTranscriptionQueue) {
+        tell(queue)
+        queue.end()
+    }
+
+    /// A line's record for the journal; nil once the recording has ended and its writer is closed,
+    /// and false when the disk did not take it.
+    func record(_ record: CallJournalRecord) -> Bool? {
+        do {
+            try writer.record(record)
+            return true
+        } catch CallJournalError.stopped {
+            return nil
+        } catch {
+            dlog("Notetaker", "a line could not be journaled: \(logged(error))", level: .error)
+            return false
+        }
+    }
+
+    /// The transcript has changed, with a line settled or not: the note is written for those that
+    /// have.
+    func show(_ transcript: CallTranscript, settled: Bool) {
+        let due = showing.withLock {
+            shown.transcript = transcript
+            return settled ? shown.writes.settled() : nil
+        }
+        if let due { writeNote(at: due) }
+    }
+
+    /// The note while the call runs: at the start, at every pause and for the lines that come, and
+    /// the stop's writes come after. `due` is a write for lines, at its time.
+    func writeNote(at due: DispatchTime? = nil) {
+        notes.asyncAfter(deadline: due ?? .now()) { [self] in
             // A pause held up past the stop asks for its write too late: the note is the stop's
             // from then on. One that began before waits its turn in `waitUntilEnded`.
             guard phase != .ended else { return }
+            let lines = showing.withLock { shown.writes.begins(due) ? shown.transcript.lines : nil }
+            guard let lines else { return }
+            // Its user may have renamed it since the last time.
+            var keeping = keeping
+            keeping.noteName = keeping.renamed(start, by: .now() + Notetaker.folderPatience)
             do {
-                _ = try keeping.write(CallJournalReplay(start: start), status: .recording, audio: false)
+                _ = try keeping.write(CallJournalReplay(start: start, lines: lines), status: .recording, audio: false)
             } catch {
                 // The journal holds the call; the note is written again at the next pause or stop.
                 dlog("Notetaker", "the note could not be written: \(logged(error))", level: .error)
             }
         }
+    }
+}
+
+/// When a call's note is written for the lines that come, while it is recorded and after: no more
+/// often than every `seconds`, whatever else has it written, and always for the last of them.
+struct NoteWrites {
+    let seconds: TimeInterval
+    private var last: DispatchTime
+    private var due: DispatchTime?
+
+    init(seconds: TimeInterval, now: DispatchTime = .now()) { (self.seconds, last) = (seconds, now) }
+
+    /// A line has settled: when to write for it, or nil when a write on its way will have it.
+    mutating func settled() -> DispatchTime? {
+        guard due == nil else { return nil }
+        due = last + seconds
+        return due
+    }
+
+    /// Whether the write that was due then, or that is for something else, is to be made now. One
+    /// that another came before is not: the lines since have a later one of their own.
+    mutating func begins(_ due: DispatchTime? = nil, now: DispatchTime = .now()) -> Bool {
+        guard due == nil || due == self.due else { return false }
+        (last, self.due) = (now, nil)
+        return true
     }
 }

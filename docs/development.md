@@ -29,10 +29,10 @@ The app is built with the **hardened runtime** in both configurations, because n
 
 | Entitlement | Used by |
 |---|---|
-| `com.apple.security.device.audio-input` | the microphone (`AVAudioEngine`) |
+| `com.apple.security.device.audio-input` | the microphone (`AVAudioEngine`); carried for the sound of a call too, as Apple's sample of a tap does (below) |
 | `com.apple.security.automation.apple-events` | the AppleScript fallback that brings the target app back to the front before a paste (`PasteService.activateApp`) |
 
-Accessibility (the ⌘V paste and reading the focused field) and speech recognition need no entitlement: macOS gates them through its privacy prompts alone. Adding a feature that touches another protected resource — the camera, location, the calendar, JIT-compiled code — means adding its entitlement here, or it fails only in signed builds. See [releasing.md](releasing.md) for how a release is signed and notarized.
+Accessibility (the ⌘V paste and reading the focused field) and speech recognition need no entitlement: macOS gates them through its privacy prompts alone. The tap on what the Mac plays has none of its own either: Apple's list of the hardened runtime's entitlements names no other for sound, and Apple's sample of a tap, built with the hardened runtime, carries `audio-input` and a usage string (both read 2026-12-17). Whether a tap would do without `audio-input` was not tried. Adding a feature that touches another protected resource — the camera, location, the calendar, JIT-compiled code — means adding its entitlement here, or it fails only in signed builds. See [releasing.md](releasing.md) for how a release is signed and notarized.
 
 ## Hooks
 
