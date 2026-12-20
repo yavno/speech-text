@@ -9,8 +9,9 @@ import SpeechTextCore
 
 /// What the strip shows: there is one, and it says one thing at a time.
 enum NotetakerStrip: Equatable {
-    /// The question before a recording (decision 35).
-    case consent
+    /// The question before a recording (decision 35), with where what is said will go
+    /// (`CallEngine.line`): for whoever starts from the menu it is the first that says so.
+    case consent(String)
     case banner(CallBanner)
 }
 
@@ -77,7 +78,7 @@ struct NotetakerStripView: View {
     @ViewBuilder
     private var content: some View {
         switch strip {
-        case .consent: consent
+        case .consent(let engine): consent(engine)
         case .banner(let banner): line(banner)
         }
     }
@@ -105,6 +106,7 @@ struct NotetakerStripView: View {
         case .open: "doc.text"
         case .chooseFolder: "folder"
         case .tryAgain: "arrow.clockwise"
+        case .openSettings: "gear"
         }
     }
 
@@ -121,44 +123,56 @@ struct NotetakerStripView: View {
             mark(banner)
                 .frame(width: 20)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                if skin == .techno {
-                    title(banner, size: 11)
-                    if let time = banner.time { Text(verbatim: time).font(font(20, .medium)).foregroundStyle(techno.phosphor).monospacedDigit() }
-                } else {
-                    HStack(spacing: 4) {
-                        title(banner, size: 12)
-                        if let time = banner.time {
-                            Text(verbatim: "· \(time)").font(font(12, .semibold)).foregroundStyle(ink).monospacedDigit().fixedSize()
-                        }
-                    }
-                }
-                if let detail = banner.detail {
-                    Text(verbatim: detail)
-                        .font(font(11))
-                        .foregroundStyle(faint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: 7) {
+                words(banner)
+                // Under the words that send there, which need the width that the buttons beside them have left.
+                if banner.buttons.contains(.openSettings) { textButton(.openSettings) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: [banner.title, banner.detail].compactMap { $0 }.joined(separator: ". ")))
-            .accessibilityValue(Text(verbatim: banner.time ?? ""))
 
-            ForEach(banner.buttons.filter { skin == .minimal || !Self.keys.contains($0) }, id: \.self) { button in
+            ForEach(banner.buttons.filter { $0 != .openSettings && (skin == .minimal || !Self.keys.contains($0)) }, id: \.self) { button in
                 if button == .close {
                     CloseMark(label: button.title) { press(.close) }
                 } else {
-                    Button { press(button) } label: { Text(verbatim: button.title) }
-                        .buttonStyle(buttonStyle)
-                        .fixedSize()
-                        .pointingHandCursor()
+                    textButton(button)
                 }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(minHeight: skin == .techno ? 64 : 52)
+    }
+
+    private func textButton(_ button: CallBanner.Button) -> some View {
+        Button { press(button) } label: { Text(verbatim: button.title) }
+            .buttonStyle(buttonStyle)
+            .fixedSize()
+            .pointingHandCursor()
+    }
+
+    private func words(_ banner: CallBanner) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if skin == .techno {
+                title(banner, size: 11)
+                if let time = banner.time { Text(verbatim: time).font(font(20, .medium)).foregroundStyle(techno.phosphor).monospacedDigit() }
+            } else {
+                HStack(spacing: 4) {
+                    title(banner, size: 12)
+                    if let time = banner.time {
+                        Text(verbatim: "· \(time)").font(font(12, .semibold)).foregroundStyle(ink).monospacedDigit().fixedSize()
+                    }
+                }
+            }
+            if let detail = banner.detail {
+                Text(verbatim: detail)
+                    .font(font(11))
+                    .foregroundStyle(faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: [banner.title, banner.detail].compactMap { $0 }.joined(separator: ". ")))
+        .accessibilityValue(Text(verbatim: banner.time ?? ""))
     }
 
     private func title(_ banner: CallBanner, size: CGFloat) -> some View {
@@ -192,7 +206,7 @@ struct NotetakerStripView: View {
 
     // MARK: Before a recording
 
-    private var consent: some View {
+    private func consent(_ engine: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: CallConsentWords.title).font(font(13, .semibold)).foregroundStyle(ink)
@@ -217,6 +231,8 @@ struct NotetakerStripView: View {
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ink.opacity(0.07)))
+            Text(verbatim: engine).font(font(11)).foregroundStyle(faint)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button { answer(false) } label: { Text(verbatim: CallConsentWords.cancel) }

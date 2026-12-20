@@ -5,8 +5,8 @@ import SwiftUI
 import AppKit
 import SpeechTextCore
 
-/// Settings › Notetaker: where a call's note goes and what it looks like, and how often the user
-/// is asked to tell the others. Reached only with the Notetaker's switch on
+/// Settings › Notetaker: where a call's note goes and what it looks like, what transcribes a call,
+/// and how often the user is asked to tell the others. Reached only with the Notetaker's switch on
 /// (`SettingsCategory.shown`).
 struct NotetakerSettingsPage: View {
     let notetaker: NotetakerController
@@ -33,10 +33,10 @@ struct NotetakerSettingsPage: View {
     var body: some View {
         Group {
             SettingsGroup(title: "Notes") {
-                folderRow
+                NotesFolderRow(notetaker: notetaker) { window.window }
                 if let status, !status.waiting.isEmpty {
                     SettingsDivider()
-                    waitingRow(status)
+                    WaitingNotesRow(notetaker: notetaker, status: status)
                 }
                 SettingsDivider()
                 styleRow
@@ -50,6 +50,12 @@ struct NotetakerSettingsPage: View {
                 SettingsRow(title: "Your name", detail: "How notes name you. Left empty, you are “Me”.") {
                     NotetakerField(text: $yourName, prompt: "Me", label: "Your name")
                 }
+            }
+            SettingsGroup(title: "Transcript") {
+                CallEngineRow(isRecording: notetaker.isRecording)
+            }
+            SettingsGroup(title: "Summary") {
+                CallSummaryRow()
             }
             SettingsGroup(title: "When a call starts") {
                 consentRow
@@ -66,38 +72,8 @@ struct NotetakerSettingsPage: View {
 
     // MARK: Rows
 
-    private var folderRow: some View {
-        SettingsRow(title: "Folder", detailText: folderDetail) {
-            Button("Choose…") { notetaker.chooseFolder(in: window.window) }
-                .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
-        }
-    }
-
-    private var folderDetail: Text {
-        guard let shown = settings.folderShown(home: NSHomeDirectory()) else {
-            return Text("Not chosen yet. Notes are kept on this Mac, and SpeechText asks where they go after a call.")
-        }
-        return status?.isThere != false ? Text(verbatim: shown)
-            : Text("\(shown) — not available now. New notes are kept on this Mac.")
-    }
-
-    private func waitingRow(_ status: NotesFolderStatus) -> some View {
-        SettingsRow(title: "Notes kept on this Mac", detailText: waitingDetail(status)) {
-            Button("Move to Folder") { Task { await notetaker.moveWaitingNotes() } }
-                .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
-                .disabled(!status.isThere || notetaker.isMoving)
-        }
-    }
-
-    private func waitingDetail(_ status: NotesFolderStatus) -> Text {
-        if settings.folder == nil { return Text("\(status.waiting.count) notes wait here until you choose a folder.") }
-        if !status.isThere { return Text("\(status.waiting.count) notes can be moved once your folder is available.") }
-        return status.couldNotMove ? Text("\(status.waiting.count) notes couldn't be moved and are still on this Mac.")
-            : Text("\(status.waiting.count) notes can be moved to your folder.")
-    }
-
     private var styleRow: some View {
-        SettingsRow(title: "Note style", detail: styleDetail) {
+        SettingsRow(title: "Note style", detail: settings.styleDetail(status)) {
             Picker("Note style", selection: $style.known(settings.style?.rawValue ?? "")) {
                 Text("Automatic").tag("")
                 Divider()
@@ -107,18 +83,6 @@ struct NotetakerSettingsPage: View {
             }
             .labelsHidden()
             .fixedSize()
-        }
-    }
-
-    private var styleDetail: LocalizedStringKey {
-        switch settings.style {
-        case .obsidian: "With links to people and the audio playing inside the note, as Obsidian has them."
-        case .markdown: "With a link to the audio that any Markdown app opens."
-        case .plain: "Names and files are written out, with no links."
-        case nil where settings.folder == nil || status == nil: "Follows the folder: Obsidian in an Obsidian vault, Markdown anywhere else."
-        case nil where status?.isThere == false: "Follows the folder, which isn't available now."
-        case nil: status?.style == .obsidian ? "Obsidian now, because the folder is in an Obsidian vault."
-            : "Markdown now, because the folder isn't in an Obsidian vault."
         }
     }
 
@@ -168,6 +132,107 @@ struct NotetakerSettingsPage: View {
             }
             .labelsHidden()
             .fixedSize()
+        }
+    }
+}
+
+/// The engine that transcribes calls, what it is sent and what that costs, or why calls have no
+/// transcript (`CallEngine`). A view of its own, so that the Dictionary and the keys are not read
+/// again for every letter typed into the page's fields.
+struct CallEngineRow: View {
+    let isRecording: Bool
+    @AppStorage(SettingsKeys.callEngine) private var stored = ""
+
+    var body: some View {
+        let picked = NotetakerSettings { [SettingsKeys.callEngine: stored][$0] }.engine, engines = CallEngine.choices(picked)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: "Speech engine") {
+                Picker("Speech engine", selection: $stored.known(picked?.rawValue ?? "")) {
+                    Text("Same as dictation (\(engines.dictations.name))").tag("")
+                    Divider()
+                    ForEach(engines.offered) { engine in Text(verbatim: engine.name).tag(engine.id.rawValue) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            SettingsNote(Text(verbatim: engines.calls.detail))
+                .padding(.bottom, isRecording ? 4 : 11)
+            if isRecording {
+                SettingsNote("A change is for the next call. The one being recorded keeps the engine it began with.")
+                    .padding(.bottom, 11)
+            }
+        }
+    }
+}
+
+/// Settings › Privacy & Data: what of a call leaves this Mac, with the engine calls have now, and
+/// that a call from before a change is not held to it: whoever changed it to have nothing sent looks here.
+struct CallsSentRow: View {
+    var body: some View {
+        SettingsRow(title: "Your calls", detailText: Text(verbatim: CallEngine.current(NotetakerController.settings.engine).sent + " ")
+            + Text("A call begun with an engine is finished with it, or with a model on this Mac, whatever you pick later.") + Text(verbatim: " ")
+            + Text("The recording and the note are kept on this Mac, in the folder you choose. If a cloud service syncs that folder, they go there too."))
+    }
+}
+
+// MARK: - What the Notetaker page shows as well
+
+/// The notes folder and the button that chooses it, in Settings and on the Notetaker page.
+/// `window` is the one the open panel is a sheet on.
+struct NotesFolderRow: View {
+    let notetaker: NotetakerController
+    let window: () -> NSWindow?
+    @AppStorage(SettingsKeys.notesFolder) private var folder = ""
+
+    var body: some View {
+        SettingsRow(title: "Folder", detailText: detail) {
+            Button("Choose…") { notetaker.chooseFolder(in: window()) }
+                .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
+        }
+    }
+
+    private var detail: Text {
+        guard let shown = NotetakerSettings({ [SettingsKeys.notesFolder: folder][$0] }).folderShown(home: NSHomeDirectory()) else {
+            return Text("Not chosen yet. Notes are kept on this Mac, and SpeechText asks where they go after a call.")
+        }
+        return notetaker.folderStatus?.isThere != false ? Text(verbatim: shown)
+            : Text("\(shown) — not available now. New notes are kept on this Mac.")
+    }
+}
+
+/// How many notes wait on this Mac, and the button that moves them into the folder.
+struct WaitingNotesRow: View {
+    let notetaker: NotetakerController
+    let status: NotesFolderStatus
+    @AppStorage(SettingsKeys.notesFolder) private var folder = ""
+
+    var body: some View {
+        SettingsRow(title: "Notes kept on this Mac", detailText: detail) {
+            Button("Move to Folder") { Task { await notetaker.moveWaitingNotes() } }
+                .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
+                .disabled(!status.isThere || notetaker.isMoving)
+        }
+    }
+
+    private var detail: Text {
+        if NotetakerSettings({ [SettingsKeys.notesFolder: folder][$0] }).folder == nil { return Text("\(status.waiting.count) notes wait here until you choose a folder.") }
+        if !status.isThere { return Text("\(status.waiting.count) notes can be moved once your folder is available.") }
+        return status.couldNotMove ? Text("\(status.waiting.count) notes couldn't be moved and are still on this Mac.")
+            : Text("\(status.waiting.count) notes can be moved to your folder.")
+    }
+}
+
+extension NotetakerSettings {
+    /// What the note style is, and why, where it follows the folder.
+    func styleDetail(_ status: NotesFolderStatus?) -> LocalizedStringKey {
+        switch style {
+        case .obsidian: "With links to people and the audio playing inside the note, as Obsidian has them."
+        case .markdown: "With a link to the audio that any Markdown app opens."
+        case .plain: "Names and files are written out, with no links."
+        case nil where folder == nil || status == nil: "Follows the folder: Obsidian in an Obsidian vault, Markdown anywhere else."
+        case nil where status?.isThere == false: "Follows the folder, which isn't available now."
+        case nil: status?.style == .obsidian ? "Obsidian now, because the folder is in an Obsidian vault."
+            : "Markdown now, because the folder isn't in an Obsidian vault."
         }
     }
 }

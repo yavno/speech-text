@@ -184,7 +184,8 @@ clip's `expected` is shown in the summary as information only.
 ## A scripted call
 
 Not part of a run yet: the notetaker is started from the menu, and the scenarios press
-shortcuts and judge a paste. By hand, in any build, until the notetaker can hear a real call:
+shortcuts and judge a paste. By hand, in any build, to try the notetaker with nobody on a call
+and nothing of the room recorded:
 
 1. Put two audio files where the app looks for them, named `microphone` and `call`, with any
    extension, rate and number of channels the Mac plays. An e2e build looks under
@@ -196,21 +197,37 @@ shortcuts and judge a paste. By hand, in any build, until the notetaker can hear
    cp me.wav "$d/microphone.wav"; cp them.m4a "$d/call.m4a"
    ```
 
+   While both are there every call is this one. With either missing *Take Notes* records a real
+   one: the microphone, and everything the Mac plays. So take them away again afterwards.
+
 2. Switch the notetaker on and restart the app: `defaults write app.speech-text.SpeechText notetaker -bool YES`.
-3. *Take Notes* in the menu bar menu asks, the first time, whether the others were told; *Start
+3. *Take Notes* in the menu bar menu, or on the main window's Notetaker page, asks, the first time, whether the others were told; *Start
    Taking Notes* then plays the two files in real time, as what the microphone and the call
-   would have given, and then silence. Nothing is heard, and neither the
-   microphone nor any permission is used.
+   would have given, and then silence. Nothing is heard, neither the microphone nor any
+   permission is used, and the strip says *Scripted call*.
 4. After *Stop*, on the strip or in the menu, the note and its `.m4a`, the microphone on the
    left and the call on the right, are in the folder chosen in Settings › Notetaker. With none
    chosen they are in a folder of their own under `Notetaker/Waiting`, and the strip asks where
-   they should go.
+   they should go. The Notetaker page lists the call; with no folder chosen as it opens it is
+   the first-use screen instead.
+5. A click on the call opens its page, where the two files are heard together, in both ears. Until
+   lines are written into a note, one typed between the transcript's markers, `[00:00:04] **Me:** Hello.`,
+   is shown there, and so is anything typed between the summary's. *Summarize* then sends those
+   lines to AI Rewrite's model, as a transcript is by itself once there is one.
+
+   The transcript is made by the engine Settings › Notetaker names as the call begins, as a real
+   call's is: with a cloud engine the speech in both files is uploaded to it and billed. With
+   dictation on Apple's engine and no other picked, the strip says why there is none, and nothing
+   is sent, at a later launch neither.
 
 `defaults delete app.speech-text.SpeechText notetaker` and a restart switch it off again;
 `consentGiven` and `notesFolder`, deleted the same way, bring back the two questions of a first
-call. With
-one of the two files missing the call is recorded without that track, and with neither the app
-says there is nothing to record.
+call.
+
+A real call is in no run: it needs macOS's permission for the sound the Mac plays, which is
+given by hand and to one signature. The Debug Log has a line for each time one of its two devices
+is opened, not opened, opened again and closed, under *Notetaker*: what Core Audio answered to
+which step, how long it took, the device's rate and kind, and how much came, how loud and how late.
 
 ## What it cannot see
 

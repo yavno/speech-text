@@ -98,12 +98,43 @@ extension NetworkFailure {
 /// here from its queue. Unknown until the first report, and read as not satisfied then,
 /// which keeps a -1009 "No connection".
 public enum NetworkPath {
-    private static let satisfied = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    private struct State {
+        var isSatisfied: Bool?
+        var waiting: [UUID: AsyncStream<Void>.Continuation] = [:]
+    }
+    private static let state = OSAllocatedUnfairLock(initialState: State())
 
-    public static var isSatisfied: Bool { satisfied.withLock { $0 == true } }
+    public static var isSatisfied: Bool { state.withLock { $0.isSatisfied == true } }
+
+    /// How long the network has to stay up before the first retry. The path turns
+    /// satisfied as soon as an interface has an address, which is often a moment before
+    /// DNS answers — a retry sent at once would find "no network" and wait for the
+    /// next outage to end.
+    public static let settleDelay: TimeInterval = 2
 
     public static func update(isSatisfied: Bool) {
-        satisfied.withLock { $0 = isSatisfied }
+        let waiting = state.withLock { state in
+            defer { state.isSatisfied = isSatisfied }
+            return isSatisfied && state.isSatisfied == false ? Array(state.waiting.values) : []
+        }
+        for waiter in waiting { waiter.yield() }
+    }
+
+    /// Returns once the network has come back and settled, or after `limit` of time awake: for a
+    /// call's line, which is not History's to retry (`OfflineRetry`) and has its queue waiting.
+    static func back(within limit: TimeInterval, settle: TimeInterval = settleDelay) async {
+        let id = UUID(), returned = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        state.withLock { $0.waiting[id] = returned.continuation }
+        let ends = Task {
+            try await Task.sleep(for: .seconds(limit), clock: .suspending)
+            returned.continuation.finish()
+        }
+        for await _ in returned.stream {
+            try? await Task.sleep(for: .seconds(settle))
+            break
+        }
+        ends.cancel()
+        state.withLock { $0.waiting[id] = nil }
     }
 }
 

@@ -7,7 +7,7 @@ import XCTest
 // MARK: - A call, scripted (CallSession.swift, CallKeeping.swift, Notetaker.swift)
 
 /// A clock that moves when the script says so: host time, and the wall beside it.
-private final class ScriptedClock: @unchecked Sendable {
+final class ScriptedClock: @unchecked Sendable {
     static let began = NoteDate(text: "2026-11-25T14:02:17+02:00")!
     private let lock = NSLock()
     private var seconds: TimeInterval = 0
@@ -22,7 +22,7 @@ private final class ScriptedClock: @unchecked Sendable {
 }
 
 /// A capture the script plays: it delivers what it is told, and at the stop what it still held.
-private final class ScriptedSource: CallAudioSource, @unchecked Sendable {
+final class ScriptedSource: CallAudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private var deliver: (@Sendable (CallAudioBuffer) -> Void)?
     private var held: [CallAudioBuffer] = []
@@ -146,13 +146,13 @@ private final class ThreadedSource: CallAudioSource, @unchecked Sendable {
 }
 
 /// A stretch of one value, which is how a scripted track is written and read back.
-private struct Run: Codable, Equatable {
+struct Run: Codable, Equatable {
     var value: Int16
     var count: Int
 }
 
 /// Writes the two tracks as runs instead of AAC, so a test reads back every sample it holds.
-private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
+final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
     struct File: Codable, Equatable {
         var microphone: [Run]
         var call: [Run]
@@ -240,7 +240,7 @@ private final class FakeEncoder: CallAudioEncoder, @unchecked Sendable {
 /// from a script. Second `n` of the call sounds as `n + 1` on the microphone's track and as
 /// `-(n + 1)` on the call's, so every sample says when it was captured.
 @MainActor
-private final class Mac {
+final class Mac {
     let root: URL
     let clock = ScriptedClock()
     let encoder = FakeEncoder()
@@ -256,11 +256,11 @@ private final class Mac {
     var journal: URL { support.appendingPathComponent("Journals/\(session.start.id.uuidString.lowercased())") }
 
     init(_ root: URL, audio: NoteAudio = .attachmentsFolder, style: NoteStyle = .obsidian, microphoneRefuses: Bool = false,
-         callRefuses: Bool = false) throws {
+         callRefuses: Bool = false, hears: @escaping @MainActor () -> Result<CallHearing, CallEngine.Lack> = { .failure(.appleRecognizer) }) throws {
         self.root = root
         microphone = ScriptedSource(refuses: microphoneRefuses)
         call = ScriptedSource(refuses: callRefuses)
-        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock)
+        notetaker = Notetaker(support: root.appendingPathComponent("Support"), encoder: encoder, clock: clock.clock, hears: hears, hearsAgain: { _ in try? hears().get() })
         choices = NoteChoices(style: style, audio: audio)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -275,15 +275,17 @@ private final class Mac {
     }
 
     /// Plays the call on for whole seconds. A track left out delivers nothing, and is silence
-    /// in what should have been recorded; `recorded` is false while paused.
-    func play(_ seconds: Int, _ tracks: Set<CallTrack> = [.microphone, .call], recorded: Bool = true, step: TimeInterval = 0.1) {
+    /// in what should have been recorded, and so is one that is `quiet`, which delivers zeros;
+    /// `recorded` is false while paused.
+    func play(_ seconds: Int, _ tracks: Set<CallTrack> = [.microphone, .call], recorded: Bool = true, quiet: Bool = false, step: TimeInterval = 0.1) {
         let count = Int((step * Double(CallJournal.sampleRate)).rounded())
         for _ in 0..<Int((Double(seconds) / step).rounded()) {
             let at = clock.elapsed
             clock.advance(step)
             for track in CallTrack.allCases {
-                let buffer = buffer(track, at: at, count)
-                if tracks.contains(track) { (track == .microphone ? microphone : call).play(buffer) }
+                var buffer = buffer(track, at: at, count)
+                if !tracks.contains(track), quiet { buffer.samples = Array(repeating: 0, count: count) }
+                if tracks.contains(track) || quiet { (track == .microphone ? microphone : call).play(buffer) }
                 if recorded { FakeEncoder.add(Run(value: tracks.contains(track) ? buffer.samples[0] : 0, count: count), to: &heard[track]!) }
             }
         }
@@ -305,35 +307,53 @@ private final class Mac {
     }
 
     /// The app gone without a word, and started again: another notetaker over the same disk.
-    /// The journal's files were last written when the script's clock says.
-    func relaunched() throws -> Notetaker {
+    /// The journal's files were last written when the script's clock says. `hears` hears whatever it
+    /// finds; who may, where that matters, is `hearsAgain`'s.
+    func relaunched(hears: @escaping @MainActor () -> Result<CallHearing, CallEngine.Lack> = { .failure(.appleRecognizer) }) throws -> Notetaker {
+        try relaunched { _ in try? hears().get() }
+    }
+
+    func relaunched(hearsAgain: @escaping @MainActor (String?) -> CallHearing?) throws -> Notetaker {
         try Self.stamp(root, clock.clock.date())
-        return Notetaker(support: support, encoder: encoder, clock: clock.clock)
+        return Notetaker(support: support, encoder: encoder, clock: clock.clock, hearsAgain: hearsAgain)
     }
 
     static func stamp(_ root: URL, _ date: Date) throws {
-        for (path, _) in try tree(root) where path.hasSuffix(".pcm") {
+        // No other file is looked at: a call that is still recorded may be writing its note.
+        for path in try names(root) where path.hasSuffix(".pcm") {
             try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: root.appendingPathComponent(path).path)
+        }
+    }
+
+    /// What is in a folder, at any depth, a folder with a slash at its end. Nothing is read, and what
+    /// goes meanwhile is left out: a journal is removed while a test looks whether it has been. The
+    /// listing itself fails on a folder that goes under it, and is then made again.
+    static func names(_ root: URL) throws -> [String] {
+        while true {
+            do {
+                return try FileManager.default.subpathsOfDirectory(atPath: root.path).compactMap { path in
+                    var isDirectory: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path, isDirectory: &isDirectory) else { return nil }
+                    return isDirectory.boolValue ? path + "/" : path
+                }
+            } catch CocoaError.fileReadNoSuchFile where FileManager.default.fileExists(atPath: root.path) {}
         }
     }
 
     static func tree(_ root: URL) throws -> [String: Data] {
         var files: [String: Data] = [:]
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) {
-            let url = root.appendingPathComponent(path)
-            var isDirectory: ObjCBool = false
-            _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            files[isDirectory.boolValue ? path + "/" : path] = isDirectory.boolValue ? Data() : try Data(contentsOf: url, options: .alwaysMapped)
+        for name in try names(root) {
+            files[name] = name.hasSuffix("/") ? Data() : try Data(contentsOf: root.appendingPathComponent(name), options: .alwaysMapped)
         }
         return files
     }
 
-    func files(_ suffix: String) throws -> [String] { try Self.tree(root).keys.filter { $0.hasSuffix(suffix) }.sorted() }
+    func files(_ suffix: String) throws -> [String] { try Self.names(root).filter { $0.hasSuffix(suffix) }.sorted() }
     func note(_ url: URL?) throws -> NoteReading { NoteReading(try String(contentsOf: XCTUnwrap(url), encoding: .utf8)) }
 }
 
 /// Copies of the disk, taken from whatever thread a step ends on.
-private final class Snapshots: @unchecked Sendable {
+final class Snapshots: @unchecked Sendable {
     private let lock = NSLock()
     private var taken: [(name: String, url: URL)] = []
     let disk: URL
@@ -347,7 +367,17 @@ private final class Snapshots: @unchecked Sendable {
     func take(_ name: String) {
         lock.withLock {
             let url = store.appendingPathComponent("\(taken.count)")
-            do { try FileManager.default.copyItem(at: disk, to: url) } catch { XCTFail("\(error)") }
+            // A file written whole is there under another name for a moment, and may go while it is
+            // copied: then the disk is copied again.
+            for left in (0..<50).reversed() {
+                do {
+                    try FileManager.default.copyItem(at: disk, to: url)
+                    break
+                } catch {
+                    if left == 0 { XCTFail("\(error)") }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             taken.append((name, url))
         }
     }
@@ -392,6 +422,21 @@ private final class Once: @unchecked Sendable {
     }
 }
 
+private final class Calls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made = 0
+    func add() { lock.withLock { made += 1 } }
+    var count: Int { lock.withLock { made } }
+}
+
+/// Whether this is the one time, of many, that was asked for.
+private final class Nth: @unchecked Sendable {
+    private let lock = NSLock()
+    private var left: Int
+    init(_ number: Int) { left = number }
+    func isIt() -> Bool { lock.withLock { left -= 1; return left == 0 } }
+}
+
 private final class Turns: @unchecked Sendable {
     private let lock = NSLock()
     private var turns = 0
@@ -400,7 +445,7 @@ private final class Turns: @unchecked Sendable {
 }
 
 @MainActor
-private func temporaryRoot() -> URL {
+func temporaryRoot() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("CallSessionTests-\(UUID().uuidString)").resolvingSymlinksInPath()
 }
 
@@ -465,6 +510,8 @@ final class CallSessionTests: XCTestCase {
             <!-- speechtext:transcript -->
 
             ![[2026-11-25 14.02 Zoom.m4a]]
+
+            (not transcribed)
 
             <!-- /speechtext:transcript -->
 
@@ -1138,7 +1185,8 @@ final class CallRecoveryTests: XCTestCase {
 
     /// The journal of a call whose audio is in the notes folder goes when its note says exactly
     /// `final`. One whose audio is in the journal's own folder never goes at a launch, whatever
-    /// the note says — `final` typed by hand included — since that audio is the only one.
+    /// the note says — `final` typed by hand included — since that audio is the only one. With the note
+    /// deleted the journal goes too, and the audio in the notes folder stays as its user left it.
     func testWhatANoteThatSaysFinalTakesWithIt() async throws {
         for (index, (edit, says)) in [("final", true), ("done", false), ("Final", false), ("# damaged", false), (nil, false)].enumerated() {
             for audio in [NoteAudio.attachmentsFolder, .deleteWhenFinal] {
@@ -1158,6 +1206,12 @@ final class CallRecoveryTests: XCTestCase {
                 let goes = says && audio != .deleteWhenFinal
                 let before = try Mac.tree(root)
                 let found = await (try mac.relaunched()).recover(choices: mac.choices)
+                if edit == nil, audio != .deleteWhenFinal {
+                    XCTAssertEqual(found, [])
+                    XCTAssertEqual(try mac.files(".jsonl"), [])
+                    XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(first.first?.audio)), mac.recorded)
+                    continue
+                }
                 XCTAssertEqual(found.map(\.state), [goes ? .final : .live])
                 XCTAssertEqual(try mac.files(".jsonl").count, goes ? 0 : 1)
                 XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
@@ -1600,7 +1654,7 @@ private final class RealCall {
     }
 
     func relaunched() -> Notetaker { Notetaker(support: support, encoder: encoder, clock: clock.clock) }
-    func files(_ suffix: String) throws -> [String] { try Mac.tree(root).keys.filter { $0.hasSuffix(suffix) }.sorted() }
+    func files(_ suffix: String) throws -> [String] { try Mac.names(root).filter { $0.hasSuffix(suffix) }.sorted() }
 }
 
 /// That a file is this recording: as long, to the sample, and in each channel the sound that was
@@ -2173,6 +2227,96 @@ final class CallWaitingNoteTests: XCTestCase {
         XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(found.first?.audio)), mac.recorded)
     }
 
+    /// The page's list has a call once the app is done with it, marked while its note waits, and
+    /// never as its own note tells it meanwhile. The note's place is known all along.
+    func testACallIsListedOnceItIsSaved() async throws {
+        let mac = try Mac(root)
+        func listing() async throws -> CallListing {
+            let found = await mac.notetaker.calls(in: mac.folder)
+            return try XCTUnwrap(found)
+        }
+        try await mac.start(folder: mac.folder)
+        let note = mac.folder.appendingPathComponent("\(place).md")
+        try await mac.noteWritten(note)
+        mac.play(90)
+        var list = try await listing()
+        XCTAssertEqual(list.calls, [])
+        XCTAssertEqual(list.atWork.mapValues(\.path), [mac.session.start.id: note.path])
+        _ = await mac.stop()
+        list = try await listing()
+        XCTAssertEqual(list.atWork, [:])
+        XCTAssertEqual(list.calls.map(\.state), [.final])
+        XCTAssertEqual(list.calls.map(\.lasted), [90])
+        XCTAssertEqual(list.calls.map(\.isWaiting), [false])
+
+        try await mac.start(folder: nil)
+        mac.play(1)
+        let outcome = await mac.stop()
+        list = try await listing()
+        XCTAssertEqual(list.calls.filter(\.isWaiting).map(\.call), [outcome.id])
+        _ = await mac.notetaker.moveWaitingNotes(to: mac.folder, choices: mac.choices)
+        list = try await listing()
+        XCTAssertEqual(list.calls.map(\.isWaiting), [false, false])
+    }
+
+    /// A call that begins while the page is reading a large folder, and has gone unanswered there,
+    /// asks that folder its one question and has it.
+    func testACallBegunWhileTheListIsReadHasItsFolder() async throws {
+        let mac = try Mac(root), answer = DispatchSemaphore(value: 0), turns = Nth(60), asked = Calls()
+        for number in 0..<100 { try Data("# A page\n".utf8).write(to: mac.folder.appendingPathComponent("\(number).md")) }
+        mac.notetaker.listStep = 0
+        mac.notetaker.listPatience = 0.05
+        mac.notetaker.folderAsked = {
+            asked.add()
+            if turns.isIt() { answer.wait() }
+        }
+        let list = await mac.notetaker.calls(in: mac.folder)
+        XCTAssertEqual(list?.answer, .silent)
+        XCTAssertEqual(asked.count, 60)
+        try await mac.start(folder: mac.folder)
+        XCTAssertEqual(asked.count, 61)
+        XCTAssertEqual(mac.session.start.folder, mac.folder)
+        answer.signal()
+        mac.play(1)
+        let outcome = await mac.stop()
+        XCTAssertFalse(outcome.waits)
+    }
+
+    /// A call saved, or a note moved, while the list is being read is in neither state in it: what
+    /// was read of it is out of date. It is known to have been at work, and the next reading has it.
+    func testACallThatChangesWhileTheListIsRead() async throws {
+        let mac = try Mac(root), old = mac.folder.appendingPathComponent("old.md")
+        try Data("# A page\n".utf8).write(to: old)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: old.path)
+        mac.notetaker.listStep = 0
+        for folder in [mac.folder, nil] {
+            try await mac.start(folder: folder)
+            mac.play(1)
+            if let folder { try await mac.noteWritten(folder.appendingPathComponent("\(place).md")) } else { _ = await mac.stop() }
+            let id = mac.session.start.id, reached = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0), turns = Nth(folder == nil ? 1 : 8)
+            // Held at the first question, or at the one for the older file, the call's note read by then.
+            mac.notetaker.folderAsked = { if turns.isIt() { reached.signal(); goOn.wait() } }
+            let reading = Task { await mac.notetaker.calls(in: mac.folder) }
+            let isHeld = await withCheckedContinuation { waiter in
+                DispatchQueue.global().async { waiter.resume(returning: reached.wait(timeout: .now() + 10) == .success) }
+            }
+            XCTAssertTrue(isHeld, "the folder was not asked as often")
+            if folder == nil {
+                _ = await mac.notetaker.moveWaitingNotes(to: mac.folder, choices: mac.choices)
+            } else {
+                _ = await mac.stop()
+            }
+            goOn.signal()
+            let found = await reading.value, listing = try XCTUnwrap(found)
+            XCTAssertFalse(listing.calls.contains { $0.call == id })
+            XCTAssertNotNil(listing.atWork[id])
+            mac.notetaker.folderAsked = {}
+            let next = await mac.notetaker.calls(in: mac.folder)
+            XCTAssertEqual(next?.calls.first { $0.call == id }?.state, .final)
+            XCTAssertEqual(next?.atWork, [:])
+        }
+    }
+
     /// Every note that waited goes into the folder chosen; one that cannot stops none of the
     /// others, and is still there to be tried again.
     func testAllThatWaitAreMoved() async throws {
@@ -2615,5 +2759,298 @@ private extension Notetaker {
         writer.close()
         try FileManager.default.removeItem(at: mac.support.appendingPathComponent("Waiting"))
         _ = await recover(choices: mac.choices)
+    }
+}
+
+// MARK: - What the page shows (NotetakerPageModel.swift)
+
+/// Holds whoever asks the folder, from a chosen moment on.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSCondition()
+    private var isShut = false
+    private var asked = 0
+
+    var count: Int { lock.withLock { asked } }
+    func shut() { lock.withLock { isShut = true } }
+    func open() { lock.withLock { isShut = false; lock.broadcast() } }
+    func pass() {
+        lock.lock()
+        defer { lock.unlock() }
+        asked += 1
+        while isShut { lock.wait() }
+    }
+}
+
+@MainActor
+final class NotetakerPageModelTests: XCTestCase {
+    private var root: URL!
+    private var mac: Mac!
+    private var page: NotetakerPageModel!
+    private var folder: URL?
+    private let gate = Gate()
+
+    override func setUp() async throws {
+        root = temporaryRoot()
+        mac = try Mac(root)
+        folder = mac.folder
+        page = NotetakerPageModel(mac.notetaker, folder: { [unowned self] in folder })
+        mac.notetaker.folderAsked = { [gate] in gate.pass() }
+    }
+
+    override func tearDown() async throws {
+        gate.open()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// Waits for what has to come by itself, looking all the while that each of `calls` is on the
+    /// page once: in hand or in the list, and never in neither or in both.
+    private func until(_ what: String, once calls: [UUID] = [], _ isSo: () -> Bool, line: UInt = #line) async throws {
+        let end = Date(timeIntervalSinceNow: 20)
+        while true {
+            for call in calls {
+                let rows = page.callsInHand.filter { $0.id == call }.count + (page.listing?.of(folder)?.calls.filter { $0.call == call }.count ?? 0)
+                XCTAssertEqual(rows, 1, "rows of the call, before: \(what)", line: line)
+            }
+            if isSo() { return }
+            guard Date() < end else { return XCTFail("never: \(what)", line: line) }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private func begin() async throws -> UUID {
+        try await mac.start(folder: mac.folder)
+        page.took(mac.session)
+        await mac.session.notesWritten()
+        mac.play(90)
+        return mac.session.start.id
+    }
+
+    private var listed: [UUID: CallState] { Dictionary(page.listing?.of(folder)?.calls.map { ($0.call, $0.state) } ?? [], uniquingKeysWith: { a, _ in a }) }
+
+    /// From its first second to the list, one row all the way.
+    func testACallIsOnThePageOnceAllTheWay() async throws {
+        page.isOpen = true
+        let id = try await begin()
+        page.read()
+        try await until("it can be opened", once: [id]) { page.listing?.atWork[id] != nil }
+        XCTAssertEqual(page.callsInHand.map(\.state), [.recording])
+        page.refresh(stopping: mac.session)
+        XCTAssertEqual(page.callsInHand.map(\.state), [.saving])
+        let outcome = await mac.stop()
+        page.saved(outcome)
+        XCTAssertEqual(page.callsInHand.map(\.state), [.final])
+        XCTAssertEqual(page.callsInHand.first?.details().hasSuffix(" · 2 min"), true, "90 s, rounded as in the list")
+        page.read()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(listed, [id: .final])
+    }
+
+    /// With the folder silent after the save, the call is shown from what the app knows of it, over
+    /// the list as it was, and both are read again by themselves once the folder has answered.
+    func testACallSavedWhileTheFolderIsSilent() async throws {
+        mac.notetaker.listPatience = 0.1
+        page.isOpen = true
+        let old = try await begin()
+        await page.saved(mac.stop())
+        page.read()
+        try await until("the first is listed", once: [old]) { page.callsInHand.isEmpty }
+        let id = try await begin()
+        gate.shut()
+        let outcome = await mac.stop()
+        page.saved(outcome)
+        page.read()
+        try await until("the folder is given up", once: [old, id]) { page.listing?.answer == .silent }
+        XCTAssertEqual(page.callsInHand.map(\.state), [.final])
+        XCTAssertEqual(page.callsInHand.map(\.outcome?.note), [outcome.note])
+        XCTAssertEqual(listed, [old: .final])
+        // Asked for again before it has answered, it is given up at once and nothing is asked.
+        let asked = gate.count
+        page.isOpen = false
+        page.isOpen = true
+        try await until("it is given up again", once: [old, id]) { !page.isReading }
+        XCTAssertEqual(gate.count, asked)
+        mac.notetaker.listPatience = 30
+        gate.open()
+        try await until("the list is read by itself", once: [old, id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(listed, [old: .final, id: .final])
+        XCTAssertEqual(page.listing?.answer, .whole)
+    }
+
+    /// The same for a folder that is gone, which may never be read again.
+    func testACallSavedWhileTheFolderIsAway() async throws {
+        page.isOpen = true
+        let id = try await begin()
+        await page.saved(mac.stop())
+        let away = root.appendingPathComponent("Away")
+        try FileManager.default.moveItem(at: mac.folder, to: away)
+        page.read()
+        try await until("the folder is away", once: [id]) { page.listing?.answer == .away }
+        XCTAssertEqual(page.callsInHand.map(\.state), [.final])
+        try FileManager.default.moveItem(at: away, to: mac.folder)
+        page.read()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty }
+    }
+
+    /// Saved with the page closed, it is there as the page opens, before anything is read.
+    func testACallSavedWithThePageClosed() async throws {
+        page.isOpen = true
+        let id = try await begin()
+        page.read()
+        try await until("read") { !page.isReading }
+        page.isOpen = false
+        await page.saved(mac.stop())
+        page.read()
+        XCTAssertFalse(page.isReading, "nothing is read for a page nobody looks at")
+        gate.shut()
+        page.isOpen = true
+        try await until("the folder is being asked", once: [id]) { page.isReading }
+        XCTAssertEqual(page.callsInHand.map(\.state), [.final])
+        gate.open()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(listed, [id: .final])
+    }
+
+    /// A save that failed says so and is not being saved for ever; tried again, it is once more.
+    func testACallThatCouldNotBeSaved() async throws {
+        page.isOpen = true
+        let id = try await begin(), session = mac.session!
+        mac.encoder.fault = .throwing
+        let outcome = await mac.stop()
+        XCTAssertEqual(outcome.state, .unsaved(.encoderFailed))
+        page.saved(outcome)
+        XCTAssertEqual(page.callsInHand.map(\.state), [.unsaved])
+        page.read()
+        try await until("the list has its note", once: [id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(listed, [id: .draft])
+
+        page.took(session)
+        XCTAssertEqual(page.callsInHand.map(\.state), [.saving])
+        XCTAssertEqual(listed, [:])
+        mac.encoder.fault = .none
+        for outcome in await mac.notetaker.recover(choices: mac.choices) { page.saved(outcome) }
+        page.read()
+        try await until("the list has it again", once: [id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(listed, [id: .draft], "a recovered call is live")
+    }
+
+    /// A note that waits is the list's whatever the folder says, and goes with its move.
+    func testACallWhoseNoteWaits() async throws {
+        mac.notetaker.listPatience = 0.1
+        page.isOpen = true
+        try await mac.start(folder: nil)
+        page.took(mac.session)
+        mac.play(1)
+        let id = mac.session.start.id
+        gate.shut()
+        await page.saved(mac.stop())
+        XCTAssertEqual(page.callsInHand.map(\.isWaiting), [true])
+        page.read()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty && page.listing?.answer == .silent }
+        XCTAssertEqual(page.listing?.calls.map(\.isWaiting), [true])
+        gate.open()
+        _ = await mac.notetaker.moveWaitingNotes(to: mac.folder, choices: mac.choices)
+        page.read()
+        try await until("moved") { page.listing?.answer == .whole && page.listing?.calls.map(\.isWaiting) == [false] }
+    }
+
+    /// A whole list without the call answers for it only when it was read since the save: one that
+    /// misses the note of a call being recorded leaves the call where it is.
+    func testAListReadBeforeTheSaveAnswersForNothing() async throws {
+        page.isOpen = true
+        let id = try await begin()
+        try FileManager.default.removeItem(at: mac.folder.appendingPathComponent("2026"))
+        page.read()
+        try await until("read without it", once: [id]) { page.listing?.answer == .whole && !page.isReading }
+        XCTAssertEqual(page.listing?.atWork, [:])
+        XCTAssertEqual(page.callsInHand.map(\.state), [.recording])
+        await page.saved(mac.stop())
+        page.read()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty }
+    }
+
+    /// A saved call whose note is moved while the list is read is not in that list, whole as it is:
+    /// it stays until the next.
+    func testACallMovedWhileTheListIsRead() async throws {
+        page.isOpen = true
+        page.read()
+        try await until("read") { page.listing?.answer == .whole && !page.isReading }
+        try await mac.start(folder: nil)
+        page.took(mac.session)
+        mac.play(1)
+        let id = mac.session.start.id
+        await page.saved(mac.stop())
+        let turns = Nth(1), reached = Calls(), held = DispatchSemaphore(value: 0)
+        mac.notetaker.folderAsked = {
+            reached.add()
+            if turns.isIt() { held.wait() }
+        }
+        page.read()
+        try await until("the folder is asked", once: [id]) { reached.count > 0 }
+        _ = await mac.notetaker.moveWaitingNotes(to: mac.folder, choices: mac.choices)
+        held.signal()
+        try await until("read while it was moved", once: [id]) { !page.isReading }
+        XCTAssertNotNil(page.listing?.atWork[id])
+        XCTAssertEqual(page.callsInHand.map(\.id), [id])
+        page.read()
+        try await until("the list has it", once: [id]) { page.callsInHand.isEmpty }
+        XCTAssertEqual(page.listing?.calls.map(\.isWaiting), [false])
+    }
+
+    /// Another folder is read at once, whatever the one before still owes.
+    func testAnotherFolderWaitsForNothing() async throws {
+        page.isOpen = true
+        gate.shut()
+        page.read()
+        try await until("asked") { gate.count == 1 }
+        let other = root.appendingPathComponent("Other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        mac.notetaker.folderAsked = {}
+        folder = other
+        page.read()
+        try await until("the other is listed") { page.listing?.folder == other && page.listing?.answer == .whole }
+        gate.open()
+        try await until("settled") { !page.isReading }
+        XCTAssertEqual(page.listing?.folder, other)
+    }
+
+    /// However often the page is opened over a folder that hangs, it has one question with it, and
+    /// a call begins in its folder and ends.
+    func testThePageOpenedManyTimesOverAFolderThatHangs() async throws {
+        let turns = Nth(1), asked = Calls(), held = DispatchSemaphore(value: 0)
+        mac.notetaker.folderAsked = {
+            asked.add()
+            if turns.isIt() { held.wait() }
+        }
+        defer { held.signal() }
+        for _ in 0..<100 {
+            page.isOpen = true
+            try await Task.sleep(for: .milliseconds(1))
+            page.isOpen = false
+        }
+        page.isOpen = true
+        XCTAssertEqual(asked.count, 1)
+        let began = Date()
+        try await mac.start(folder: mac.folder)
+        XCTAssertEqual(mac.session.start.folder, mac.folder)
+        XCTAssertEqual(asked.count, 2, "the start's own")
+        mac.play(1)
+        await mac.notetaker.stop()
+        XCTAssertEqual(mac.session.phase, .ended)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+    }
+
+    /// A stop is made on a thread of its own, so questions that hold all of the shared queue's
+    /// threads, whoever asked them, do not hold it.
+    func testAStopWithTheSharedQueueFull() async throws {
+        try await mac.start(folder: mac.folder)
+        let held = DispatchSemaphore(value: 0), count = 200
+        for _ in 0..<count { DispatchQueue.global(qos: .userInitiated).async { held.wait() } }
+        let stopped = expectation(description: "stopped")
+        Task {
+            await mac.notetaker.stop()
+            stopped.fulfill()
+        }
+        await fulfillment(of: [stopped], timeout: 10)
+        for _ in 0..<count { held.signal() }
     }
 }

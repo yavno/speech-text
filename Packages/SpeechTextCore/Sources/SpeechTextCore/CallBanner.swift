@@ -10,6 +10,17 @@ public func recordedTime(_ seconds: TimeInterval) -> String {
 
 // MARK: - The banner
 
+/// What is wrong with a call's lines, said while it is recorded.
+public enum CallLinesTrouble: Equatable, Sendable {
+    /// None will come: there is nothing to transcribe the call with.
+    case noEngine(CallEngine.Lack)
+    case late
+    /// There is no network, and they wait for one.
+    case offline
+    /// The last lines could not be transcribed: the network is gone, the vendor refuses.
+    case failing
+}
+
 /// What the notetaker's strip says about one call, from its first second to its closing line
 /// (decision 34, docs/specs/2026-11-25-notetaker.md › Where it shows). The one state both skins
 /// draw; they decide nothing.
@@ -36,7 +47,7 @@ public struct CallBanner: Equatable, Sendable {
     }
 
     public enum Button: String, CaseIterable, Sendable {
-        case pause, resume, stop, open, chooseFolder, tryAgain, close
+        case pause, resume, stop, open, chooseFolder, tryAgain, close, openSettings
     }
 
     /// How long a line that goes by itself stays. A first guess: long enough to read it and
@@ -50,22 +61,31 @@ public struct CallBanner: Equatable, Sendable {
     /// What the disk did not take while the recording was being ended by someone else's doing.
     public var lateTrouble: CallTrouble?
     public var note: URL?
+    /// The tracks that could not be opened or give no sound, said only while a call is recorded.
+    public var unheard: Set<CallTrack>
+    /// Said while a call is recorded or paused.
+    public var lines: CallLinesTrouble?
+    /// Where what is said is sent (`CallSession.sent`), said while a call is recorded or paused.
+    public var sent: String?
 
-    public init(state: State, callName: String, ending: CallEnding = .asked, lateTrouble: CallTrouble? = nil, note: URL? = nil) {
+    public init(state: State, callName: String, ending: CallEnding = .asked, lateTrouble: CallTrouble? = nil, note: URL? = nil,
+                unheard: Set<CallTrack> = [], lines: CallLinesTrouble? = nil, sent: String? = nil) {
         (self.state, self.callName, self.ending, self.lateTrouble, self.note) = (state, callName, ending, lateTrouble, note)
+        (self.unheard, self.lines, self.sent) = (unheard, lines, sent)
     }
 
     /// A call whose note is not written yet. `isStopping` is a stop the user asked for that the
     /// session has not made yet: it waits for the captures and the disk, and the click has to
-    /// show at once.
-    public init(callName: String, phase: CallPhase, recorded: TimeInterval, isStopping: Bool, ending: CallEnding?) {
+    /// show at once. `unheard` is the session's `missing` with what `CallTrackCapture.isUnheard` says.
+    public init(callName: String, phase: CallPhase, recorded: TimeInterval, isStopping: Bool, ending: CallEnding?, unheard: Set<CallTrack> = [],
+                lines: CallLinesTrouble? = nil, sent: String? = nil) {
         let state: State = switch phase {
         case _ where isStopping: .saving
         case .recording: .recording(recorded)
         case .paused: .paused(recorded)
         case .ended: .saving
         }
-        self.init(state: state, callName: callName, ending: ending ?? .asked)
+        self.init(state: state, callName: callName, ending: ending ?? .asked, unheard: unheard, lines: lines, sent: sent)
     }
 
     /// A call that has its outcome. `callFolder` is the notes folder it was started with, and
@@ -97,7 +117,8 @@ public struct CallBanner: Equatable, Sendable {
     public var buttons: [Button] {
         let open: [Button] = note == nil ? [] : [.open]
         return switch state {
-        case .recording: [.pause, .stop]
+        // The permission is the one thing about a silent call that the user can look at and mend.
+        case .recording: unheard.contains(.call) ? [.openSettings, .pause, .stop] : [.pause, .stop]
         case .paused: [.resume, .stop]
         case .saving: []
         case .saved: goesByItself ? open : open + [.close]
@@ -149,7 +170,9 @@ public struct CallBanner: Equatable, Sendable {
             sentences.append(localized("SpeechText couldn't write to this Mac's disk as the recording ended, so its last moments may be missing."))
         }
         switch state {
-        case .recording, .paused, .saving, .saved: break
+        case .recording: sentences += [sent, Self.silence(of: unheard), Self.words(for: lines)].compactMap { $0 }
+        case .paused: sentences += [sent, Self.words(for: lines)].compactMap { $0 }
+        case .saving, .saved: break
         case .asksForFolder:
             sentences.append(localized("They're kept on this Mac until you choose a folder."))
         case .keptHere(folderIsThere: false):
@@ -165,6 +188,30 @@ public struct CallBanner: Equatable, Sendable {
             sentences.append(localized("The recording is kept on this Mac, and SpeechText tries again the next time it opens."))
         }
         return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+    }
+
+    /// What is missing from a recording under way. Nothing tells a call in which nobody speaks from
+    /// one that macOS keeps from the app, so the words have to hold for both.
+    private static func silence(of unheard: Set<CallTrack>) -> String? {
+        switch (unheard.contains(.call), unheard.contains(.microphone)) {
+        case (true, false):
+            localized("Nothing is heard from the call, only your microphone. If someone is speaking, check that SpeechText is on in System Settings › Privacy & Security › Screen & System Audio Recording.")
+        case (false, true):
+            localized("Nothing is heard from your microphone, only the call. Check it in System Settings › Sound, and that SpeechText is on in Privacy & Security › Microphone.")
+        case (true, true):
+            localized("Nothing is heard from the call or from your microphone. Check SpeechText's permissions in System Settings › Privacy & Security.")
+        case (false, false): nil
+        }
+    }
+
+    private static func words(for lines: CallLinesTrouble?) -> String? {
+        switch lines {
+        case .noEngine(let lack): localized("This call is recorded, but it won't have a transcript.") + " " + lack.reason
+        case .offline: localized("No connection. The recording goes on, and its lines come once there is one.")
+        case .late: localized("Lines are running late. The recording goes on, and they come as soon as they can.")
+        case .failing: localized("The last lines couldn't be transcribed. They're recorded, and tried again once another line gets through and after the recording ends.")
+        case nil: nil
+        }
     }
 
     /// Why a recording is not saved yet.
@@ -189,6 +236,7 @@ extension CallBanner.Button {
         case .chooseFolder: localized("Choose Folder…")
         case .tryAgain: localized("Try Again")
         case .close: localized("Close")
+        case .openSettings: localized("Open System Settings")
         }
     }
 }
