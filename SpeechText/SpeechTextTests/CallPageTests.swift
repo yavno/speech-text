@@ -107,6 +107,23 @@ final class CallPageNoteTests: XCTestCase {
         XCTAssertNil(page("# Shopping\n"))
     }
 
+    /// A call there was no engine for says so, in whatever language the note was written; one in
+    /// which nobody spoke does not, nor one with a line.
+    func testACallThatWasNotTranscribed() throws {
+        XCTAssertGreaterThan(NoteWords.shippedLanguages.count, 1)
+        for language in NoteWords.shippedLanguages {
+            let words = NoteWords(language: language)
+            func text(_ transcript: String) throws -> CallPageNote? {
+                try page(CallNote(id: UUID(), status: .final, app: "Zoom", title: nil, started: began, ended: nil, audio: "[[a.m4a]]", sections: [.transcript: transcript])
+                    .written(over: nil, words: words, choices: NoteChoices(style: .obsidian)))
+            }
+            XCTAssertEqual(try text("![[a.m4a]]\n\n" + words.noTranscript)?.isNotTranscribed, true, language)
+            XCTAssertEqual(try text(words.noTranscript)?.isNotTranscribed, true, language)
+            XCTAssertEqual(try text("![[a.m4a]]")?.isNotTranscribed, false, language)
+            XCTAssertEqual(try text(words.noTranscript + "\n\n" + NoteLine.transcript(lines))?.isNotTranscribed, false, language)
+        }
+    }
+
     /// The user is told by name, in whatever language the note was written.
     func testWhoTheUserIs() throws {
         let said = [NoteLine(time: 0, speaker: "Я", text: "a"), NoteLine(time: 1, speaker: "Lucía", text: "b"), NoteLine(time: 2, speaker: "Me", text: "c")]

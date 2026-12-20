@@ -40,10 +40,22 @@ final class NotetakerController {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(E2EMode.supportFolderName, isDirectory: true)
             .appendingPathComponent("Notetaker", isDirectory: true)
-        notetaker = Notetaker(support: support, encoder: AACCallEncoder())
+        notetaker = Notetaker(support: support, encoder: AACCallEncoder(), hears: { CallEngine.current(Self.settings.engine).hearing },
+                              hearsAgain: { CallEngine.hearing(again: $0) })
         page = NotetakerPageModel(notetaker, folder: { Self.settings.folder })
         callPage = CallPageModel(page, folder: { Self.settings.folder }, yourName: { Self.settings.yourName })
+        summaries = CallSummaries(notetaker, support: support, model: CallSummaryModel.current,
+                                  settings: { CallSummarySettings { UserDefaults.standard.object(forKey: $0) } }, yourName: { Self.settings.yourName }, turn: {
+            // Asked again and again and not observed: it changes with several things, and nobody is kept
+            // waiting by a quarter of a second between two pieces that take the better part of a minute.
+            while AppState.current?.isDictatingOrEditing == true { try? await Task.sleep(for: .milliseconds(250)) }
+        })
         scripted = support.appendingPathComponent("Scripted", isDirectory: true)
+        notetaker.linesCame = { [weak self] outcome in
+            guard let self else { return }
+            if let outcome { page.saved(notetaker.asItIs(outcome)) }
+            readCalls()
+        }
         // With no queue the block runs where the notification is posted, before the post
         // returns, and the Mac waits for that before it sleeps: so the stop is made here, on the
         // main thread, the one place it may hold it up. Anything handed on would run after waking.
@@ -58,6 +70,10 @@ final class NotetakerController {
                 self.notetaker.stopBeforeSleep()
                 self.refresh()
             }
+        }
+        summaries.ended = { [weak self] in
+            self?.readCalls()
+            await self?.callPage.isRead()
         }
         watchWhoListens()
         dlog("Notetaker", "switched on")
@@ -91,7 +107,19 @@ final class NotetakerController {
         Task(priority: .utility) {
             _ = await notetaker.recover(choices: await Self.choices(Self.settings))
             readCalls()
+            _ = await countedCalls()
         }
+    }
+
+    /// The calls Usage counts. Reading them lets go of those that History's setting does not keep, as
+    /// History lets go of its dictations: so it is asked for at launch and when that setting changes
+    /// too. Off the main thread, since each call is a file.
+    func countedCalls() async -> [CallUse] {
+        await Self.calls(in: notetaker.ledger, kept: TranscriptionHistory.shared.retention)
+    }
+
+    private nonisolated static func calls(in ledger: CallLedger, kept retention: HistoryRetention) async -> [CallUse] {
+        ledger.calls(kept: retention)
     }
 
     // MARK: A call
@@ -147,6 +175,9 @@ final class NotetakerController {
         else { return }
         self.captures = captures
         recording = call
+        // As a dictation's start does: loaded by the time the first line is cut.
+        let engine = CallEngine.current(Self.settings.engine)
+        if engine.id == .local, engine.lack == nil { LocalSTT.prewarm(engine.modelID) }
         page.took(call)
         refresh()
         Task {
@@ -157,7 +188,8 @@ final class NotetakerController {
         Task {
             let outcome = await notetaker.outcome(of: call)
             dlog("Notetaker", "the call is \(outcome.state), trouble: \(outcome.trouble.map { "\($0)" } ?? "none")")
-            page.saved(outcome)
+            // Its last line may have come already.
+            page.saved(notetaker.asItIs(outcome))
             refresh()
             readCalls()
             await land(call, outcome)
@@ -225,6 +257,19 @@ final class NotetakerController {
         ended[outcome.id] = Ended(call: call, outcome: outcome)
         banners.show(says(outcome, false), for: outcome.id)
         refresh()
+        readCalls()
+    }
+
+    /// Ends a call's wait for its engine, which was asked about (`CallWaitNotice`).
+    func finish(_ id: UUID) async {
+        do {
+            try await notetaker.finish(id, choices: await Self.choices(Self.settings))
+        } catch {
+            dlog("Notetaker", "a call that waits could not be finished (\((error as NSError).code))", level: .error)
+            AppState.current?.showStatus(icon: "exclamationmark.triangle.fill", title: String(localized: "Couldn't finish this call"),
+                                         detail: String(localized: "SpeechText couldn't write its note. Check that your notes folder is available, then try again."),
+                                         tint: .orange, duration: 8)
+        }
         readCalls()
     }
 
@@ -297,7 +342,8 @@ final class NotetakerController {
         page.refresh(stopping: isStopping ? recording : nil)
         if let call = recording {
             let banner = CallBanner(callName: call.name, phase: call.phase, recorded: call.recorded, isStopping: isStopping,
-                                    ending: call.ending, unheard: call.missing.union(captures.filter(\.isUnheard).map(\.track)))
+                                    ending: call.ending, unheard: call.missing.union(captures.filter(\.isUnheard).map(\.track)),
+                                    lines: notetaker.linesTrouble(of: call), sent: call.sent)
             if call.phase == .ended {
                 (recording, captures) = (nil, [])
                 banners.show(underWay: nil)
@@ -309,7 +355,8 @@ final class NotetakerController {
         banners.leaveInTime(Date(), isUp: consent == nil, pointerIsOn: strip?.frame.contains(NSEvent.mouseLocation) == true)
         ended = ended.filter { banners.banner(for: $0.key) != nil }
 
-        if let shown = consent != nil ? NotetakerStrip.consent : banners.shown.map(NotetakerStrip.banner) {
+        // The engine as it is now, which Settings may change while the question stands.
+        if let shown = consent != nil ? NotetakerStrip.consent(CallEngine.current(Self.settings.engine).line) : banners.shown.map(NotetakerStrip.banner) {
             let panel = strip ?? NotetakerStripPanel()
             strip = panel
             panel.show(shown, press: { [weak self] in self?.press($0) }, answer: { [weak self] in self?.answer($0) })
@@ -377,6 +424,8 @@ final class NotetakerController {
     let page: NotetakerPageModel
     /// The one call that is open on it, if any, and the player of its recording.
     let callPage: CallPageModel
+    /// The calls' summaries, on a page or not.
+    let summaries: CallSummaries
 
     /// The views that show the page now. A closed window's may say it is gone only after the next
     /// window's has come.
