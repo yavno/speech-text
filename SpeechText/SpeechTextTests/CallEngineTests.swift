@@ -88,6 +88,24 @@ final class CallEngineTests: XCTestCase {
         XCTAssertNoThrow(try (hearing(engine(server), key: { _ in "" }).transcriber as? CallUpload)?.current())
     }
 
+    /// A key stored for another server is never sent to the one the call began with, which goes on with
+    /// its own; a new key for the same server is used.
+    func testAnotherServersKeyStaysWithIt() throws {
+        var one = settings(.server, keys: [.server: "first"], models: [.server: "whisper"])
+        one.serverEndpoint = ServerEndpoint(address: "http://one:8080/v1")
+        let stored = OSAllocatedUnfairLock(initialState: (address: "http://one:8080/v1", key: "first"))
+        let hearing = try engine(one).hearing(detector: { nil }, key: { _ in stored.withLock { $0.key } },
+                                              server: { ServerEndpoint(address: stored.withLock { $0.address }) }).get()
+        let upload = try XCTUnwrap(hearing.transcriber as? CallUpload)
+        func current() throws -> ServerTranscriber { try XCTUnwrap(upload.current() as? ServerTranscriber) }
+        for (address, key, sent) in [("http://one:8080/v1", "first", "first"), ("http://one:8080/v1", "second", "second"),
+                                     ("http://two:8080/v1", "another", "first"), ("", "", "first")] {
+            stored.withLock { $0 = (address, key) }
+            XCTAssertEqual(try current().apiKey, sent, address)
+            XCTAssertEqual(try current().endpoint, one.serverEndpoint, address)
+        }
+    }
+
     /// Who may transcribe a call found at launch, by whom it began with and who can now. Whoever is
     /// picked by then is no part of it.
     func testWhoMayHearACallAgain() {
@@ -345,6 +363,11 @@ final class CallLedgerTests: XCTestCase {
         late.recorded(UUID(), began: began, seconds: 60)
         XCTAssertEqual(late.calls(kept: .session, now: now).count, 1)
         XCTAssertEqual(try files(), 1)
+
+        // Counted from its own beginning and not from the line's, where that is known.
+        late.add(groq.event(.upload, audioSeconds: 5, billing: nil, succeeded: true, latency: 1, date: now), to: UUID(), began: began)
+        XCTAssertEqual(try files(), 2)
+        XCTAssertEqual(late.calls(kept: .days30, now: now).count, 1)
 
         late.quit(kept: .days30)
         XCTAssertEqual(try files(), 1)

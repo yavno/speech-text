@@ -676,8 +676,9 @@ private struct ServerEngineSettings: View {
         listsNoModels = ids.isEmpty
         // Another provider chosen while this ran stays chosen.
         guard case .answered = run.result, provider == pickWhenAsked, let model = run.model else { return }
-        if testedDraft { APIKeyStore.shared.set(testedKey, for: role.apiKeyName) }
+        // The address before its key, which a call under way may read in between (`CallUpload`).
         storedAddress = address
+        if testedDraft { APIKeyStore.shared.set(testedKey, for: role.apiKeyName) }
         storedModel = model
         draftModel = nil
         draftKey = ""

@@ -750,6 +750,25 @@ final class CallSummariesTests: XCTestCase {
         XCTAssertFalse(try String(contentsOf: mac.support.appendingPathComponent("summaries.json"), encoding: .utf8).contains("words"))
     }
 
+    /// A person agrees to replace what they saw. What somebody writes into the summary while theirs waits
+    /// behind another call's is not that, and stays.
+    func testASummaryChangedWhileItsTurnCame() async throws {
+        let first = try await call(), second = try await call()
+        try await until("both are written") { try mac.note(second.note).status == .final && summaries.work.isEmpty }
+        let gate = Gate(), before = chat.requests.count
+        chat.answers { _, _ in await gate.pass(); return "Other words." }
+        summaries.make(of: try page(first.note))
+        try await until("the first is asked for") { gate.count == 1 }
+        summaries.make(of: try page(second.note))
+        let mine = try text(second.note).replacingOccurrences(of: "- [ ] One", with: "- [x] One")
+        XCTAssertNotEqual(mine, try text(second.note))
+        try mine.write(to: second.note!, atomically: true, encoding: .utf8)
+        gate.open()
+        try await until("it failed") { summaries.work[second.id] == .failed(CallSummaryFailure.words(for: CallSummaryFailure.changed)) }
+        XCTAssertEqual(try text(second.note), mine)
+        XCTAssertEqual(chat.requests.count, before + 1)
+    }
+
     /// Two calls are summarized one after the other.
     func testOneAtATime() async throws {
         let gate = Gate()

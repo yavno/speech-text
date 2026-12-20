@@ -91,12 +91,14 @@ public struct CallEngine: Identifiable, Sendable {
     // MARK: Hearing with it
 
     /// What hears a call with it. `detector` is waited for, so a call may begin before it has loaded,
-    /// and `key` gives a provider's key as it is stored at that moment.
+    /// and `key` gives a provider's key as it is stored at that moment, as `server` does the address
+    /// of the user's server.
     func hearing(detector: @escaping @Sendable () async -> (any VoiceActivityDetector)?,
-                 key: @escaping @Sendable (Provider) -> String) -> Result<CallHearing, Lack> {
+                 key: @escaping @Sendable (Provider) -> String,
+                 server: (@Sendable () -> ServerEndpoint?)? = nil) -> Result<CallHearing, Lack> {
         if let lack { return .failure(lack) }
         let transcriber: any BatchTranscriber = id == .local ? makeBatchTranscriber(configuration: settings, forCall: true)
-            : CallUpload(settings: settings, key: key)
+            : CallUpload(settings: settings, key: key, server: server ?? { [settings] in settings.serverEndpoint })
         return .success(CallHearing(
             detector: detector, party: party, sent: sentShort, transcriber: transcriber,
             // One stated language is the engine's to hear, as a dictation's is; with several, or none, it detects.
@@ -110,7 +112,7 @@ public struct CallEngine: Identifiable, Sendable {
     public var hearing: Result<CallHearing, Lack> {
         hearing(detector: VoiceActivity.loaded, key: { provider in
             (provider == .server ? SettingsKeys.serverSpeechAPIKey : provider.descriptor.apiKey?.settingsKey).map(APIKeyStore.shared.value) ?? ""
-        })
+        }, server: { ServerEndpoint(address: UserDefaults.standard.string(forKey: SettingsKeys.serverSpeechAddress) ?? "") })
     }
 
     // MARK: Words
@@ -190,10 +192,13 @@ public struct CallEngine: Identifiable, Sendable {
 }
 
 /// An engine's requests for one call, each with the key as it is stored at that moment: one that was
-/// removed in the middle of the call is not used again, and one that was replaced is.
+/// removed in the middle of the call is not used again, and one that was replaced is. The key of the
+/// user's server is stored with its address: once that is another, the key is another server's, and
+/// the call goes on with the one it began with.
 struct CallUpload: BatchTranscriber {
     let settings: RecordingConfiguration
     let key: @Sendable (Provider) -> String
+    let server: @Sendable () -> ServerEndpoint?
 
     var meter: UsageMeter? { makeBatchTranscriber(configuration: settings, forCall: true).meter }
 
@@ -201,7 +206,9 @@ struct CallUpload: BatchTranscriber {
     func current() throws -> any BatchTranscriber {
         var settings = settings
         let vendor = settings.batchDescriptor.vendor
-        settings.apiKeys[vendor] = key(vendor)
+        // The key first: a new address is stored before its key, so a new key is never read beside the old one.
+        let stored = key(vendor)
+        if vendor != .server || server() == settings.serverEndpoint { settings.apiKeys[vendor] = stored }
         if let lack = settings.batchLacks(modelInstalled: { _ in true }) { throw CallEngine.Lack.batch(lack) }
         return makeBatchTranscriber(configuration: settings, forCall: true)
     }

@@ -2183,6 +2183,39 @@ final class CallWaitingNoteTests: XCTestCase {
         }
     }
 
+    /// Words written while the recording is copied: into the note in the folder, they are kept by the
+    /// move; into the one that waits, they keep it waiting, and the next move takes them along.
+    func testWordsWrittenWhileANoteMoves() async throws {
+        for isWaiting in [false, true] {
+            let mac = try Mac(root.appendingPathComponent("\(isWaiting)")), once = Once()
+            try await mac.start(folder: mac.folder)
+            let url = mac.folder.appendingPathComponent("\(place).md"), away = mac.root.appendingPathComponent("Away")
+            try await mac.noteWritten(url)
+            if isWaiting { try FileManager.default.removeItem(at: url) }
+            try FileManager.default.moveItem(at: mac.folder, to: away)
+            mac.play(1)
+            let outcome = await mac.stop(), waiting = try XCTUnwrap(outcome.note), edited = isWaiting ? waiting : url
+            try FileManager.default.moveItem(at: away, to: mac.folder)
+            mac.notetaker.reached = { step in
+                guard step == .audioMoved, once.isFirst(), let text = try? String(contentsOf: edited, encoding: .utf8) else { return }
+                try? Data((text + "\nMine, just now.\n").utf8).write(to: edited)
+            }
+            if isWaiting {
+                do {
+                    _ = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
+                    XCTFail("moved without the words")
+                } catch {}
+                XCTAssertTrue(try String(contentsOf: waiting, encoding: .utf8).contains("\nMine, just now.\n"))
+                XCTAssertEqual(try mac.files(".md").count, 1, "no copy is left")
+                XCTAssertEqual(try mac.files(".m4a").count, 1)
+            }
+            let moved = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
+            XCTAssertTrue(try String(contentsOf: moved, encoding: .utf8).contains("\nMine, just now.\n"), "\(isWaiting)")
+            XCTAssertEqual(try mac.files(".md").count, 1, "\(isWaiting)")
+            XCTAssertEqual(try mac.files(".m4a").count, 1, "\(isWaiting)")
+        }
+    }
+
     /// A `live` note that waited is moved with its journal: the next launch finds both where
     /// they are now, and making it final writes there.
     func testALiveNoteMovedIsFoundWhereItWent() async throws {

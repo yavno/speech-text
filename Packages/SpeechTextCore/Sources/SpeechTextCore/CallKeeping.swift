@@ -821,13 +821,21 @@ struct CallKeeping: Sendable {
             // With this call's note there, the audio finds its own name beside it (`put`).
             return base == nil && isTaken(url) && !(audio.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: url.path) } ?? false)
         } }
-        var home = Home(root: folder, places: free(), waits: false), written = "", lost: Set<String> = []
+        var home = Home(root: folder, places: free(), waits: false), written = "", lost: Set<String> = [], turns = 0
         try reachable(home)
         while true {
             let put = try audio.map { try self.put($0, in: home, of: id, named: base.flatMap { NoteReading($0).audioFile }) }
             if let put { home = put.home }
             reached(.audioMoved)
             do {
+                // Copying the recording takes its time, and the note there is open to its user meanwhile.
+                if base != nil, try self.text(home.note) != base {
+                    if let put, let audio { takeBack(put, like: audio) }
+                    turns += 1
+                    guard turns < 3 else { throw CocoaError(.fileWriteFileExists) }
+                    home.places = free()
+                    continue
+                }
                 written = try moved(to: home.places, over: base ?? text)
                 if base != nil {
                     try save(written, to: home)
@@ -848,6 +856,15 @@ struct CallKeeping: Sendable {
         }
         let places = home.places
         reached(.noteMoved)
+        // So is the waiting one: words that came since it was read are not in the copy, and it is about
+        // to be deleted. It stays, and is moved as it is now the next time.
+        guard try self.text(source) == text else {
+            if base == nil, try self.text(home.note) == written {
+                try FileManager.default.removeItem(at: home.note)
+                if let audio, let copy = home.audio, FileManager.default.contentsEqual(atPath: copy.path, andPath: audio.path) { try? FileManager.default.removeItem(at: copy) }
+            }
+            throw CocoaError(.fileWriteUnknown)
+        }
         guard try self.text(home.note) == written,
               audio.map({ FileManager.default.contentsEqual(atPath: $0.path, andPath: home.audio!.path) }) ?? true
         else { throw CocoaError(.fileWriteUnknown) }

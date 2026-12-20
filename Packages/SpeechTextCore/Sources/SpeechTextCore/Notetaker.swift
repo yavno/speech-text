@@ -386,10 +386,11 @@ public final class Notetaker {
     /// `found` is a journal from before this launch.
     private func queue(_ hearing: CallHearing, for id: UUID, keeping: CallKeeping, session: CallSession? = nil,
                        found: CallJournalReplay? = nil) -> CallTranscriptionQueue {
-        CallTranscriptionQueue(keeping.journal(id), hearing: hearing, found: found, waits: lineWaits, journal: { [weak self, weak session] record in
+        let began = (session?.start ?? found?.start)?.started.date
+        return CallTranscriptionQueue(keeping.journal(id), hearing: hearing, found: found, waits: lineWaits, journal: { [weak self, weak session] record in
             if let isThere = session?.record(record) { return isThere }
             return await self?.add(record, to: id, keeping: keeping) ?? false
-        }, changed: { [weak session] in session?.show($0, settled: $1) }, used: { [ledger] in ledger.add($0, to: id) }, offline: { [weak self] in await self?.waits(id, for: $0 ? .network : nil) }, isWanted: { [weak self] in
+        }, changed: { [weak session] in session?.show($0, settled: $1) }, used: { [ledger] in ledger.add($0, to: id, began: began) }, offline: { [weak self] in await self?.waits(id, for: $0 ? .network : nil) }, isWanted: { [weak self] in
             // While a call is recorded its note is written again whatever became of it.
             guard let self, await isArriving(id) else { return true }
             return await !isForgotten(id, keeping)

@@ -262,6 +262,14 @@ public final class CallSession: @unchecked Sendable {
             dlog("Notetaker", "the journal was not flushed: \(logged(error))", level: .error)
         }
         writer.close()
+        // A write that failed may have left sound in the file that nobody was told of. The files say how
+        // much; the timeline's counts are ahead of them by then.
+        if trouble != nil {
+            for track in CallTrack.allCases {
+                let file = CallJournal.url(of: track, in: keeping.journal(start.id))
+                if let bytes = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int { journaled[track] = bytes / 2 }
+            }
+        }
         show(.ended)
         queue.map(endLines)
         let waiting = waiters

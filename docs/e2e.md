@@ -201,6 +201,7 @@ and nothing of the room recorded:
    one: the microphone, and everything the Mac plays. So take them away again afterwards.
 
 2. Switch the notetaker on and restart the app: `defaults write app.speech-text.SpeechText notetaker -bool YES`.
+   An e2e build reads `app.speech-text.SpeechText.e2e` instead, here and below.
 3. *Take Notes* in the menu bar menu, or on the main window's Notetaker page, asks, the first time, whether the others were told; *Start
    Taking Notes* then plays the two files in real time, as what the microphone and the call
    would have given, and then silence. Nothing is heard, neither the microphone nor any

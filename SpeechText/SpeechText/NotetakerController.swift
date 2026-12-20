@@ -490,8 +490,10 @@ final class NotetakerController {
 
     /// Looks at the folder and at the notes that wait, for Settings.
     func look() async {
-        let (isThere, style) = await Notetaker.look(Self.settings)
+        let settings = Self.settings, (isThere, style) = await Notetaker.look(settings)
         let waiting = Set(await notetaker.waitingNotes().map(\.id))
+        // Another folder may have been chosen, and answered, while this one took its time.
+        guard settings.folder == Self.settings.folder else { return }
         folderStatus = NotesFolderStatus(isThere: isThere, style: style, waiting: waiting, after: folderStatus)
     }
 

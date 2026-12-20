@@ -561,6 +561,31 @@ final class CallTranscriptionTests: XCTestCase {
         }
     }
 
+    /// A buffer across a short pause is two writes. When the second fails the first is in the file, and
+    /// what was said in it is transcribed as the rest is.
+    func testWhatAFailedWriteLeftIsHeard() async throws {
+        let mac = try mac(), writes = Countdown(1)
+        let isFull = Countdown(0)
+        mac.notetaker.journalWrite = { handle, data in
+            if isFull.isOn, data.first == 7, !writes.counts() { throw CocoaError(.fileWriteOutOfSpace) }
+            try handle.write(contentsOf: data)
+        }
+        try await mac.start(folder: mac.folder)
+        mac.play(1, [], quiet: true)
+        isFull.isOn = true
+        let start = 5_000 + mac.clock.elapsed
+        mac.clock.advance(1)
+        mac.session.pause()
+        mac.clock.advance(0.2)
+        mac.session.resume()
+        mac.clock.advance(1)
+        mac.microphone.play(CallAudioBuffer(hostTime: start, samples: Array(repeating: 7, count: 2 * 16_000)))
+        let outcome = await ended(mac, await mac.notetaker.outcome(of: mac.session))
+        XCTAssertEqual(outcome.trouble ?? mac.session.trouble, .diskFull)
+        XCTAssertEqual(transcriber.said, ["m7"])
+        XCTAssertEqual(transcriber.requests.first?.samples.count { $0 == 7 }, 16_000)
+    }
+
     /// Lines go into the note no more often than they may, and at a pause whenever it comes.
     func testTheNoteIsNotWrittenForEveryLine() async throws {
         let mac = try mac(waits: Self.waits(note: 3_600))

@@ -77,6 +77,37 @@ final class NetworkPathTests: XCTestCase {
         stays.cancel()
         await stays.value
     }
+
+    /// A network that goes again before it has settled has not come back, and the limit holds while it
+    /// settles too.
+    func testANetworkThatDoesNotSettle() async {
+        defer { NetworkPath.update(isSatisfied: false) }
+        NetworkPath.update(isSatisfied: false)
+        let flickers = Task {
+            while !Task.isCancelled {
+                for isUp in [true, false] {
+                    NetworkPath.update(isSatisfied: isUp)
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+        let began = ContinuousClock.now
+        await NetworkPath.back(within: 1, settle: 0.5)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - began, .seconds(1))
+        flickers.cancel()
+        await flickers.value
+
+        NetworkPath.update(isSatisfied: false)
+        let comes = Task {
+            while !Task.isCancelled {
+                NetworkPath.update(isSatisfied: true)
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        await NetworkPath.back(within: 0.2, settle: 86_400)
+        comes.cancel()
+        await comes.value
+    }
 }
 
 // MARK: - Local Network access, not offline (NetworkFailure.swift, #228)

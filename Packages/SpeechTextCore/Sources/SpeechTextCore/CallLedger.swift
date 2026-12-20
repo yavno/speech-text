@@ -82,8 +82,9 @@ public final class CallLedger: Sendable {
     /// `sessionStart` is when this run of the app began, which *Don't keep* keeps from.
     init(_ folder: URL, sessionStart: Date = Date()) { (self.folder, self.sessionStart) = (folder, sessionStart) }
 
-    /// A request was made for a call.
-    func add(_ event: UsageEvent, to id: UUID) { change(id, began: event.date) { $0.add(event) } }
+    /// A request was made for a call. `began` is the call's, for one whose file is gone by then: its line
+    /// may have waited past the time History keeps, and is not to count as a call of today.
+    func add(_ event: UsageEvent, to id: UUID, began: Date? = nil) { change(id, began: began ?? event.date) { $0.add(event) } }
 
     /// A call's recording has ended.
     func recorded(_ id: UUID, began: Date, seconds: Double) { change(id, began: began) { ($0.date, $0.seconds) = (began, seconds) } }
