@@ -16,10 +16,19 @@ import SpeechTextCore
 /// be stopped from any line of it.
 struct CallPageView: View {
     let model: CallPageModel
+    let summaries: CallSummaries
     let page: CallPage
     /// Why nothing can be played now, a dictation or a call being recorded; nil when it can.
     var heldBack: Text?
+    /// What its missing lines wait for, if any do.
+    var wait: CallWaitNotice?
     let openNote: (URL) -> Void
+    /// Where AI Rewrite's model is picked, which summarizes calls too.
+    let openModels: () -> Void
+
+    /// Counts the windows that came to the front: whether a summary can be made may have changed in
+    /// Settings meanwhile, and nothing else says so.
+    @State private var comingsToFront = 0
 
     /// The least width, the paddings taken off, that two columns are drawn in: less, and a line of
     /// the transcript is some forty letters long.
@@ -36,6 +45,7 @@ struct CallPageView: View {
             .padding(.top, 26)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in comingsToFront += 1 }
     }
 
     @ViewBuilder
@@ -46,16 +56,21 @@ struct CallPageView: View {
         case .trouble(let trouble): MainEmptyNote { self.trouble(trouble) }
         case .note(let note, let recording):
             if let notice = page.notice { MainEmptyNote { trouble(notice) } }
+            wait
             CallRecordingCard(model: model, recording: recording, heldBack: heldBack)
             let canPlay = if case .there = recording { heldBack == nil } else { false }
-            if note.hasSummary, width >= Self.wide {
+            let _ = comingsToFront
+            let summary = summaries.panel(for: note).map { panel in
+                CallSummaryCard(note: note, panel: panel, replacesTheirs: summaries.replacesTheirs(in: note), summarize: { summaries.make(of: note) }, openModels: openModels)
+            }
+            if let summary, width >= Self.wide {
                 HStack(alignment: .top, spacing: 20) {
-                    ScrollView { CallSummaryPanel(note: note).padding(.bottom, 24) }
+                    ScrollView { summary.padding(.bottom, 24) }
                         .frame(width: (width - 20) / 2.2)
-                    CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: false)
+                    CallTranscript(model: model, note: note, canPlay: canPlay, summary: nil, isWaiting: wait != nil)
                 }
             } else {
-                CallTranscript(model: model, note: note, canPlay: canPlay, hasSummary: note.hasSummary)
+                CallTranscript(model: model, note: note, canPlay: canPlay, summary: summary, isWaiting: wait != nil)
             }
         }
     }
@@ -359,8 +374,8 @@ private struct CallWaveformBars: View {
 
 // MARK: - The summary
 
-/// What AI made of the call, on its violet, so that nobody takes it for what was said.
-private struct CallSummaryPanel: View {
+/// The note's two sections that AI writes, in its violet panel (`CallSummaryCard`).
+struct CallSummarySections: View {
     let note: CallPageNote
 
     var body: some View {
@@ -375,9 +390,6 @@ private struct CallSummaryPanel: View {
                 blocks(note.actionItems)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MainColor.aiSoft))
     }
 
     private func title(_ words: LocalizedStringKey, size: CGFloat) -> some View {
@@ -442,7 +454,9 @@ private struct CallTranscript: View {
     let canPlay: Bool
     /// In a narrow window the summary is above the lines and scrolls away with the title; beside
     /// them, the title stays.
-    let hasSummary: Bool
+    let summary: CallSummaryCard?
+    /// Whether lines of it may still come, as `CallWaitNotice` says over them.
+    let isWaiting: Bool
     /// Whether the line being said is on the screen.
     @State private var isSaidInView = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -450,14 +464,19 @@ private struct CallTranscript: View {
     var body: some View {
         ScrollViewReader { scroller in
             VStack(alignment: .leading, spacing: 6) {
-                if !hasSummary { title }
+                if summary == nil { title }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
-                        if hasSummary {
-                            CallSummaryPanel(note: note).padding(.bottom, 10)
+                        if let summary {
+                            summary.padding(.bottom, 10)
                             title
                         }
-                        if note.lines.isEmpty { MainEmptyNote { Text("No transcript in this note yet.") } }
+                        if note.lines.isEmpty {
+                            MainEmptyNote {
+                                note.isNotTranscribed && !isWaiting ? Text("This call has no transcript: no speech engine could be used for it. You pick the engine for calls in Settings › Notetaker.")
+                                    : Text("No transcript in this note yet.")
+                            }
+                        }
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(note.lines) { line in
                                 CallLineRow(model: model, line: line, isSaid: model.said == line.said.time, canPlay: canPlay, isInView: $isSaidInView)

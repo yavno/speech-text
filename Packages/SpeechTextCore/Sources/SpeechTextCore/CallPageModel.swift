@@ -36,7 +36,7 @@ public struct CallPage: Equatable, Sendable {
 
     public init(call: ListedCall? = nil, inHand: CallInHand? = nil) { (self.call, self.inHand) = (call, inHand) }
 
-    var id: UUID? { call?.call ?? inHand?.id }
+    public var id: UUID? { call?.call ?? inHand?.id }
     public var name: String { inHand?.banner.callName ?? call?.name ?? "" }
     public var state: CallState { inHand?.state ?? call?.state ?? .final }
     public var isWaiting: Bool { inHand?.isWaiting ?? call?.isWaiting ?? false }
@@ -153,6 +153,9 @@ public final class CallPageModel {
             if let next = self.page?.note, next != url { read() }
         }
     }
+
+    /// Returns once the reading under way is done, or was called off.
+    public func isRead() async { await reading?.value }
 
     private func read(_ url: URL) async {
         guard let id = page?.id, let isWaiting = page?.isWaiting else { return }

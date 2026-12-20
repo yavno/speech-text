@@ -11,9 +11,9 @@ enum NoteExample {
     static let ended = NoteDate(text: "2026-11-25T14:47:03+02:00")!
     static let english = NoteWords(language: "en")
     static let ukrainian = NoteWords(language: "uk", summary: "Підсумок", actionItems: "Завдання", questions: "Питання",
-                                     transcript: "Стенограма", me: "Я", notTranscribed: "(не вдалося транскрибувати)", speaker: { "Мовець \($0)" })
+                                     transcript: "Стенограма", me: "Я", notTranscribed: "(не вдалося транскрибувати)", noTranscript: "(not transcribed)", speaker: { "Мовець \($0)" })
     static let spanish = NoteWords(language: "es", summary: "Resumen", actionItems: "Tareas", questions: "Preguntas",
-                                   transcript: "Transcripción", me: "Yo", notTranscribed: "(no se pudo transcribir)", speaker: { "Hablante \($0)" })
+                                   transcript: "Transcripción", me: "Yo", notTranscribed: "(no se pudo transcribir)", noTranscript: "(not transcribed)", speaker: { "Hablante \($0)" })
 
     static let lines = [
         CallLine(track: .microphone, speaker: CallLine.user, start: 4.2, end: 6, text: "Shall we start?", language: "en"),

@@ -9,8 +9,9 @@ import SpeechTextCore
 
 /// What the strip shows: there is one, and it says one thing at a time.
 enum NotetakerStrip: Equatable {
-    /// The question before a recording (decision 35).
-    case consent
+    /// The question before a recording (decision 35), with where what is said will go
+    /// (`CallEngine.line`): for whoever starts from the menu it is the first that says so.
+    case consent(String)
     case banner(CallBanner)
 }
 
@@ -77,7 +78,7 @@ struct NotetakerStripView: View {
     @ViewBuilder
     private var content: some View {
         switch strip {
-        case .consent: consent
+        case .consent(let engine): consent(engine)
         case .banner(let banner): line(banner)
         }
     }
@@ -205,7 +206,7 @@ struct NotetakerStripView: View {
 
     // MARK: Before a recording
 
-    private var consent: some View {
+    private func consent(_ engine: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: CallConsentWords.title).font(font(13, .semibold)).foregroundStyle(ink)
@@ -230,6 +231,8 @@ struct NotetakerStripView: View {
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ink.opacity(0.07)))
+            Text(verbatim: engine).font(font(11)).foregroundStyle(faint)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button { answer(false) } label: { Text(verbatim: CallConsentWords.cancel) }

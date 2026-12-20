@@ -84,6 +84,20 @@ public enum VoiceActivity {
     }
     private static let detectorLock = OSAllocatedUnfairLock<VoiceActivityDetector?>(initialState: nil)
 
+    /// The load `detector` comes from, set where it is begun.
+    public static var loading: Task<Void, Never>? {
+        get { loadingLock.withLock { $0 } }
+        set { loadingLock.withLock { $0 = newValue } }
+    }
+    private static let loadingLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+    /// The detector once its load is over, or nil when there is none: for a call, which is cut by
+    /// it from the first second and can wait, where a dictation goes without.
+    @Sendable static func loaded() async -> VoiceActivityDetector? {
+        await loading?.value
+        return detector
+    }
+
     /// The detector's reading of what `writer` holds; nil when there is nothing to judge
     /// with — no detector, audio that was never converted (the native fallback, which is
     /// unmeasured and counts as speech, as it does for the silence guard), or a detector

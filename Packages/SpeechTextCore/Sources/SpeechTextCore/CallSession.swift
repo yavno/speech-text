@@ -79,6 +79,8 @@ public final class CallSession: @unchecked Sendable {
         var outcome: Task<CallOutcome, Never>?
         var transcript = CallTranscript()
         var writes: NoteWrites
+        var engineLack: CallEngine.Lack?
+        var sent: String?
     }
 
     private let showing = NSLock()
@@ -115,6 +117,22 @@ public final class CallSession: @unchecked Sendable {
     /// What was said so far: every line, those that still wait for their text included. It goes on
     /// changing after the recording has ended, until the last line is in.
     public var transcript: CallTranscript { showing.withLock { shown.transcript } }
+
+    /// Why the call has no transcript at all; nil for one that has an engine to make it.
+    public internal(set) var engineLack: CallEngine.Lack? {
+        get { showing.withLock { shown.engineLack } }
+        set { showing.withLock { shown.engineLack = newValue } }
+    }
+
+    /// Where what is said is sent, for the call's first seconds (`STTTuning.callSentSeconds`): the
+    /// engine may be another than the one its user last read about.
+    public internal(set) var sent: String? {
+        get { recorded < STTTuning.callSentSeconds ? showing.withLock { shown.sent } : nil }
+        set { showing.withLock { shown.sent = newValue } }
+    }
+
+    /// What is wrong with the call's lines at this moment.
+    public var linesTrouble: CallLinesTrouble? { engineLack.map { .noEngine($0) } ?? transcript.trouble(at: recorded) }
 
     /// How long the recording is, pauses cut out.
     public var recorded: TimeInterval {

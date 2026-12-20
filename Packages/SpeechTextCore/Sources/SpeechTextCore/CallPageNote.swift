@@ -36,6 +36,11 @@ public struct CallPageNote: Equatable, Sendable {
 
     public var call: ListedCall
     public var lines: [Line]
+    /// Whether the note says in place of its lines that there was nothing to transcribe the call
+    /// with (`NoteWords.noTranscript`), which is not that nobody spoke.
+    public var isNotTranscribed: Bool
+    /// What the note has in the two sections below, as it is written there.
+    public var written: CallSummary
     public var summary: [NoteBlock]
     public var actionItems: [NoteBlock]
     /// The recording as the note links it; nil when it names none.
@@ -49,8 +54,10 @@ public struct CallPageNote: Equatable, Sendable {
         self.call = call
         let reading = NoteReading(text)
         lines = reading.lines.enumerated().map { Line(id: $0, said: $1, isMine: Self.isMe($1.speaker, yourName: yourName)) }
-        summary = NoteBlock.blocks(in: reading.sections[.summary] ?? "")
-        actionItems = NoteBlock.blocks(in: reading.sections[.actionItems] ?? "")
+        isNotTranscribed = lines.isEmpty && (reading.sections[.transcript] ?? "").split(separator: "\n").contains { Self.noTranscript.contains(String($0)) }
+        written = CallSummary(in: reading)
+        summary = NoteBlock.blocks(in: written.summary)
+        actionItems = NoteBlock.blocks(in: written.actionItems)
         audio = reading.frontMatter.holdsNothing("audio") ? nil : reading.frontMatter.text("audio").flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -58,6 +65,7 @@ public struct CallPageNote: Equatable, Sendable {
     /// the note's own word for them in any language a note is written in.
     private static func isMe(_ speaker: String, yourName: String) -> Bool { speaker == yourName || words.contains(speaker) }
     private static let words = Set(NoteWords.shippedLanguages.map { NoteWords(language: $0).me })
+    private static let noTranscript = Set(NoteWords.shippedLanguages.map { NoteWords(language: $0).noTranscript })
 
     /// The time of the line being said at `time`, in the note's whole seconds, and so of every line
     /// that began in that second; nil before the first. A note says when a line begins and not when

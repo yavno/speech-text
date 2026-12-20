@@ -10,12 +10,15 @@ import SpeechTextCore
 /// its hairline tables and the display's squares for anything that rises: how much faster
 /// speaking was than typing, the period's four numbers, the words (or the cost) day by day,
 /// what they were and where they went, which engines did the work, and how it is all
-/// counted. Everything comes from History, counted on this Mac.
+/// counted. Everything comes from History, and for the Notetaker's calls from their ledger,
+/// counted on this Mac.
 struct UsageView: View {
     @State private var period: UsagePeriod = .month
     @AppStorage(SettingsKeys.typingWordsPerMinute) private var storedTyping = 0.0
     /// Worked out again only when History, the typing speed or the day changes.
     @State private var summaries = UsageSummaryCache()
+    /// Read as the page opens, and again when a call's recording begins or ends.
+    @State private var calls: [CallUse] = []
 
     private var history: TranscriptionHistory { .shared }
     private var typing: Double { storedTyping >= 10 ? storedTyping : HomeWeek.typingWordsPerMinute }
@@ -27,7 +30,7 @@ struct UsageView: View {
     }
 
     var body: some View {
-        let summary = summaries.summary(records: history.records, period: period, typingWordsPerMinute: typing)
+        let summary = summaries.summary(records: history.records, calls: calls, period: period, typingWordsPerMinute: typing)
         GeometryReader { proxy in
             let wide = proxy.size.width >= 1000
             ScrollViewReader { scroller in
@@ -65,7 +68,10 @@ struct UsageView: View {
             .onAppear { DispatchQueue.main.async { scroller.scrollTo("top", anchor: .top) } }
             }
         }
+        .task(id: notetaker?.isRecording) { calls = await notetaker?.countedCalls() ?? [] }
     }
+
+    private var notetaker: NotetakerController? { AppState.current?.notetaker }
 }
 
 // MARK: - Speaking vs typing
@@ -598,8 +604,37 @@ private struct UsageKinds: View {
                     if index > 0 { MainRule() }
                     row(kind, use: summary.kinds[kind] ?? .init(), mostWords: mostWords)
                 }
+                if summary.calls.count > 0 {
+                    MainRule()
+                    callsRow
+                }
             }
         }
+    }
+
+    /// In minutes and cost, with no bar: the others' are of words, and a call's are not the user's.
+    private var callsRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.wave.2")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(MainColor.okInk)
+                .frame(width: 18)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Calls").font(.system(size: 13.5, weight: .medium)).foregroundStyle(MainColor.ink)
+                (Text("\(summary.calls.count) calls") + Text(verbatim: " · " + UsageFormat.audio(summary.calls.seconds)))
+                    .font(.system(size: 12))
+                    .foregroundStyle(MainColor.ink3)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(verbatim: HomeFormat.money(summary.calls.cost))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(MainColor.ink)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
     }
 
     private func row(_ kind: UsageSummary.Kind, use: UsageSummary.KindUse, mostWords: Int) -> some View {
@@ -1089,7 +1124,8 @@ private struct UsageCounting: View {
                     note("creditcard", "An estimate, not your bill",
                          Text("Each vendor's pay-as-you-go list price as of \(UsagePrices.checkedText), applied to the minutes and tokens their replies reported. Free tiers, plans and price changes since then change what you pay — your provider's billing page has the real figure. Models on this Mac cost nothing.")
                          + estimatedNote) { EmptyView() }
-                    note("lock", "On this Mac", keptNote) { EmptyView() }
+                    note("lock", "On this Mac", summary.calls.count > 0 ? keptNote + Text(verbatim: " ")
+                         + Text("Calls are counted from a list of their own, kept as long. It holds how long they were and what was sent, and never a word.") : keptNote) { EmptyView() }
                 }
             }
         }
