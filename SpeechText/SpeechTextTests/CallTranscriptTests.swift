@@ -399,6 +399,10 @@ final class CallTranscriptionTests: XCTestCase {
         CallTranscriptionQueue.Waits(answer: answer, refused: refused, last: last, note: note, gone: 0)
     }
 
+    /// For a call whose app is gone before its lines are in: in a test it is still here, and is not to
+    /// write the note beside the one that comes after it.
+    private static var gone: CallTranscriptionQueue.Waits { waits(note: 3_600) }
+
     private func mac(_ name: String = "mac", audio: NoteAudio = .attachmentsFolder, waits: CallTranscriptionQueue.Waits = waits()) throws -> Mac {
         let mac = try Mac(root.appendingPathComponent(name), audio: audio, hears: hears())
         mac.notetaker.lineWaits = waits
@@ -627,7 +631,7 @@ final class CallTranscriptionTests: XCTestCase {
     /// that says where, and the next launch changes none of it.
     func testALineThatNeverComes() async throws {
         for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
-            let mac = try mac("\(audio)", audio: audio), transcriber = transcriber, before = transcriber.requests.count
+            let mac = try mac("\(audio)", audio: audio, waits: Self.gone), transcriber = transcriber, before = transcriber.requests.count
             transcriber.behave = { if $0.said == "c4 c5 c6" { throw URLError(.badServerResponse) } else { nil } }
             try await mac.start(folder: mac.folder)
             talk(mac)
@@ -821,7 +825,7 @@ final class CallTranscriptionTests: XCTestCase {
     /// makes every line.
     func testALaunchWithoutANetwork() async throws {
         for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
-            let mac = try mac("\(audio)", audio: audio), network = Network()
+            let mac = try mac("\(audio)", audio: audio, waits: Self.gone), network = Network()
             mac.notetaker.lineWaits.network = { await network.returned() }
             transcriber.behave = { _ in throw URLError(.cannotFindHost) }
             try await mac.start(folder: mac.folder)
@@ -1015,8 +1019,7 @@ final class CallTranscriptionTests: XCTestCase {
     func testANoteMissingBeforeTheSaveEndsNothing() async throws {
         for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
             for (isSaved, isEmptied) in [(false, false), (true, false), (true, true)] {
-                // The app that is gone is still here in a test: it is not to write the note beside the next one.
-                let name = "\(audio) \(isSaved) \(isEmptied)", mac = try mac(name, audio: audio, waits: Self.waits(note: 3_600)), never = Door(), other = FakeTranscriber()
+                let name = "\(audio) \(isSaved) \(isEmptied)", mac = try mac(name, audio: audio, waits: Self.gone), never = Door(), other = FakeTranscriber()
                 transcriber.behave = { _ in await never.pass(); return nil }
                 if isEmptied { mac.choices.layout = .oneFolder }
                 try await mac.start(folder: mac.folder)
@@ -1046,13 +1049,36 @@ final class CallTranscriptionTests: XCTestCase {
         }
     }
 
+    /// A call that began with no notes folder and went into one afterwards is saved there as any other: its
+    /// note deleted, nothing more of it is sent.
+    func testANoteDeletedAfterItsMove() async throws {
+        for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
+            let mac = try mac("\(audio)", audio: audio), network = Network(), before = transcriber.requests.count
+            mac.notetaker.lineWaits.network = { await network.returned() }
+            transcriber.behave = { _ in if network.isUp { nil } else { throw URLError(.notConnectedToInternet) } }
+            try await mac.start(folder: nil)
+            talk(mac)
+            try await until("the cuts") { try journal(mac).lines.count == 3 }
+            let outcome = await mac.stop()
+            await until("it waits") { mac.notetaker.waits == [outcome.id: .network] }
+            XCTAssertTrue(outcome.waits)
+            let note = try await mac.notetaker.move(outcome.id, to: mac.folder, choices: mac.choices)
+            try FileManager.default.removeItem(at: note)
+            network.comes()
+            _ = await ended(mac, outcome)
+            XCTAssertEqual(transcriber.requests.count, before + 1, "\(audio): the one that found no network")
+            XCTAssertEqual(try mac.files(".md") + mac.files(".pcm") + mac.files(".jsonl"), [], "\(audio)")
+            XCTAssertEqual(try mac.files(".m4a").count, audio == .doNotKeep ? 0 : 1, "\(audio)")
+        }
+    }
+
     /// The same for a call that waits for a network, when that is back and at the next launch. With the
     /// notes folder away, or one in it that cannot be read, nothing is known of the note, and the call
     /// gets its lines.
     func testANoteDeletedWhileTheNetworkIsGone() async throws {
         enum How: CaseIterable { case deleted, deletedBeforeALaunch, away, outOfSight }
         for how in How.allCases {
-            let name = "\(how)", mac = try mac(name), network = Network(), other = FakeTranscriber()
+            let name = "\(how)", mac = try mac(name, waits: Self.gone), network = Network(), other = FakeTranscriber()
             mac.notetaker.lineWaits.network = { await network.returned() }
             transcriber.behave = { _ in if network.isUp { nil } else { throw URLError(.notConnectedToInternet) } }
             try await mac.start(folder: mac.folder)
@@ -1139,7 +1165,7 @@ final class CallTranscriptionTests: XCTestCase {
     /// The same with the app gone before the lines came: the next launch asks nobody for them.
     func testANoteMadeFinalByHandBeforeACrash() async throws {
         for audio in NoteAudio.allCases {
-            let mac = try mac("\(audio)", audio: audio), never = Door(), other = FakeTranscriber()
+            let mac = try mac("\(audio)", audio: audio, waits: Self.gone), never = Door(), other = FakeTranscriber()
             transcriber.behave = { _ in await never.pass(); return nil }
             try await mac.start(folder: mac.folder)
             talk(mac)
@@ -1818,7 +1844,7 @@ final class CallTranscriptionTests: XCTestCase {
     func testALaunchWithNothingToTranscribeWith() async throws {
         for audio in NoteAudio.allCases {
             for isCut in [true, false] {
-                let mac = try mac("\(audio) \(isCut)", audio: audio), never = Door()
+                let mac = try mac("\(audio) \(isCut)", audio: audio, waits: Self.gone), never = Door()
                 transcriber.behave = { _ in await never.pass(); return nil }
                 if !isCut { detector.door.shut() }
                 try await mac.start(folder: mac.folder)
@@ -1883,7 +1909,7 @@ final class CallTranscriptionTests: XCTestCase {
     /// hears the rest.
     func testATrackThatCannotBeRead() async throws {
         for audio in [NoteAudio.attachmentsFolder, .doNotKeep] {
-            let mac = try mac("\(audio)", audio: audio)
+            let mac = try mac("\(audio)", audio: audio, waits: Self.gone)
             detector.door.shut()
             try await mac.start(folder: mac.folder)
             talk(mac)

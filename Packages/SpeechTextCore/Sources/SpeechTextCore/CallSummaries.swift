@@ -148,7 +148,8 @@ public final class CallSummaries {
         let model = try model().get(), prompt = settings().prompt, began = DispatchTime.now()
         let (url, text) = try await notetaker.note(of: call, at: url)
         let (material, before) = try await Self.material(text, at: url, yourName: yourName())
-        guard seen == before else { throw CallSummaryFailure.changed }
+        // Switched off meanwhile, it ends as one that is not wanted does, at its first turn.
+        guard seen == before || !isWanted(asked: asked) else { throw CallSummaryFailure.changed }
         let takesOneAtATime = [.local, .server].contains(model.provider)
         let summarizer = CallSummarizer(model: model, waits: waits, turn: { [weak self, turn] in
             if takesOneAtATime { await turn() }

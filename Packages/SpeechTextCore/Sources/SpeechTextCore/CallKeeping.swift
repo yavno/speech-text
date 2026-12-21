@@ -875,9 +875,13 @@ struct CallKeeping: Sendable {
         guard try self.text(home.note) == written,
               audio.map({ FileManager.default.contentsEqual(atPath: $0.path, andPath: home.audio!.path) }) ?? true
         else { throw CocoaError(.fileWriteUnknown) }
-        if replay != nil {
+        if let replay {
             try CallJournal.moved(directory, folder: folder, note: places.note, audio: audio == nil ? nil : home.audio)
             try flush([CallJournal.recordsURL(in: directory), directory])
+            // From here the notes folder has what a save into it would have left (`isForgotten`).
+            if replay.stop == .none, replay.ended != nil, audio != nil || choices.audio == .doNotKeep {
+                FileManager.default.createFile(atPath: savedMark(in: directory).path, contents: nil)
+            }
             reached(.moveRecorded)
         }
 
