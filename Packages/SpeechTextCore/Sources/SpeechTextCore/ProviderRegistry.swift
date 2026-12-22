@@ -84,7 +84,7 @@ public enum Provider: String, CaseIterable, Hashable, Identifiable, Codable, Sen
                                               header: .named("x-api-key"),
                                               extraHeaders: ["anthropic-version": "2023-06-01"])),
                 speechModel: nil,
-                chatModel: ModelSetting(settingsKey: SettingsKeys.anthropicModel, defaultID: "claude-sonnet-5-5"),
+                chatModel: ModelSetting(settingsKey: SettingsKeys.anthropicModel, defaultID: "claude-sonnet-5-6"),
                 speechUpload: nil)
         case .openAI:
             ProviderDescriptor(displayName: "OpenAI", roles: [.speech, .chat], apiKey: APIKeyDescriptor(

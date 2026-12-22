@@ -36,7 +36,7 @@ across a bundle-identifier rename.
 | `serverSpeechAddress` | Dictation through the user's own server, often another program than AI Rewrite's: its base address, stored once a test has passed, in Settings or at setup's Continue. In `portable` | absent |
 | `serverSpeechModel` | The model that server listed or the user typed. In `portable`; never normalized | absent |
 | `serverSpeechAPIKey` | That server's key, only if it asks for one. Held by `APIKeyStore` in the keychain; never in `portable` | absent |
-| `anthropicAPIKey` / `anthropicModel` | Anthropic key and model | empty / `"claude-sonnet-5-5"` |
+| `anthropicAPIKey` / `anthropicModel` | Anthropic key and model | empty / `"claude-sonnet-5-6"` |
 | `openAIAPIKey` / `openAIModel` | OpenAI key and chat model. The key is shared with the speech engine, as Groq's is | empty / `"gpt-6-luna"` |
 | `localLLMModel` | The chat model AI Rewrite runs on this Mac — a `LocalChatModel` id, normalised against `localChatModels` | `"gemma-4-12b-it-qat-q4_0"` |
 | `promptPresets` | JSON-encoded `[PromptPreset]` | built-in defaults |
