@@ -1140,6 +1140,9 @@
         }
       }
     },
+    "An older Opus. Costs more than Opus 5.6." : {
+      "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Opus is a model's name; 5.6 is its version."
+    },
     "An older Sol." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Sol is a model's name.",
       "localizations" : {
@@ -1156,6 +1159,9 @@
           }
         }
       }
+    },
+    "An older Sonnet." : {
+      "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Sonnet is a model's name."
     },
     "Anthropic · Paid" : {
       "comment" : "Setup: under 'Claude' on the AI card. Anthropic is the vendor's name.",
@@ -3608,22 +3614,8 @@
         }
       }
     },
-    "The previous Opus. Costs more than Opus 5.5." : {
-      "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Opus is a model's name.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El Opus anterior. Cuesta más que Opus 5.5."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Попередня Opus. Дорожча за Opus 5.5."
-          }
-        }
-      }
+    "The previous Opus, at the same price." : {
+      "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Opus is a model's name."
     },
     "The previous Sol, at the same price." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. Sol is a model's name.",
