@@ -1,40 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ — Intel Macs have no Neural Engine, so the larger models run too slowly for dictation." : {
-      "comment" : "Settings › Speech to text: why a local model is recommended. %@ is the model's name.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@: los Mac con Intel no tienen Neural Engine, así que los modelos más grandes van demasiado lentos para dictar."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ — у Mac з Intel немає Neural Engine, тож більші моделі працюють надто повільно для диктування."
-          }
-        }
-      }
-    },
-    "%@ — Parakeet does not know every language you speak." : {
-      "comment" : "Settings › Speech to text: why a local model is recommended. %@ is the model's name; Parakeet is another model's name.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@: Parakeet no conoce todos los idiomas que hablas."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ — Parakeet знає не всі мови, якими ви говорите."
-          }
-        }
-      }
-    },
     "%@ alone keeps recording, so clicks and ⌘Tab work as usual." : {
       "comment" : "Tip text. %@ is the shortcut's letter key, e.g. Q. Two lines at most.",
       "localizations" : {
@@ -275,6 +241,40 @@
         }
       }
     },
+    "%@ — Intel Macs have no Neural Engine, so the larger models run too slowly for dictation." : {
+      "comment" : "Settings › Speech to text: why a local model is recommended. %@ is the model's name.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: los Mac con Intel no tienen Neural Engine, así que los modelos más grandes van demasiado lentos para dictar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — у Mac з Intel немає Neural Engine, тож більші моделі працюють надто повільно для диктування."
+          }
+        }
+      }
+    },
+    "%@ — Parakeet does not know every language you speak." : {
+      "comment" : "Settings › Speech to text: why a local model is recommended. %@ is the model's name; Parakeet is another model's name.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Parakeet no conoce todos los idiomas que hablas."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — Parakeet знає не всі мови, якими ви говорите."
+          }
+        }
+      }
+    },
     "%@/min." : {
       "comment" : "After a model-change notice: the price difference per minute of audio. %@ is a signed amount, e.g. +$0.0015.",
       "localizations" : {
@@ -288,83 +288,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@/хв."
-          }
-        }
-      }
-    },
-    "%lld dictations · %@" : {
-      "comment" : "Settings › History: what History holds. %lld is the number of dictations, %@ their size on disk (e.g. 70 KB).",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "new",
-                  "value" : "%lld dictation · %@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "new",
-                  "value" : "%lld dictations · %@"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "many" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld de dictados · %@"
-                }
-              },
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld dictado · %@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld dictados · %@"
-                }
-              }
-            }
-          }
-        },
-        "uk" : {
-          "variations" : {
-            "plural" : {
-              "few" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld диктовки · %@"
-                }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld диктовок · %@"
-                }
-              },
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld диктовка · %@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld диктовки · %@"
-                }
-              }
-            }
           }
         }
       }
@@ -439,6 +362,83 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld диктовки з %@ · %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld dictations · %@" : {
+      "comment" : "Settings › History: what History holds. %lld is the number of dictations, %@ their size on disk (e.g. 70 KB).",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld dictation · %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld dictations · %@"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld de dictados · %@"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld dictado · %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld dictados · %@"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld диктовки · %@"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld диктовок · %@"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld диктовка · %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld диктовки · %@"
                 }
               }
             }
@@ -613,6 +613,57 @@
         }
       }
     },
+    "16 GB class" : {
+      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "clase de 16 GB"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "клас 16 ГБ"
+          }
+        }
+      }
+    },
+    "24–32 GB class" : {
+      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "clase de 24–⁠32 GB"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "клас 24–⁠32 ГБ"
+          }
+        }
+      }
+    },
+    "256 GB+ class" : {
+      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "clase de 256 GB o más"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "клас від 256 ГБ"
+          }
+        }
+      }
+    },
     "3 months" : {
       "comment" : "Settings › History: a stop on the slider for how long History keeps dictations.",
       "localizations" : {
@@ -626,6 +677,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "3 місяці"
+          }
+        }
+      }
+    },
+    "30 days" : {
+      "comment" : "A length of time: a stop on History's keep slider in Settings, and a period on the Usage page.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 días"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 днів"
+          }
+        }
+      }
+    },
+    "36–64 GB class" : {
+      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "clase de 36–⁠64 GB"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "клас 36–⁠64 ГБ"
           }
         }
       }
@@ -681,74 +766,6 @@
         }
       }
     },
-    "16 GB class" : {
-      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "clase de 16 GB"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "клас 16 ГБ"
-          }
-        }
-      }
-    },
-    "24–32 GB class" : {
-      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "clase de 24–⁠32 GB"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "клас 24–⁠32 ГБ"
-          }
-        }
-      }
-    },
-    "30 days" : {
-      "comment" : "A length of time: a stop on History's keep slider in Settings, and a period on the Usage page.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "30 días"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "30 днів"
-          }
-        }
-      }
-    },
-    "36–64 GB class" : {
-      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "clase de 36–⁠64 GB"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "клас 36–⁠64 ГБ"
-          }
-        }
-      }
-    },
     "90 days" : {
       "comment" : "Usage page: a period to count over.",
       "localizations" : {
@@ -779,23 +796,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "клас 96–⁠128 ГБ"
-          }
-        }
-      }
-    },
-    "256 GB+ class" : {
-      "comment" : "Settings: which class of Mac a recommendation was made for, by its memory.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "clase de 256 GB o más"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "клас від 256 ГБ"
           }
         }
       }
@@ -834,6 +834,23 @@
         }
       }
     },
+    "A failed one's audio is kept for 30 days, for a retry." : {
+      "comment" : "History page, at the foot: how long a failed dictation's recording is kept so it can be retried.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El audio de un dictado fallido se conserva 30 días, para reintentarlo."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аудіо невдалої диктовки зберігається 30 днів — для повторної спроби."
+          }
+        }
+      }
+    },
     "A failed one's audio is kept for 6 months, for a retry." : {
       "comment" : "History page, at the foot: how long a failed dictation's recording is kept so it can be retried.",
       "localizations" : {
@@ -864,23 +881,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Аудіо невдалої диктовки зберігається 7 днів — для повторної спроби."
-          }
-        }
-      }
-    },
-    "A failed one's audio is kept for 30 days, for a retry." : {
-      "comment" : "History page, at the foot: how long a failed dictation's recording is kept so it can be retried.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El audio de un dictado fallido se conserva 30 días, para reintentarlo."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Аудіо невдалої диктовки зберігається 30 днів — для повторної спроби."
           }
         }
       }
@@ -1004,40 +1004,6 @@
         }
       }
     },
-    "About %@× the price." : {
-      "comment" : "After a model-change notice: the new model's price as a multiple of the old one's. %@ is the factor, e.g. 2.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unas %@× el precio."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ціна — приблизно ×%@."
-          }
-        }
-      }
-    },
-    "About %lld%% of the price." : {
-      "comment" : "After a model-change notice: the new model's price as a percentage of the old one's.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alrededor del %lld%% del precio."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Приблизно %lld%% від ціни."
-          }
-        }
-      }
-    },
     "AI" : {
       "comment" : "Setup: the AI Rewrite step's name in the step bar.",
       "localizations" : {
@@ -1102,6 +1068,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ШІ‑переписування чекає на ваш вибір."
+          }
+        }
+      }
+    },
+    "About %@× the price." : {
+      "comment" : "After a model-change notice: the new model's price as a multiple of the old one's. %@ is the factor, e.g. 2.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unas %@× el precio."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ціна — приблизно ×%@."
+          }
+        }
+      }
+    },
+    "About %lld%% of the price." : {
+      "comment" : "After a model-change notice: the new model's price as a percentage of the old one's.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alrededor del %lld%% del precio."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приблизно %lld%% від ціни."
           }
         }
       }
@@ -1611,23 +1611,6 @@
         }
       }
     },
-    "Edit canceled" : {
-      "comment" : "Title of the notice after a selection edit was canceled.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edición cancelada"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Редагування скасовано"
-          }
-        }
-      }
-    },
     "Edit Selection" : {
       "comment" : "A shortcut's name in Settings › Shortcuts and in shortcut conflicts: edit the selected text by voice. Title case, like the other shortcut names (Inline Recording, AI Recording); the feature is called Edit selection everywhere else.",
       "localizations" : {
@@ -1641,6 +1624,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Редагування виділеного"
+          }
+        }
+      }
+    },
+    "Edit canceled" : {
+      "comment" : "Title of the notice after a selection edit was canceled.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edición cancelada"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Редагування скасовано"
           }
         }
       }
@@ -1662,40 +1662,6 @@
         }
       }
     },
-    "estimated from known prices" : {
-      "comment" : "Usage and Home: the note beside every cost — it is an estimate from list prices, not the bill. Lowercase; the app capitalizes it where it starts a line.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "estimado a partir de precios conocidos"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "оцінка за відомими цінами"
-          }
-        }
-      }
-    },
-    "every dictation" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them' when History keeps everything.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "todos los dictados"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "кожну диктовку"
-          }
-        }
-      }
-    },
     "Failed" : {
       "comment" : "History: filter for failed dictations.",
       "localizations" : {
@@ -1709,6 +1675,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Невдалі"
+          }
+        }
+      }
+    },
+    "Fast Whisper. Text appears when you stop." : {
+      "comment" : "Settings and setup: what the Groq speech service is good at. Whisper is a model's name.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whisper rápido. El texto aparece cuando paras."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Швидкий Whisper. Текст з'являється, коли ви зупиняєтеся."
           }
         }
       }
@@ -1747,23 +1730,6 @@
         }
       }
     },
-    "Fast Whisper. Text appears when you stop." : {
-      "comment" : "Settings and setup: what the Groq speech service is good at. Whisper is a model's name.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Whisper rápido. El texto aparece cuando paras."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Швидкий Whisper. Текст з'являється, коли ви зупиняєтеся."
-          }
-        }
-      }
-    },
     "Fast, and writes well." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name.",
       "localizations" : {
@@ -1798,40 +1764,6 @@
         }
       }
     },
-    "fn went down with another key. Press fn on its own to dictate." : {
-      "comment" : "Notice after a dictation on fn was canceled because another key was pressed with fn (fn+← is Home). “fn” is the key's name; keep it. Two lines at most.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "fn se pulsó junto con otra tecla. Pulsa fn sola para dictar."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "fn натиснуто разом з іншою клавішею. Щоб диктувати, натисніть лише fn."
-          }
-        }
-      }
-    },
-    "fn went down with another key. Press fn on its own to edit." : {
-      "comment" : "Notice after a selection edit on fn was canceled because another key was pressed with fn. “fn” is the key's name; keep it. Two lines at most.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "fn se pulsó junto con otra tecla. Pulsa fn sola para editar."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "fn натиснуто разом з іншою клавішею. Щоб редагувати, натисніть лише fn."
-          }
-        }
-      }
-    },
     "For a Tailscale address, use the https:// address “tailscale serve” gives the server." : {
       "comment" : "A request to the user's server was refused as plain HTTP, and the address is a Tailscale one: said after “macOS allows only https:// to this address.”, in the same places (under the Test button in Settings and Setup, where it wraps, and a dictation's or AI Rewrite's error). One sentence. “tailscale serve” is a command and stays as it is.",
       "localizations" : {
@@ -1845,23 +1777,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Для адреси Tailscale використовуйте адресу https:// від «tailscale serve» для цього сервера."
-          }
-        }
-      }
-    },
-    "for as long as History keeps it" : {
-      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "mientras el Historial lo conserve"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "стільки ж, скільки Історія зберігає диктовку"
           }
         }
       }
@@ -2026,6 +1941,23 @@
         }
       }
     },
+    "History keeps the last 30 days of dictations on this Mac." : {
+      "comment" : "History page, at the foot: what History keeps.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Historial conserva los dictados de los últimos 30 días en este Mac."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Історія зберігає диктовки за останні 30 днів на цьому Mac."
+          }
+        }
+      }
+    },
     "History keeps the last 6 months of dictations on this Mac." : {
       "comment" : "History page, at the foot: what History keeps.",
       "localizations" : {
@@ -2056,23 +1988,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Історія зберігає диктовки за останні 7 днів на цьому Mac."
-          }
-        }
-      }
-    },
-    "History keeps the last 30 days of dictations on this Mac." : {
-      "comment" : "History page, at the foot: what History keeps.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El Historial conserva los dictados de los últimos 30 días en este Mac."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Історія зберігає диктовки за останні 30 днів на цьому Mac."
           }
         }
       }
@@ -2124,23 +2039,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Дефіс ( - )"
-          }
-        }
-      }
-    },
-    "i think maybe we could go on friday if thats ok for everyone" : {
-      "comment" : "Home: the intro animation's edit example: the selected text before the edit, deliberately lowercase and unpunctuated.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "creo que quizá podríamos ir el viernes si les parece bien a todos"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "я думаю може ми могли б поїхати в пятницю якщо всім ок"
           }
         }
       }
@@ -2264,23 +2162,6 @@
         }
       }
     },
-    "Last 7 days" : {
-      "comment" : "History: date filter.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Últimos 7 días"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Останні 7 днів"
-          }
-        }
-      }
-    },
     "Last 30 days" : {
       "comment" : "History: date filter.",
       "localizations" : {
@@ -2294,6 +2175,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Останні 30 днів"
+          }
+        }
+      }
+    },
+    "Last 7 days" : {
+      "comment" : "History: date filter.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Últimos 7 días"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Останні 7 днів"
           }
         }
       }
@@ -2464,40 +2362,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Довге тире ( — ), без змін"
-          }
-        }
-      }
-    },
-    "macOS allows only https:// to this address." : {
-      "comment" : "A request to the user's server was refused because the address is plain http://. Shown under the server's Test button in Settings and Setup, where it wraps, and as the error of a dictation or AI Rewrite (its notice and History). One short sentence. “https://” stays as it is.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS solo permite https:// a esta dirección."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS дозволяє лише https:// до цієї адреси."
-          }
-        }
-      }
-    },
-    "make it sound more sure" : {
-      "comment" : "Home: the intro animation's edit example: the instruction said about the selected text. Lowercase, as spoken.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "haz que suene más seguro"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "зроби впевненіше"
           }
         }
       }
@@ -3523,23 +3387,6 @@
         }
       }
     },
-    "the API key was rejected" : {
-      "comment" : "Why a request to an online service failed; fills the %@ in 'The rewrite failed: %@' or '… couldn't transcribe the recording: %@'. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "se rechazó la clave de API"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API-ключ відхилено"
-          }
-        }
-      }
-    },
     "The best in our rewrite test. Clean text in 2–4 seconds." : {
       "comment" : "Settings › AI Rewrite and setup: a chat model's row, the line under its name. A model on this Mac.",
       "localizations" : {
@@ -3621,91 +3468,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Найбільша. Близько 8 секунд на диктовку на M1 Pro."
-          }
-        }
-      }
-    },
-    "the last 3 months of dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados de los últimos 3 meses"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки за останні 3 місяці"
-          }
-        }
-      }
-    },
-    "the last 6 months of dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados de los últimos 6 meses"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки за останні 6 місяців"
-          }
-        }
-      }
-    },
-    "the last 7 days of dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados de los últimos 7 días"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки за останні 7 днів"
-          }
-        }
-      }
-    },
-    "the last 30 days of dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados de los últimos 30 días"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки за останні 30 днів"
-          }
-        }
-      }
-    },
-    "the last year of dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados del último año"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки за останній рік"
           }
         }
       }
@@ -3940,40 +3702,6 @@
         }
       }
     },
-    "the recording is too large" : {
-      "comment" : "Why a transcription failed (HTTP 413); fills the reason in '… couldn't transcribe the recording: %@'. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "la grabación es demasiado grande"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "запис завеликий"
-          }
-        }
-      }
-    },
-    "the request was refused" : {
-      "comment" : "Why a request to an online service failed (any other HTTP error); fills the reason in an error sentence. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "se rechazó la solicitud"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "запит відхилено"
-          }
-        }
-      }
-    },
     "The rewrite failed: %@ (HTTP %lld)" : {
       "comment" : "AI Rewrite error. %@ is a sentence saying why (the service's own words, or one of the reasons below); %lld is the HTTP status code.",
       "localizations" : {
@@ -4014,40 +3742,6 @@
         }
       }
     },
-    "the service is having problems" : {
-      "comment" : "Why a request to an online service failed (HTTP 5xx); fills the reason in an error sentence. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "el servicio tiene problemas"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "у сервісу проблеми"
-          }
-        }
-      }
-    },
-    "the service no longer serves it." : {
-      "comment" : "Ends 'The model isn't available: …' when the service gives no reason. Lowercase, a sentence's end.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "el servicio ya no lo ofrece."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "сервіс її більше не надає."
-          }
-        }
-      }
-    },
     "The shortcut was let go before the microphone opened. Hold it until the overlay listens." : {
       "comment" : "Notice when the shortcut was released before recording started. The overlay is the small recording window. Two lines at most.",
       "localizations" : {
@@ -4065,40 +3759,6 @@
         }
       }
     },
-    "the text is too long for the service" : {
-      "comment" : "Why an AI Rewrite request failed (HTTP 413); fills 'The rewrite failed: %@'. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "el texto es demasiado largo para el servicio"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "текст задовгий для сервісу"
-          }
-        }
-      }
-    },
-    "this Mac" : {
-      "comment" : "Completes 'Choose a model for %@ in Settings to dictate.' when the local engine needs a model.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "este Mac"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "цього Mac"
-          }
-        }
-      }
-    },
     "This Mac has an Intel processor: a model runs on it alone, and a rewrite can take a minute or more. An online service is much faster." : {
       "comment" : "Settings › AI Rewrite and setup, on an Intel Mac: the warning under the local models.",
       "localizations" : {
@@ -4112,23 +3772,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "У цьому Mac процесор Intel: модель працює лише на ньому, і переписування може тривати хвилину чи довше. Онлайн-сервіс набагато швидший."
-          }
-        }
-      }
-    },
-    "this session's dictations" : {
-      "comment" : "Usage page: completes 'Counted from %@, as History keeps them' when History keeps only this session.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "los dictados de esta sesión"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "диктовки цього сеансу"
           }
         }
       }
@@ -4163,23 +3806,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сьогодні"
-          }
-        }
-      }
-    },
-    "too many requests — try again in a moment" : {
-      "comment" : "Why a request to an online service failed (HTTP 429); fills the reason in an error sentence. Lowercase.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "demasiadas solicitudes: vuelve a intentarlo en un momento"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "забагато запитів — спробуйте за мить"
           }
         }
       }
@@ -4231,57 +3857,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Спробувати"
-          }
-        }
-      }
-    },
-    "uh email to Sarah running late start without me sorry" : {
-      "comment" : "Home: the intro animation's AI example, as said: rough, unpunctuated speech. Write it the way someone would say it in your language.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "eh email a Sarah que llego tarde que empiecen sin mí perdón"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "е-е лист Сарі запізнююсь починайте без мене вибач"
-          }
-        }
-      }
-    },
-    "until %@" : {
-      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'. %@ is a day, e.g. Thursday 8 October.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "hasta el %@"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "до %@"
-          }
-        }
-      }
-    },
-    "until SpeechText quits" : {
-      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'. SpeechText is the app's name.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "hasta que salgas de SpeechText"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "доки ви не закриєте SpeechText"
           }
         }
       }
@@ -4526,6 +4101,431 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ваш сервер не відповів."
+          }
+        }
+      }
+    },
+    "estimated from known prices" : {
+      "comment" : "Usage and Home: the note beside every cost — it is an estimate from list prices, not the bill. Lowercase; the app capitalizes it where it starts a line.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "estimado a partir de precios conocidos"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "оцінка за відомими цінами"
+          }
+        }
+      }
+    },
+    "every dictation" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them' when History keeps everything.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "todos los dictados"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "кожну диктовку"
+          }
+        }
+      }
+    },
+    "fn went down with another key. Press fn on its own to dictate." : {
+      "comment" : "Notice after a dictation on fn was canceled because another key was pressed with fn (fn+← is Home). “fn” is the key's name; keep it. Two lines at most.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fn se pulsó junto con otra tecla. Pulsa fn sola para dictar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fn натиснуто разом з іншою клавішею. Щоб диктувати, натисніть лише fn."
+          }
+        }
+      }
+    },
+    "fn went down with another key. Press fn on its own to edit." : {
+      "comment" : "Notice after a selection edit on fn was canceled because another key was pressed with fn. “fn” is the key's name; keep it. Two lines at most.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fn se pulsó junto con otra tecla. Pulsa fn sola para editar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fn натиснуто разом з іншою клавішею. Щоб редагувати, натисніть лише fn."
+          }
+        }
+      }
+    },
+    "for as long as History keeps it" : {
+      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mientras el Historial lo conserve"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "стільки ж, скільки Історія зберігає диктовку"
+          }
+        }
+      }
+    },
+    "i think maybe we could go on friday if thats ok for everyone" : {
+      "comment" : "Home: the intro animation's edit example: the selected text before the edit, deliberately lowercase and unpunctuated.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "creo que quizá podríamos ir el viernes si les parece bien a todos"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "я думаю може ми могли б поїхати в пятницю якщо всім ок"
+          }
+        }
+      }
+    },
+    "macOS allows only https:// to this address." : {
+      "comment" : "A request to the user's server was refused because the address is plain http://. Shown under the server's Test button in Settings and Setup, where it wraps, and as the error of a dictation or AI Rewrite (its notice and History). One short sentence. “https://” stays as it is.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS solo permite https:// a esta dirección."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS дозволяє лише https:// до цієї адреси."
+          }
+        }
+      }
+    },
+    "make it sound more sure" : {
+      "comment" : "Home: the intro animation's edit example: the instruction said about the selected text. Lowercase, as spoken.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "haz que suene más seguro"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "зроби впевненіше"
+          }
+        }
+      }
+    },
+    "the API key was rejected" : {
+      "comment" : "Why a request to an online service failed; fills the %@ in 'The rewrite failed: %@' or '… couldn't transcribe the recording: %@'. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "se rechazó la clave de API"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API-ключ відхилено"
+          }
+        }
+      }
+    },
+    "the last 3 months of dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados de los últimos 3 meses"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки за останні 3 місяці"
+          }
+        }
+      }
+    },
+    "the last 30 days of dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados de los últimos 30 días"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки за останні 30 днів"
+          }
+        }
+      }
+    },
+    "the last 6 months of dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados de los últimos 6 meses"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки за останні 6 місяців"
+          }
+        }
+      }
+    },
+    "the last 7 days of dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados de los últimos 7 días"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки за останні 7 днів"
+          }
+        }
+      }
+    },
+    "the last year of dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them'.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados del último año"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки за останній рік"
+          }
+        }
+      }
+    },
+    "the recording is too large" : {
+      "comment" : "Why a transcription failed (HTTP 413); fills the reason in '… couldn't transcribe the recording: %@'. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "la grabación es demasiado grande"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "запис завеликий"
+          }
+        }
+      }
+    },
+    "the request was refused" : {
+      "comment" : "Why a request to an online service failed (any other HTTP error); fills the reason in an error sentence. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "se rechazó la solicitud"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "запит відхилено"
+          }
+        }
+      }
+    },
+    "the service is having problems" : {
+      "comment" : "Why a request to an online service failed (HTTP 5xx); fills the reason in an error sentence. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "el servicio tiene problemas"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "у сервісу проблеми"
+          }
+        }
+      }
+    },
+    "the service no longer serves it." : {
+      "comment" : "Ends 'The model isn't available: …' when the service gives no reason. Lowercase, a sentence's end.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "el servicio ya no lo ofrece."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "сервіс її більше не надає."
+          }
+        }
+      }
+    },
+    "the text is too long for the service" : {
+      "comment" : "Why an AI Rewrite request failed (HTTP 413); fills 'The rewrite failed: %@'. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "el texto es demasiado largo para el servicio"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "текст задовгий для сервісу"
+          }
+        }
+      }
+    },
+    "this Mac" : {
+      "comment" : "Completes 'Choose a model for %@ in Settings to dictate.' when the local engine needs a model.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "este Mac"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "цього Mac"
+          }
+        }
+      }
+    },
+    "this session's dictations" : {
+      "comment" : "Usage page: completes 'Counted from %@, as History keeps them' when History keeps only this session.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los dictados de esta sesión"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "диктовки цього сеансу"
+          }
+        }
+      }
+    },
+    "too many requests — try again in a moment" : {
+      "comment" : "Why a request to an online service failed (HTTP 429); fills the reason in an error sentence. Lowercase.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "demasiadas solicitudes: vuelve a intentarlo en un momento"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "забагато запитів — спробуйте за мить"
+          }
+        }
+      }
+    },
+    "uh email to Sarah running late start without me sorry" : {
+      "comment" : "Home: the intro animation's AI example, as said: rough, unpunctuated speech. Write it the way someone would say it in your language.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "eh email a Sarah que llego tarde que empiecen sin mí perdón"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "е-е лист Сарі запізнююсь починайте без мене вибач"
+          }
+        }
+      }
+    },
+    "until %@" : {
+      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'. %@ is a day, e.g. Thursday 8 October.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hasta el %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "до %@"
+          }
+        }
+      }
+    },
+    "until SpeechText quits" : {
+      "comment" : "History, a failed dictation: completes 'The audio is kept %@, for a retry…'. SpeechText is the app's name.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hasta que salgas de SpeechText"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "доки ви не закриєте SpeechText"
           }
         }
       }
