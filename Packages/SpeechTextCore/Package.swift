@@ -26,7 +26,7 @@ let swiftSettings: [SwiftSetting] = [
 let package = Package(
     name: "SpeechTextCore",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "SpeechTextCore", targets: ["SpeechTextCore"]),
         .library(name: "ChatTemplates", targets: ["ChatTemplates"]),

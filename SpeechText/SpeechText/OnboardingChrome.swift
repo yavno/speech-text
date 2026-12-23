@@ -501,7 +501,8 @@ struct SetupPanel<Content: View>: View {
 /// A panel's scrolling content: centred while it fits, starting at its top once it does
 /// not. `.defaultScrollAnchor(.center)` centred the *offset* too, so a list taller than
 /// the panel (Groq's rows above its key block) opened scrolled half-way, its first row cut
-/// off; the variant that tells the two apart needs macOS 15.
+/// off. `defaultScrollAnchor(_:for:)` (macOS 15) tells the two apart, but the
+/// GeometryReader stays: switching is a UI change, which belongs in a pull request of its own.
 struct SetupCenteredScroll<Content: View>: View {
     @ViewBuilder let content: Content
 

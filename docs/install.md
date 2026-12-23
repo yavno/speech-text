@@ -2,7 +2,7 @@
 
 **SpeechText is a beta.** It does what the README describes and is used daily by its author, and 0.10.0 is its first public release: some settings will move, some rough edges are known, and you may be the first person to hit a given one. It updates itself, so a fix reaches you without a second download. If something breaks, [open an issue](https://github.com/yavno/speech-text/issues).
 
-It needs macOS 14 (Sonoma) or later. API keys are optional: only the cloud engines you choose need one.
+It needs macOS 15 (Sequoia) or later. A Mac on macOS 14 keeps the last release that ran there and is not offered a newer one; that release is on the [releases page](https://github.com/yavno/speech-text/releases). API keys are optional: only the cloud engines you choose need one.
 
 ## Download it
 
@@ -39,14 +39,14 @@ The setup window explains each of these as it asks for it, and Settings shows wh
 **Asked only if you use the feature**
 
 - **Speech Recognition**: only for the Apple on-device engine, and only the first time it transcribes something. Pick a cloud engine or a downloaded model and macOS never asks.
-- **Local Network**: on macOS 15 or later, and only when Settings › Models › Your server points at a server elsewhere on your network, or at a `.local` name (even one that is this Mac); a server on this Mac (`localhost`, `127.0.0.1`) or on the internet never needs it, and macOS 14 has no such permission. macOS asks the first time SpeechText reaches the server, saying SpeechText connects to the model server you entered in Settings. Until it is allowed, a dictation says *Local Network access needed — saved to History*, with Open Settings, and waits in History for you to retry it; Test in Settings says the same. When only AI Rewrite's server is out of reach, the dictation says *AI processing failed* with Open Settings and pastes the text as you dictated it. Open Settings opens Privacy & Security, where you choose Local Network and turn on SpeechText.
+- **Local Network**: only when Settings › Models › Your server points at a server elsewhere on your network, or at a `.local` name (even one that is this Mac); a server on this Mac (`localhost`, `127.0.0.1`) or on the internet never needs it. macOS asks the first time SpeechText reaches the server, saying SpeechText connects to the model server you entered in Settings. Until it is allowed, a dictation says *Local Network access needed — saved to History*, with Open Settings, and waits in History for you to retry it; Test in Settings says the same. When only AI Rewrite's server is out of reach, the dictation says *AI processing failed* with Open Settings and pastes the text as you dictated it. Open Settings opens Privacy & Security, where you choose Local Network and turn on SpeechText.
 - **Automation**: only when returning to the app you dictated into needs an AppleScript nudge, because the ordinary way of bringing it back failed. macOS asks once per app.
 
 SpeechText runs as a menu bar agent with a Dock icon, so its windows can be found again once something covers them; Settings › General can show the icon only while one of its windows is open, or never.
 
 ## Build it yourself
 
-You need Xcode 27.1 or later, which runs on macOS 26.6 or later: the project builds in the Swift 6 language mode with Swift 6.4 tools. The app it builds runs on macOS 14 or later.
+You need Xcode 27.1 or later, which runs on macOS 26.6 or later: the project builds in the Swift 6 language mode with Swift 6.4 tools. The app it builds runs on macOS 15 or later.
 
 ```bash
 git clone https://github.com/yavno/speech-text.git

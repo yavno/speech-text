@@ -150,6 +150,18 @@ grep -q "$REPO_URL/releases/download/$TAG/$(basename "$DMG")" "$STAGE/appcast.xm
 # stale SPARKLE_ED_PRIVATE_KEY secret, say).
 grep -q 'sparkle:edSignature' "$STAGE/appcast.xml" ||
     die "the feed carries no EdDSA signature — the app in $(basename "$DMG") has no SUPublicEDKey, or it does not match the private key used here (docs/releasing.md)"
+# The item's minimum macOS is what keeps a Mac too old for this build from being offered
+# it. Held to what the app in the image says, not to a number written here.
+MOUNT="$(mktemp -d)"
+hdiutil attach "$DMG" -nobrowse -readonly -quiet -mountpoint "$MOUNT" ||
+    die "could not open $(basename "$DMG") to read the app's minimum macOS"
+app_minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$MOUNT"/*.app/Contents/Info.plist)" ||
+    app_minimum=""
+hdiutil detach "$MOUNT" -force -quiet && rmdir "$MOUNT" || echo "warning: $MOUNT is still mounted" >&2
+[ -n "$app_minimum" ] || die "the app in $(basename "$DMG") has no LSMinimumSystemVersion"
+feed_minimum="$(sed -n 's|.*<sparkle:minimumSystemVersion>\([^<]*\)</sparkle:minimumSystemVersion>.*|\1|p' "$STAGE/appcast.xml")"
+[ "$feed_minimum" = "$app_minimum" ] ||
+    die "the feed's minimum macOS is '${feed_minimum:-missing}', not the '$app_minimum' of the app in $(basename "$DMG")"
 
 cp "$STAGE/appcast.xml" "$OUT/appcast.xml"
 printf '\nWrote %s\n' "$OUT/appcast.xml"

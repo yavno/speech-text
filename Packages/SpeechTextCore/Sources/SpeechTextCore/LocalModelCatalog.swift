@@ -54,12 +54,6 @@ public struct LocalSTTModel: Identifiable, Hashable, Sendable {
     /// FluidAudio's own `AsrModelVersion` cases; `LocalParakeetRuntime.swift` maps one onto
     /// the other, so this file stays free of the framework.
     public var parakeetVersion: ParakeetVersion? = nil
-    /// The oldest macOS (major version) the model runs on — what Apple calls a *minimum
-    /// system version*. A property of the Mac, not of the vendor: Parakeet Redux, Phonon-2
-    /// and Bark compress their encoders with Core ML ops macOS 14 does not have, and
-    /// FluidAudio refuses them there before downloading anything. A model above the
-    /// running macOS is not offered (`isOffered(on:)`).
-    var minimumSystemVersion = 14
 
     /// Whether the model knows every language the user said they speak. With none stated
     /// the app does not know what will be dictated, so a model that knows only some
@@ -74,14 +68,6 @@ public struct LocalSTTModel: Identifiable, Hashable, Sendable {
 
     public var downloadSizeDescription: String {
         HomeFormat.fileSize(downloadBytes)
-    }
-
-    /// Whether Settings and setup list the model and the recommendations may pick it: the
-    /// one *offered* filter, fed by two separate facts — the vendor's (`lifecycle`)
-    /// and this Mac's (`minimumSystemVersion`). Only the offering: the catalogue itself —
-    /// normalisation, pricing, History's names — keeps every entry whatever the Mac.
-    func isOffered(on capabilities: SystemCapabilities) -> Bool {
-        lifecycle.isOffered && capabilities.systemMajorVersion >= minimumSystemVersion
     }
 }
 
@@ -105,9 +91,11 @@ public enum ParakeetVersion: Hashable, Sendable {
     case bark3Clean
 }
 
-/// The local models a Mac is offered, in catalogue order.
-public func offeredLocalSTTModels(for capabilities: SystemCapabilities) -> [LocalSTTModel] {
-    localSTTModels.filter { $0.isOffered(on: capabilities) }
+/// The local models Settings and setup list and the recommendations may pick, in
+/// catalogue order. Only the offering: the catalogue itself — normalisation, pricing,
+/// History's names — keeps every entry.
+public func offeredLocalSTTModels(in catalog: [LocalSTTModel] = localSTTModels) -> [LocalSTTModel] {
+    catalog.filter { $0.lifecycle.isOffered }
 }
 
 private let gigabyte: UInt64 = 1_073_741_824
@@ -183,8 +171,8 @@ public let localSTTModels: [LocalSTTModel] = [
         languages: parakeetV3Languages, languageNotes: [:],
         parakeetVersion: .v3
     ),
-    // Underdog Bark 3.0 and Bark 3.0 Clean are candidates (#43): offered in Settings on
-    // macOS 15+, in no tier's picks. The one person they could be picked for speaks English
+    // Underdog Bark 3.0 and Bark 3.0 Clean are candidates (#43): offered in Settings,
+    // in no tier's picks. The one person they could be picked for speaks English
     // alone and is recommended Phonon-2, which they tied on the corpus (M1 Pro, three English
     // clips; 2026-10-26, and again on FluidAudio 0.18.2 on 2026-11-07): Bark 3.0 had Phonon-2's
     // WER on every English clip, Clean too but for the fillers it drops by design, and both
@@ -203,8 +191,7 @@ public let localSTTModels: [LocalSTTModel] = [
                                      checked: ModelRetirement.day(2026, 11, 7)),
         languageNotes: ["en": LanguageNote(text: localized("Once wrote \"Yeah.\" for a cough."),
                                            measured: "audio corpus, 2026-10-26 and 2026-11-07, M1 Pro: noise-breath-cough on the MacBook microphone, every pass")],
-        parakeetVersion: .bark3Clean,
-        minimumSystemVersion: 15
+        parakeetVersion: .bark3Clean
     ),
     LocalSTTModel(
         id: "bark-3.0",
@@ -217,8 +204,7 @@ public let localSTTModels: [LocalSTTModel] = [
         languages: parakeetLanguages(repository: "FluidInference/bark-3.0-coreml", codes: ["en"],
                                      checked: ModelRetirement.day(2026, 11, 7)),
         languageNotes: [:],
-        parakeetVersion: .bark3,
-        minimumSystemVersion: 15
+        parakeetVersion: .bark3
     ),
     LocalSTTModel(
         id: "phonon-2",
@@ -234,8 +220,7 @@ public let localSTTModels: [LocalSTTModel] = [
         // so, and every other language gets the row's "No …" badge.
         languages: parakeetLanguages(repository: "FluidInference/phonon-2-coreml", codes: ["en"]),
         languageNotes: [:],
-        parakeetVersion: .phonon2,
-        minimumSystemVersion: 15
+        parakeetVersion: .phonon2
     ),
     LocalSTTModel(
         id: "parakeet-redux",
@@ -248,8 +233,7 @@ public let localSTTModels: [LocalSTTModel] = [
         languages: parakeetLanguages(repository: "FluidInference/parakeet-redux-coreml"),
         languageNotes: ["uk": LanguageNote(text: localized("More mistakes in Ukrainian than Parakeet v3."),
                                            measured: "audio corpus, 2026-10-16, M1 Pro: mean WER 0.226 against v3's 0.180")],
-        parakeetVersion: .redux,
-        minimumSystemVersion: 15
+        parakeetVersion: .redux
     ),
     LocalSTTModel(
         id: "openai_whisper-small_216MB",
@@ -332,7 +316,7 @@ func localSTTPicks(for tier: MacTier) -> TierPicks {
         // the ladder half-installed still gets an answer.
         //
         // Since 2026-10-17 (#5) the lists are read through the filters in
-        // `pickable(for:languages:)`: the languages the user speaks, macOS, memory and disk. So
+        // `pickable(languages:)` and `firstFitting`: the languages the user speaks, memory and disk. So
         // a list names every model that may be picked here, best first, and the filters
         // decide which of them a particular Mac and person gets — Phonon-2 first only for
         // someone who speaks English alone (as accurate as v3 on our English recordings, as
@@ -378,10 +362,10 @@ public func localModelDiskShortfall(downloadBytes: Int64, alreadyOnDisk: Int64 =
     return freeDiskBytes >= needed ? nil : .insufficientDisk(needed: needed, free: freeDiskBytes)
 }
 
-/// The models a pick may land on: offered on this Mac, and knowing every language the
-/// user speaks. Memory and disk are `firstFitting`'s.
-func pickable(for capabilities: SystemCapabilities, languages: [String]) -> [LocalSTTModel] {
-    offeredLocalSTTModels(for: capabilities).filter { $0.knows(languages) }
+/// The models a pick may land on: offered, and knowing every language the user speaks.
+/// Memory and disk are `firstFitting`'s.
+func pickable(languages: [String]) -> [LocalSTTModel] {
+    offeredLocalSTTModels().filter { $0.knows(languages) }
 }
 
 /// `languages` is "Languages I speak" (`storedSpokenLanguages()`), passed in so the
@@ -409,7 +393,7 @@ public struct LocalSTTListing: Equatable, Sendable {
 
 public func localSTTListing(for capabilities: SystemCapabilities, languages: [String],
                             inSight: (LocalSTTModel) -> Bool = { _ in false }) -> LocalSTTListing {
-    let offered = offeredLocalSTTModels(for: capabilities)
+    let offered = offeredLocalSTTModels()
     let pickIDs = [recommendedLocalSTTModel(for: capabilities, languages: languages),
                    bestQualityLocalSTTModel(for: capabilities, languages: languages)].compactMap { $0?.id }
     let picks = pickIDs.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }

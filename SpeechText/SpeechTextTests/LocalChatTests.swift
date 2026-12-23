@@ -10,7 +10,7 @@ private let gb: UInt64 = 1_073_741_824
 private func mac(ram: UInt64, disk: UInt64 = 2000, appleSilicon: Bool = true) -> SystemCapabilities {
     SystemCapabilities(chipName: appleSilicon ? "Apple M5" : "Intel Core i7",
                        isAppleSilicon: appleSilicon, cores: 10,
-                       memoryBytes: ram * gb, freeDiskBytes: disk * gb, systemMajorVersion: 26)
+                       memoryBytes: ram * gb, freeDiskBytes: disk * gb)
 }
 
 // MARK: - Templates

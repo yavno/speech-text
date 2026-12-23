@@ -9,10 +9,10 @@ private let gb: UInt64 = 1_073_741_824
 
 /// Hardware is constructed, never read: `SystemCapabilities.current()` would make every
 /// assertion here a statement about the machine the tests happen to run on.
-private func mac(ram: UInt64, disk: UInt64 = 2000, appleSilicon: Bool = true, macOS: Int = 26) -> SystemCapabilities {
+private func mac(ram: UInt64, disk: UInt64 = 2000, appleSilicon: Bool = true) -> SystemCapabilities {
     SystemCapabilities(chipName: appleSilicon ? "Apple M5" : "Intel Core i7",
                        isAppleSilicon: appleSilicon, cores: 10,
-                       memoryBytes: ram * gb, freeDiskBytes: disk * gb, systemMajorVersion: macOS)
+                       memoryBytes: ram * gb, freeDiskBytes: disk * gb)
 }
 
 // MARK: - Tiers
@@ -93,16 +93,13 @@ final class LocalSTTRecommendationTests: XCTestCase {
         // 1.5 GB free leaves 0.5 GB usable: too little for the 646 MB turbo model, but
         // Parakeet is 483 MB and still fits — which is the point of putting it first.
         let snug = SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                      memoryBytes: 32 * gb, freeDiskBytes: gb + gb / 2, systemMajorVersion: 26)
+                                      memoryBytes: 32 * gb, freeDiskBytes: gb + gb / 2)
         XCTAssertEqual(recommendedLocalSTTModel(for: snug)?.id, parakeetV3ModelID)
         // 1.25 GB free leaves 0.25 GB usable, and now v3 has to step down: to Redux
-        // (220 MB) where macOS can run it, to Whisper Small on macOS 14.
+        // (220 MB).
         let tight = SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                       memoryBytes: 32 * gb, freeDiskBytes: gb + gb / 4, systemMajorVersion: 26)
+                                       memoryBytes: 32 * gb, freeDiskBytes: gb + gb / 4)
         XCTAssertEqual(recommendedLocalSTTModel(for: tight)?.id, "parakeet-redux")
-        let tightSonoma = SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                             memoryBytes: 32 * gb, freeDiskBytes: gb + gb / 4, systemMajorVersion: 14)
-        XCTAssertEqual(recommendedLocalSTTModel(for: tightSonoma)?.id, "openai_whisper-small_216MB")
     }
 
     /// Both engines are actually reachable from the catalogue. A Parakeet entry whose
@@ -158,7 +155,7 @@ final class LocalSTTRecommendationTests: XCTestCase {
             }
         }
         for id in bark {
-            XCTAssertTrue(offeredLocalSTTModels(for: mac(ram: 16)).contains { $0.id == id }, id)
+            XCTAssertTrue(offeredLocalSTTModels().contains { $0.id == id }, id)
             XCTAssertTrue(localSTTModel(id: id).map(speechModelSubtitle)?.hasSuffix(" · English only") ?? false, id)
         }
     }
@@ -204,7 +201,7 @@ final class LocalModelDiskCheckTests: XCTestCase {
             let fits = UInt64(model.downloadBytes) + gb
             for free in [fits - 1, fits] {
                 let capabilities = SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                                      memoryBytes: 512 * gb, freeDiskBytes: free, systemMajorVersion: 26)
+                                                      memoryBytes: 512 * gb, freeDiskBytes: free)
                 let picked = firstFitting([model.id], in: localSTTModels, id: \.id, floor: \.memoryFloorBytes,
                                           bytes: \.downloadBytes, capabilities: capabilities)
                 XCTAssertEqual(picked != nil,
@@ -329,63 +326,17 @@ final class LocalModelInstalledTests: XCTestCase {
     }
 }
 
-// MARK: - Minimum system version
+final class LocalModelOfferingTests: XCTestCase {
 
-/// Parakeet Redux, Phonon-2 and Bark compress their encoders with Core ML ops macOS 14
-/// lacks, and FluidAudio refuses them there; macOS 14 is the app's own minimum.
-final class LocalModelSystemVersionTests: XCTestCase {
-
-    func testOnlyTheCompressedEncodersNeedMacOS15() {
-        let newer = localSTTModels.filter { $0.minimumSystemVersion > 14 }.map(\.id)
-        XCTAssertEqual(Set(newer), ["parakeet-redux", "phonon-2", "bark-3.0", "bark-3.0-clean"])
-        XCTAssertTrue(localSTTModels.allSatisfy { $0.minimumSystemVersion >= 14 })
-    }
-
-    func testMacOS14IsNotOfferedWhatItCannotRun() {
-        let sonoma = offeredLocalSTTModels(for: mac(ram: 32, macOS: 14)).map(\.id)
-        XCTAssertFalse(sonoma.contains("parakeet-redux"))
-        XCTAssertFalse(sonoma.contains("phonon-2"))
-        XCTAssertFalse(sonoma.contains("bark-3.0"))
-        XCTAssertFalse(sonoma.contains("bark-3.0-clean"))
-        XCTAssertTrue(sonoma.contains(parakeetUltraModelID))
-        XCTAssertTrue(sonoma.contains(parakeetV3ModelID))
-    }
-
-    /// The one offered filter takes the vendor's fact and the Mac's together:
-    /// a superseded model is still offered, a switched-off one is not on any macOS, and a
-    /// current one is not on a macOS it cannot run on.
-    func testTheOfferedFilterJoinsLifecycleAndSystemVersion() {
+    func testASupersededLocalModelIsStillOfferedAndADeprecatedOneIsNot() {
         let base = localSTTModel(id: "parakeet-redux")!
-        func with(_ lifecycle: ModelLifecycle) -> LocalSTTModel {
+        func offered(_ lifecycle: ModelLifecycle) -> [String] {
             var model = base
             model.lifecycle = lifecycle
-            return model
+            return offeredLocalSTTModels(in: [model]).map(\.id)
         }
-        let sequoia = mac(ram: 16, macOS: 15), sonoma = mac(ram: 16, macOS: 14)
-        XCTAssertTrue(with(.current).isOffered(on: sequoia))
-        XCTAssertFalse(with(.current).isOffered(on: sonoma))
-        XCTAssertTrue(with(.superseded(by: parakeetV3ModelID)).isOffered(on: sequoia))
-        XCTAssertFalse(with(.deprecated(.archived(replacement: parakeetV3ModelID))).isOffered(on: sequoia))
-    }
-
-    func testMacOS15AndLaterAreOfferedEverything() {
-        for version in [15, 26] {
-            XCTAssertEqual(offeredLocalSTTModels(for: mac(ram: 32, macOS: version)).map(\.id),
-                           localSTTModels.map(\.id), "macOS \(version)")
-        }
-    }
-
-    /// Whatever the tables say, a recommendation is taken from what is offered: on
-    /// macOS 14 no tier, memory or disk can land on a model that would not load.
-    func testMacOS14IsNeverRecommendedWhatItCannotRun() {
-        for ram: UInt64 in [8, 16, 24, 36, 96, 256] {
-            for disk: UInt64 in [2, 2000] {
-                let sonoma = mac(ram: ram, disk: disk, macOS: 14)
-                for pick in [recommendedLocalSTTModel(for: sonoma), bestQualityLocalSTTModel(for: sonoma)] {
-                    if let pick { XCTAssertTrue(pick.isOffered(on: sonoma), "\(ram) GB, \(disk) GB free: \(pick.id)") }
-                }
-            }
-        }
+        XCTAssertEqual(offered(.superseded(by: parakeetV3ModelID)), [base.id])
+        XCTAssertEqual(offered(.deprecated(.archived(replacement: parakeetV3ModelID))), [])
     }
 }
 
@@ -574,7 +525,7 @@ final class LocalModelLanguageTests: XCTestCase {
 }
 
 /// Who gets which model, written out: Mac profiles across the facts that decide a pick —
-/// chip, macOS, disk — times the languages a person may state. A catalogue or tier
+/// chip, memory, disk — times the languages a person may state. A catalogue or tier
 /// change shows here as a diff of picks, which is what the owner approves (#5).
 final class LocalModelPickMatrixTests: XCTestCase {
 
@@ -583,27 +534,18 @@ final class LocalModelPickMatrixTests: XCTestCase {
 
     /// (profile, Mac, [languages: (recommended, best quality)])
     private static let matrix: [(String, SystemCapabilities, [[String]: (String?, String?)])] = [
-        ("16 GB, macOS 26", mac(ram: 16), [
+        ("16 GB", mac(ram: 16), [
             []: (v3, v3), ["uk"]: (v3, v3), ["uk", "en"]: (v3, v3), ["en"]: ("phonon-2", v3),
             ["ja"]: (turbo, turbo), ["uk", "ja"]: (turbo, turbo),
         ]),
-        ("8 GB, macOS 26", mac(ram: 8), [
+        ("8 GB", mac(ram: 8), [
             []: (v3, v3), ["en"]: ("phonon-2", v3), ["ja"]: (turbo, turbo),
         ]),
-        ("16 GB, macOS 14", mac(ram: 16, macOS: 14), [
-            []: (v3, v3), ["uk"]: (v3, v3), ["en"]: (v3, v3), ["ja"]: (turbo, turbo),
-        ]),
         // 1.4 GB free: 0.4 GB usable after the headroom — v3 and Turbo no longer fit.
-        ("16 GB, macOS 26, 1.4 GB free", SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                                           memoryBytes: 16 * gb, freeDiskBytes: gb + gb * 2 / 5,
-                                                           systemMajorVersion: 26), [
+        ("16 GB, 1.4 GB free", SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
+                                                  memoryBytes: 16 * gb, freeDiskBytes: gb + gb * 2 / 5), [
             []: ("parakeet-redux", "parakeet-redux"), ["uk"]: ("parakeet-redux", "parakeet-redux"),
             ["en"]: ("phonon-2", "parakeet-redux"), ["ja"]: (small, small),
-        ]),
-        ("16 GB, macOS 14, 1.4 GB free", SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10,
-                                                           memoryBytes: 16 * gb, freeDiskBytes: gb + gb * 2 / 5,
-                                                           systemMajorVersion: 14), [
-            []: (small, small), ["uk"]: (small, small), ["en"]: (small, small),
         ]),
         ("Intel, 64 GB", mac(ram: 64, appleSilicon: false), [
             []: (base, small), ["uk"]: (base, small), ["en"]: (base, small), ["ja"]: (base, small),
@@ -628,7 +570,7 @@ final class LocalModelPickMatrixTests: XCTestCase {
     func testTheListingGroupsEveryOfferedModelOnce() {
         let listing = localSTTListing(for: mac(ram: 32), languages: ["uk"])
         let all = listing.picks + listing.others + listing.lackingLanguage + listing.heavy
-        XCTAssertEqual(all.map(\.id).sorted(), offeredLocalSTTModels(for: mac(ram: 32)).map(\.id).sorted())
+        XCTAssertEqual(all.map(\.id).sorted(), offeredLocalSTTModels().map(\.id).sorted())
         XCTAssertEqual(listing.picks.map(\.id),
                        [recommendedLocalSTTModel(for: mac(ram: 32), languages: ["uk"]),
                         bestQualityLocalSTTModel(for: mac(ram: 32), languages: ["uk"])]
@@ -708,12 +650,13 @@ final class LocalModelPickRuleTests: XCTestCase {
     }
 
     func testAStandingPickWithoutNumbersIsNotDisplaced() {
-        // Small stands on this disk; Tiny has numbers and Small has none.
+        // Small stands on this disk for a language Parakeet does not know; Tiny has numbers
+        // and Small has none.
         let tight = SystemCapabilities(chipName: "Apple M5", isAppleSilicon: true, cores: 10, memoryBytes: 16 * gb,
-                                       freeDiskBytes: gb + gb * 2 / 5, systemMajorVersion: 14)
-        let rows = [row("openai_whisper-tiny", wer: 0.01, seconds: 0.01)]
-        XCTAssertEqual(pick(.recommended, rows, on: tight), "openai_whisper-small_216MB")
-        XCTAssertNil(localSTTPick(.recommended, for: tight, languages: ["uk"], measurements: rows)?.score)
+                                       freeDiskBytes: gb + gb * 2 / 5)
+        let rows = [row("openai_whisper-tiny", "ja", wer: 0.01, seconds: 0.01)]
+        XCTAssertEqual(pick(.recommended, rows, languages: ["ja"], on: tight), "openai_whisper-small_216MB")
+        XCTAssertNil(localSTTPick(.recommended, for: tight, languages: ["ja"], measurements: rows)?.score)
     }
 
     func testALanguageTheCorpusHasNotKeepsTheList() {
