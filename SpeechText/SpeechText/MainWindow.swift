@@ -89,11 +89,11 @@ final class MainWindowNavigation {
 /// then what is coming. Settings sits apart at the rail's foot. There is no Models page:
 /// the engines and their keys stay in Settings, at the user's call.
 enum MainPage: String, CaseIterable, Identifiable {
-    case home, history, usage, prompts, dictionary, notepad, notetaker, settings
+    case home, history, usage, prompts, dictionary, notetaker, settings
 
     var id: String { rawValue }
 
-    static let rail: [MainPage] = [.home, .history, .usage, .prompts, .dictionary, .notepad, .notetaker]
+    static let rail: [MainPage] = [.home, .history, .usage, .prompts, .dictionary, .notetaker]
 
     var title: LocalizedStringKey {
         switch self {
@@ -102,7 +102,6 @@ enum MainPage: String, CaseIterable, Identifiable {
         case .usage: "Usage"
         case .prompts: "Prompts"
         case .dictionary: "Dictionary"
-        case .notepad: "Notepad"
         case .notetaker: "Notetaker"
         case .settings: "Settings"
         }
@@ -115,7 +114,6 @@ enum MainPage: String, CaseIterable, Identifiable {
         case .usage: "chart.bar.xaxis"
         case .prompts: "text.bubble"
         case .dictionary: "character.book.closed"
-        case .notepad: "list.clipboard"
         case .notetaker: "person.wave.2"
         case .settings: "gearshape"
         }
@@ -127,7 +125,6 @@ enum MainPage: String, CaseIterable, Identifiable {
         case .home: "house.fill"
         case .prompts: "text.bubble.fill"
         case .dictionary: "character.book.closed.fill"
-        case .notepad: "list.clipboard.fill"
         case .notetaker: "person.wave.2.fill"
         case .settings: "gearshape.fill"
         default: symbol
@@ -146,14 +143,13 @@ enum MainPage: String, CaseIterable, Identifiable {
         case .usage: "What you dictated, what it cost, and the time it saved you."
         case .prompts: "The instructions AI Rewrite follows — one for each kind of text you dictate."
         case .dictionary: "Teach SpeechText the words it gets wrong — names, product terms, code identifiers."
-        case .notepad: "Leave yourself a quick note — by voice or by keyboard — and SpeechText sorts it into categories for you."
         case .notetaker: "Record a conversation you're part of, then read who said what, get a summary and ask questions."
         case .settings: "How SpeechText behaves — shortcuts, the look of its windows, formatting and permissions."
         }
     }
 
     /// Not in the app yet, beyond this page's promise.
-    var isComingLater: Bool { [.notepad, .notetaker].contains(self) }
+    var isComingLater: Bool { self == .notetaker }
 }
 
 // MARK: - Colours
@@ -432,8 +428,8 @@ private struct MainSidebarItemStyle: ButtonStyle {
 
 // MARK: - Pages not built yet
 
-/// A page the window has a place for but that is not built yet — Notepad and Notetaker:
-/// what it will hold.
+/// A page the window has a place for but that is not built yet — Notetaker: what it will
+/// hold.
 struct MainPlaceholderPage: View {
     let page: MainPage
 

@@ -60,7 +60,7 @@ Neutral Spanish, addressed as *tú*, as macOS's Spanish is. Quotation marks “ 
 | Record Window | Ventana de grabación |
 | Models (the Settings page for the speech and AI Rewrite models) | Modelos |
 | Home · History · Usage · Prompts · Dictionary | Inicio · Historial · Uso · Prompts · Diccionario |
-| Notepad · Notetaker (pages) | Notas · Reuniones |
+| Notetaker (page) | Reuniones |
 | prompt | prompt (m.) |
 | When to use (a prompt's field) | Cuándo usarlo |
 | Instructions (a prompt's field) | Instrucciones |
@@ -111,7 +111,7 @@ Addressed as *ви*, lowercase, as macOS's Ukrainian is. Quotation marks « ».
 | Record Window | Вікно запису |
 | Models (the Settings page for the speech and AI Rewrite models) | Моделі |
 | Home · History · Usage · Prompts · Dictionary | Головна · Історія · Облік · Промпти · Словник |
-| Notepad · Notetaker (pages) | Нотатник · Зустрічі |
+| Notetaker (page) | Зустрічі |
 | prompt | промпт |
 | When to use (a prompt's field) | Коли використовувати |
 | Instructions (a prompt's field) | Інструкції |
