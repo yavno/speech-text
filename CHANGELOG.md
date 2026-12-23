@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Scribe v3, ElevenLabs' newer speech model**, beside Scribe v2 under ElevenLabs in Settings › Models. It costs the same, $0.20 an hour plus $0.05 an hour for your Dictionary's words, and like Scribe v2 its text appears when you stop. Nothing you picked changes, and Scribe v2 stays the one marked Recommended. In our tests the two were about equally accurate, with Scribe v3 slightly slower. If Ukrainian is one of the languages you speak, its row warns that it writes "Так" said on its own in Latin letters.
+- **Claude Sonnet 5.6 and Opus 5.6 for AI Rewrite**, at the top of the Anthropic list in Settings › Models › AI Rewrite, at the same prices as Sonnet 5.5 and Opus 5.5. A new install starts on Sonnet 5.6. Sonnet 5.5 and Opus 5.5 move under *Legacy models* and still work: if you use one, SpeechText offers a switch to its 5.6 successor once, as you start a dictation, and nothing changes until you take it. On Claude Sonnet 5 or Opus 5, Settings now offers the switch to 5.6 rather than 5.5; if you were already offered the switch to 5.5, you are not offered it again.
 
 ### Changed
 
