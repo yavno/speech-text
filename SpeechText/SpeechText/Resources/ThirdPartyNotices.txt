@@ -11,7 +11,7 @@ in, is not linked into the app and is not listed.
 WhisperKit
 ==========
 
-argmax-oss-swift 1.1.1 — https://github.com/argmaxinc/argmax-oss-swift
+argmax-oss-swift 1.2.0 — https://github.com/argmaxinc/argmax-oss-swift
 
 --- LICENSE ---
 
@@ -254,7 +254,7 @@ The full text of the Apache License, Version 2.0 follows.
 FluidAudio
 ==========
 
-fluidaudio 0.18.7 — https://github.com/FluidInference/FluidAudio
+fluidaudio 0.18.8 — https://github.com/FluidInference/FluidAudio
 
 --- LICENSE ---
 

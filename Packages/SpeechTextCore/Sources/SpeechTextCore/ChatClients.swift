@@ -124,9 +124,13 @@ public struct ChatRates: Hashable, Sendable {
 /// rejected by pre-4.6-era models such as Haiku 4.5; elsewhere `low` keeps latency down while leaving adaptive thinking
 /// on (disabling it can leak `<thinking>` tags). The 5.5 family (#41) took
 /// `output_config.effort: low` and, Sonnet and Opus, `fallbacks: "default"` in one live
-/// call each on 2026-10-26; Haiku 5.5 has no server-side fallback. Since 2026-11-01 they
-/// lead the list, Sonnet 5.5 is the default and the models they follow are superseded by
-/// them, at the owner's call; their rewriting has not been measured on the corpus yet.
+/// call each on 2026-10-26; Haiku 5.5 has no server-side fallback. Sonnet 5.6 and Opus 5.6
+/// (#334, #335) took the same request in one live call each on 2026-12-22, a short clean-up
+/// in under a second, text only (Sonnet 5.6 always thinks, which the request never turns
+/// off; at `low` it wrote no thinking block). Since
+/// 2026-12-22 they lead the list, Sonnet 5.6 is the default and the Sonnet and Opus they
+/// follow are superseded by them, at the owner's call; none of the Claude 5.x models'
+/// rewriting has been measured on the corpus yet.
 ///
 /// OpenAI: GPT-6 Astra is left out: it is built for long agentic work, and a dictation
 /// clean-up would only pay for its latency. `reasoning_effort: none` — measured
@@ -167,26 +171,38 @@ public let chatModelCatalog: [ChatModelDescriptor] = [
                             replacement: "openai/gpt-oss-120b",
                             source: URL(string: "https://github.com/yavno/speech-text/issues/39")!))),
 
-    ChatModelDescriptor(provider: .anthropic, id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5",
+    ChatModelDescriptor(provider: .anthropic, id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6",
                         reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: true,
                         price: .listed(.perMillion(input: 2, cachedInput: 0.10, output: 10))),
-    ChatModelDescriptor(provider: .anthropic, id: "claude-opus-5-5", displayName: "Claude Opus 5.5",
+    ChatModelDescriptor(provider: .anthropic, id: "claude-opus-5-6", displayName: "Claude Opus 5.6",
                         reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: true,
                         price: .listed(.perMillion(input: 4, cachedInput: 0.20, output: 20))),
     // The price for prompts up to 100k tokens; a rewrite's prompt is far below it.
     ChatModelDescriptor(provider: .anthropic, id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5",
                         reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: false,
                         price: .listed(.perMillion(input: 0.10, cachedInput: 0.01, output: 0.50))),
+    // Superseded 2026-12-22 by their 5.6 successors, at the same price (both "Not sooner
+    // than" a retirement date on Anthropic's pages that day, so not deprecated): offered,
+    // under Legacy models, with Switch.
+    ChatModelDescriptor(provider: .anthropic, id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5",
+                        reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: true,
+                        price: .listed(.perMillion(input: 2, cachedInput: 0.10, output: 10)),
+                        lifecycle: .superseded(by: "claude-sonnet-5-6")),
+    ChatModelDescriptor(provider: .anthropic, id: "claude-opus-5-5", displayName: "Claude Opus 5.5",
+                        reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: true,
+                        price: .listed(.perMillion(input: 4, cachedInput: 0.20, output: 20)),
+                        lifecycle: .superseded(by: "claude-opus-5-6")),
     // Superseded 2026-11-01 by their 5.5 successors (both still Active on Anthropic's
-    // deprecations page that day, so not deprecated): offered, with Switch.
+    // deprecations page that day, so not deprecated), and since 2026-12-22 pointed at the
+    // newest model of their tier: offered, with Switch.
     ChatModelDescriptor(provider: .anthropic, id: "claude-sonnet-5", displayName: "Claude Sonnet 5",
                         reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: false,
                         price: .listed(.perMillion(input: 2, cachedInput: 0.20, output: 10)),
-                        lifecycle: .superseded(by: "claude-sonnet-5-5")),
+                        lifecycle: .superseded(by: "claude-sonnet-5-6")),
     ChatModelDescriptor(provider: .anthropic, id: "claude-opus-5", displayName: "Claude Opus 5",
                         reasoningEffort: "low", reasoningOutput: .unchanged, refusalFallbacks: true,
                         price: .listed(.perMillion(input: 5, cachedInput: 0.50, output: 25)),
-                        lifecycle: .superseded(by: "claude-opus-5-5")),
+                        lifecycle: .superseded(by: "claude-opus-5-6")),
     // Retired from the app 2026-11-09, at the owner's call, ahead of Anthropic: its
     // deprecations page still had it Active that day, retirement "not sooner than
     // 2026-10-15", no shutdown announced. Haiku 5.5 is the same tier at a tenth of the price.

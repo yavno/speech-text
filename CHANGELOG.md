@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Scribe v3, ElevenLabs' newer speech model**, beside Scribe v2 under ElevenLabs in Settings › Models. It costs the same, $0.20 an hour plus $0.05 an hour for your Dictionary's words, and like Scribe v2 its text appears when you stop. Nothing you picked changes, and Scribe v2 stays the one marked Recommended. In our tests the two were about equally accurate, with Scribe v3 slightly slower. If Ukrainian is one of the languages you speak, its row warns that it writes "Так" said on its own in Latin letters.
+- **Claude Sonnet 5.6 and Opus 5.6 for AI Rewrite**, at the top of the Anthropic list in Settings › Models › AI Rewrite, at the same prices as Sonnet 5.5 and Opus 5.5. A new install starts on Sonnet 5.6. Sonnet 5.5 and Opus 5.5 move under *Legacy models* and still work: if you use one, SpeechText offers a switch to its 5.6 successor once, as you start a dictation, and nothing changes until you take it. On Claude Sonnet 5 or Opus 5, Settings now offers the switch to 5.6 rather than 5.5; if you were already offered the switch to 5.5, you are not offered it again.
+
 ### Changed
 
 - **Usage and Home estimate at the prices vendors listed on 2 December 2026**, and say that date. AI Rewrite on Groq's GPT-OSS 120B and GPT-OSS 20B is now estimated at about twice what it was before, and on GPT-5.6 Sol at $5 in and $30 out per million tokens instead of $4 and $20; Sol's line in the model list now says it costs about three times as much as the current Sol, not twice. ElevenLabs Scribe v2 is estimated at $0.20 an hour instead of $0.22, and Scribe v2 Realtime at $0.22 instead of $0.39, with your Dictionary's words adding $0.05 an hour to either.
@@ -22,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A dictation is transcribed in full when live transcription stops answering.** With Scribe v2 Realtime or GPT Live Transcribe, when the service gave no reply at the end of a dictation, only the few words that had already arrived were pasted, sometimes two words of a long sentence. Now the dictation is transcribed from its recording instead, which takes a moment longer.
 - **AI dictations in cmux read the tab in front again when an ssh tab is open.** With an ssh session in another cmux tab, an AI dictation at this Mac's own shell prompt was written down as words instead of becoming a command, and one into Claude Code was treated as going to a terminal nobody could read, so a model could rewrite it into another language. Now a prompt on this Mac becomes a command as it does without the ssh tab, and a dictation into Claude Code is written down as your words.
 - **Edit Selection works on a Slack message with links in it.** When a link in the selected text had been typed without its `https://`, such as `example.com/page`, the edit stopped with *Couldn't confirm the selection* and the message stayed as it was, because Slack adds the `https://` when the text is cut. The message is now rewritten, and AI Rewrite is given the full addresses.
+- **A breath or a cough is less often pasted as words with Whisper on this Mac.** With one of the Whisper models on this Mac, a recording with only a breath or a cough in it could come back as text nobody said, such as "(breathing heavily)". In our tests Whisper Small and Whisper Tiny no longer did that.
+- **A one-word dictation under a second is transcribed with Whisper on this Mac.** With one of the Whisper models on this Mac, a dictation shorter than a second, such as a quick "yes", ended with *No speech detected* and nothing was pasted. It is now transcribed like any other.
 
 ## [0.11.0] - 2026-11-18
 

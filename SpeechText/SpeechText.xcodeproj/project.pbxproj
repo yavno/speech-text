@@ -1106,7 +1106,7 @@
 			repositoryURL = "https://github.com/argmaxinc/argmax-oss-swift.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.1;
+				minimumVersion = 1.2.0;
 			};
 		};
 		C50000010000000000000002 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
@@ -1122,7 +1122,7 @@
 			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.18.7;
+				minimumVersion = 0.18.8;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
