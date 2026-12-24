@@ -426,6 +426,8 @@ final class CallSummariesTests: XCTestCase {
     private var summaries: CallSummaries!
     private var lack: LLMError?
     private var isAutomatic = true
+    /// What happens while a request waits for its turn.
+    private var turn: @MainActor () -> Void = {}
 
     override func setUp() async throws {
         root = temporaryRoot()
@@ -437,7 +439,7 @@ final class CallSummariesTests: XCTestCase {
     private func summaries(of notetaker: Notetaker) -> CallSummaries {
         let summaries = CallSummaries(notetaker, support: mac.support, model: { [unowned self] in
             lack.map { .failure($0) } ?? .success(CallSummaryModel(client: chat, provider: .local))
-        }, settings: { [unowned self] in CallSummarySettings { [SettingsKeys.callSummary: self.isAutomatic][$0] } }, yourName: { "" }, turn: {})
+        }, settings: { [unowned self] in CallSummarySettings { [SettingsKeys.callSummary: self.isAutomatic][$0] } }, yourName: { "" }, turn: { [unowned self] in turn() })
         summaries.waits = .init(answer: 86_400, refused: [])
         return summaries
     }
@@ -752,7 +754,8 @@ final class CallSummariesTests: XCTestCase {
 
     /// One that nobody asked for is made for a note with none: what its user writes into it while the call
     /// waits behind another's is not replaced.
-    /// Switched off meanwhile, summaries leave it too, and the call is over.
+    /// Switched off meanwhile, summaries leave it too, and the call is over, with no model to make one
+    /// and though they are switched on again before a request would be made.
     func testASummaryWrittenByHandWhileTheTurnCame() async throws {
         for isSwitchedOff in [false, true] {
             isAutomatic = true
@@ -764,6 +767,11 @@ final class CallSummariesTests: XCTestCase {
             let mine = try NoteEdit.replacing(.summary, with: "By hand.", in: text(second.note), call: second.id, words: NoteWords(language: "en"), choices: mac.choices)
             try mine.write(to: second.note!, atomically: true, encoding: .utf8)
             isAutomatic = !isSwitchedOff
+            if isSwitchedOff {
+                lack = LLMError.emptyResponse
+                turn = { [unowned self] in (isAutomatic, lack) = (true, nil) }
+            }
+            defer { (lack, turn) = (nil, {}) }
             gate.open()
             if isSwitchedOff {
                 try await until("it is over") { summaries.work.isEmpty || summaries.work[second.id] == nil }

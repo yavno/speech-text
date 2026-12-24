@@ -145,11 +145,13 @@ public final class CallSummaries {
     }
 
     private func write(_ call: UUID, at url: URL, asked: Bool, seen: CallSummary) async throws {
-        let model = try model().get(), prompt = settings().prompt, began = DispatchTime.now()
         let (url, text) = try await notetaker.note(of: call, at: url)
         let (material, before) = try await Self.material(text, at: url, yourName: yourName())
-        // Switched off meanwhile, it ends as one that is not wanted does, at its first turn.
-        guard seen == before || !isWanted(asked: asked) else { throw CallSummaryFailure.changed }
+        // Switched off while the call waited, it is over here, whatever the note has by now and whether or
+        // not there is a model: switched on again a moment later, it could write over its user's words.
+        guard isWanted(asked: asked) else { return try await leave(call, at: url, with: before) }
+        guard seen == before else { throw CallSummaryFailure.changed }
+        let model = try model().get(), prompt = settings().prompt, began = DispatchTime.now()
         let takesOneAtATime = [.local, .server].contains(model.provider)
         let summarizer = CallSummarizer(model: model, waits: waits, turn: { [weak self, turn] in
             if takesOneAtATime { await turn() }
@@ -164,10 +166,7 @@ public final class CallSummaries {
         do {
             summary = try await summarizer.summary(of: material, prompt: prompt)
         } catch is CancellationError {
-            dlog("Notetaker", "summaries were switched off, nothing more is sent")
-            // The note is done without one, as with the switch off from the start.
-            _ = try await notetaker.write(before, of: call, at: url, over: before, asked: false)
-            return
+            return try await leave(call, at: url, with: before)
         }
         let written = try await notetaker.write(summary, of: call, at: url, over: before, asked: asked)
         dlog("Notetaker", """
@@ -178,6 +177,12 @@ public final class CallSummaries {
             marks[call.uuidString] = written.mark
             try? JSONEncoder().encode(marks).write(to: marksFile, options: .atomic)
         }
+    }
+
+    /// The note is done without a summary, as with the switch off from the start.
+    private func leave(_ call: UUID, at url: URL, with before: CallSummary) async throws {
+        dlog("Notetaker", "summaries were switched off, nothing more is sent")
+        _ = try await notetaker.write(before, of: call, at: url, over: before, asked: false)
     }
 
     private func isWanted(asked: Bool) -> Bool { asked || settings().isAutomatic }
