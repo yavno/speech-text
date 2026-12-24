@@ -190,6 +190,24 @@ public enum STTTuning {
     /// pause for thought, each half then written as a sentence (`vadSilenceThresholdSeconds`).
     static let callPauseWindows = 3
 
+    /// How much quieter, in dB, a window of the microphone is without the call's echo for it to be the
+    /// echo's alone (`EchoFilter`). In two calls on a MacBook Pro's loudspeakers, 356 s, with 261 words of
+    /// the others' heard twice, 8 left 19 of them and 10 left 23, and both kept as many of the user's own
+    /// (Scribe v2, 2026-12-24).
+    static let callEchoLoss: Float = 8
+
+    /// How long before a line the echo filter begins to learn the room, for the line's sound.
+    static let callEchoLessonSeconds: TimeInterval = 8
+
+    /// The share of a line's words that have to be the others' of that moment for it to be the echo that
+    /// got past the filter, and the fewest words it is asked of. First guesses.
+    static let callEchoWords = (share: 0.8, fewest: 3)
+
+    /// How far the microphone may run ahead of the call's track before it is heard without that: a tap
+    /// that delivers nothing has nothing to wait for. The two were read 14 to 157 ms after their time
+    /// (2026-12-24), so this is long.
+    static let callEchoWaitSeconds: TimeInterval = 3
+
     /// The longest utterance: the detector's own default for a whole recording, under the 15 s
     /// its package's speech models read at once.
     static let callUtteranceSeconds: TimeInterval = 14

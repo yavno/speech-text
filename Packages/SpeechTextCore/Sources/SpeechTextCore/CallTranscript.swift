@@ -8,8 +8,8 @@ import Foundation
 /// the journal takes of it, and nil when there was nothing to change: a line a person edited is
 /// left alone by anything that comes later, and so is one that has its text.
 ///
-/// Speakers inside the call track, a line's language and the echo filter join here, each as one
-/// more change to a line; until then the call track is one speaker.
+/// Speakers inside the call track and a line's language join here, each as one more change to a line;
+/// until then the call track is one speaker.
 public struct CallTranscript: Equatable, Sendable {
     public private(set) var lines: [CallLine] = []
 
@@ -36,6 +36,27 @@ public struct CallTranscript: Equatable, Sendable {
         }
         (lines[index].text, lines[index].language, lines[index].missing) = (text, language, nil)
         return .line(lines[index])
+    }
+
+    /// Takes out the user's lines that only say again what the others said at that moment: echo that the
+    /// filter let through. Asked of `echoed` alone, the lines whose sound was mostly echo: whoever
+    /// repeats a phrase after a teacher says the same words, and says them.
+    mutating func dropEcho(among echoed: Set<UUID>) -> [CallJournalRecord] {
+        guard !echoed.isEmpty else { return [] }
+        let theirs = lines.filter { $0.track == .call && $0.missing == nil }
+        let dropped = lines.filter { line in
+            guard echoed.contains(line.id), line.missing == nil, !line.isEdited else { return false }
+            let words = Self.words(line.text), near = theirs.filter { $0.start < line.end + 1 && line.start - 1 < $0.end }
+            let said = Set(near.flatMap { Self.words($0.text) })
+            return words.count >= STTTuning.callEchoWords.fewest
+                && Double(words.count { said.contains($0) }) >= STTTuning.callEchoWords.share * Double(words.count)
+        }.map(\.id)
+        lines.removeAll { dropped.contains($0.id) }
+        return dropped.map { .lineRemoved($0) }
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
     mutating func fail(_ id: UUID) -> CallJournalRecord? {

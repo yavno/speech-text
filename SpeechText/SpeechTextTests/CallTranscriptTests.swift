@@ -590,6 +590,68 @@ final class CallTranscriptionTests: XCTestCase {
         XCTAssertEqual(transcriber.requests.first?.samples.count { $0 == 7 }, 16_000)
     }
 
+    /// A call out of the loudspeakers: what the microphone hears of it is no line and is not sent, and what
+    /// its user says afterwards is one.
+    func testTheCallInTheMicrophoneIsNoLine() async throws {
+        transcriber.behave = { _ in "said" }
+        let mac = try mac()
+        try await mac.start(folder: mac.folder)
+        var room = Room(seed: 4)
+        let quiet = [Float](repeating: 0, count: 32_000), theirs = room.voice(8), call = theirs + quiet + quiet + quiet
+        let user = zip(Room.heard(theirs) + quiet + room.voice(2) + quiet, 0...).map { $0.0 }
+        for from in stride(from: 0, to: call.count, by: 1_600) {
+            let time = 5_000 + mac.clock.elapsed
+            mac.clock.advance(0.1)
+            for (source, sound) in [(mac.call, call), (mac.microphone, user)] {
+                source.play(CallAudioBuffer(hostTime: time, samples: sound[from..<from + 1_600].map { Int16(max(-1, min(1, $0)) * 32_767) }))
+            }
+        }
+        _ = await ended(mac, await mac.stop())
+        let lines = mac.session.transcript.lines, mine = lines.filter { $0.track == .microphone }
+        XCTAssertTrue(lines.contains { $0.track == .call })
+        // The first second may pass, before the room is known.
+        XCTAssertLessThanOrEqual(mine.filter { $0.start < 9 }.reduce(0) { $0 + $1.end - $1.start }, 2, "\(mine.map(\.start))")
+        XCTAssertEqual(mine.count { $0.start > 9 }, 1)
+    }
+
+    /// Said again right after the loudspeakers, with the end of what they said in the line's beginning, the
+    /// same words are the user's. The call may end in any place of a window.
+    func testWordsSaidAfterTheCallAreKept() async throws {
+        transcriber.behave = { _ in "we ship on Friday" }
+        for (name, last) in [("whole", 1_600), ("past the end", 1_000)] {
+            let mac = try mac(name)
+            try await mac.start(folder: mac.folder)
+            var room = Room(seed: 5)
+            let theirs = room.voice(4), user = [Float](repeating: 0, count: 60_800) + room.voice(3, level: 0.2)
+            let call = theirs + [Float](repeating: 0, count: user.count - theirs.count)
+            let heard = zip(Room.heard(call), user).map { $0 + $1 }
+            for from in stride(from: 0, to: call.count, by: 1_600) {
+                let time = 5_000 + mac.clock.elapsed
+                mac.clock.advance(0.1)
+                let count = from + 1_600 < call.count ? 1_600 : last
+                for (source, sound) in [(mac.call, call), (mac.microphone, heard)] {
+                    source.play(CallAudioBuffer(hostTime: time, samples: sound[from..<from + count].map { Int16(max(-1, min(1, $0)) * 32_767) }))
+                }
+            }
+            _ = await ended(mac, await mac.stop())
+            let mine = mac.session.transcript.lines.filter { $0.track == .microphone }
+            XCTAssertTrue(mine.contains { $0.end > 6 && $0.text == "we ship on Friday" }, "\(name): \(mine.map { ($0.start, $0.end) })")
+        }
+    }
+
+    /// A tap that delivers nothing is not waited for by the microphone.
+    func testAMicrophoneWithoutTheCallIsHeard() async throws {
+        let mac = try mac()
+        try await mac.start(folder: mac.folder)
+        mac.play(1, [.microphone])
+        for _ in 0..<60 {
+            mac.clock.advance(0.1)
+            mac.microphone.play(CallAudioBuffer(hostTime: 5_000 + mac.clock.elapsed - 0.1, samples: Array(repeating: 0, count: 1_600)))
+        }
+        await until("its line") { texts(mac) == ["m1"] }
+        _ = await ended(mac, await mac.stop())
+    }
+
     /// Lines go into the note no more often than they may, and at a pause whenever it comes.
     func testTheNoteIsNotWrittenForEveryLine() async throws {
         let mac = try mac(waits: Self.waits(note: 3_600))
@@ -1935,6 +1997,100 @@ final class CallTranscriptionTests: XCTestCase {
             XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), Self.said, "\(audio)")
             XCTAssertEqual(try mac.files(".pcm"), [], "\(audio)")
         }
+    }
+}
+
+// MARK: - The call in the microphone (EchoFilter.swift)
+
+/// Voices made of noise in syllables, a loudspeaker and a room.
+private struct Room {
+    var random: SeededNumbers
+    init(seed: UInt64) { random = SeededNumbers(seed: seed) }
+
+    /// `seconds` of a voice: noise through one resonance, a syllable of 0.2 s after another.
+    mutating func voice(_ seconds: Double, level: Float = 0.1) -> [Float] {
+        var before: (Float, Float) = (0, 0), pitch: Float = 0, loud: Float = 0
+        return (0..<Int(seconds * 16_000)).map { at in
+            if at % 3_200 == 0 { (pitch, loud) = (Float.random(in: 0.2...1.2, using: &random), Float.random(in: 0.3...1, using: &random)) }
+            let next = Float.random(in: -0.2...0.2, using: &random) + 1.8 * cos(pitch) * before.0 - 0.81 * before.1
+            before = (next, before.0)
+            return next * loud * level
+        }
+    }
+
+    /// What a microphone hears of it: 23 ms later, with what the walls add, and a little bent, as small
+    /// loudspeakers do.
+    static func heard(_ sound: [Float], level: Float = 1) -> [Float] {
+        let paths: [(Int, Float)] = [(368, 0.8), (412, -0.35), (560, 0.2), (799, 0.1)]
+        return sound.indices.map { at in
+            let sum = paths.reduce(Float(0)) { $0 + (at >= $1.0 ? sound[at - $1.0] * $1.1 : 0) }
+            return level * (sum + 0.15 * sum * abs(sum))
+        }
+    }
+}
+
+final class EchoFilterTests: XCTestCase {
+
+    private func windows(_ microphone: [Float], _ call: [Float]) -> (loss: [Float], isEcho: [Bool], sound: [Float]) {
+        var filter = EchoFilter(), result: (loss: [Float], isEcho: [Bool], sound: [Float]) = ([], [], [])
+        for from in stride(from: 0, to: microphone.count - EchoFilter.window + 1, by: EchoFilter.window) {
+            let frames = from..<from + EchoFilter.window, window = filter.take(Array(microphone[frames]), call: Array(call[frames]), sounding: true)
+            result.loss.append(window.loss)
+            result.isEcho.append(window.isEcho)
+            result.sound += window.sound
+        }
+        return result
+    }
+
+    private func power(_ sound: ArraySlice<Float>) -> Float { sound.reduce(0) { $0 + $1 * $1 } / Float(max(1, sound.count)) }
+
+    /// The loudspeakers alone are known for what they are within a second, and nothing is left of them.
+    func testTheCallAloneIsEcho() {
+        var room = Room(seed: 1)
+        let call = room.voice(8), heard = windows(Room.heard(call), call)
+        XCTAssertGreaterThanOrEqual(heard.isEcho.dropFirst(4).count { $0 }, heard.isEcho.count - 6, "\(heard.loss)")
+        XCTAssertLessThan(power(heard.sound[32_000...]), 0.02 * power(Room.heard(call)[32_000...]))
+    }
+
+    /// The user is never taken for the call: with headphones, while it is silent, and speaking after it.
+    func testTheUserAloneIsLeftAsTheyAre() {
+        var room = Room(seed: 2)
+        let user = room.voice(6), other = room.voice(6), silence = [Float](repeating: 0, count: user.count)
+        for (name, call) in [("headphones", other), ("a silent call", silence)] {
+            let heard = windows(user, call)
+            XCTAssertFalse(heard.isEcho.contains(true), name)
+            XCTAssertLessThan(heard.loss.dropFirst(4).max()!, 2, name)
+            let rest = zip(heard.sound.dropFirst(EchoFilter.delay), user).dropFirst(16_000).map { $0 - $1 }
+            XCTAssertLessThan(power(rest[...]), 0.1 * power(user[...]), name)
+        }
+        let turns = windows(Room.heard(other) + user, other + silence)
+        XCTAssertFalse(turns.isEcho.dropFirst(other.count / EchoFilter.window + 1).contains(true))
+    }
+
+    /// Both at once: what the user says is still there and mostly theirs.
+    func testBothAtOnce() {
+        var room = Room(seed: 3)
+        let call = room.voice(10), echo = Room.heard(call), user = [Float](repeating: 0, count: 80_000) + room.voice(5)
+        let heard = windows(zip(echo, user).map { $0 + $1 }, call), first = 80_000 / EchoFilter.window + 1
+        XCTAssertLessThanOrEqual(heard.isEcho.dropFirst(first).count { $0 }, 3, "\(heard.loss)")
+        let sound = heard.sound.dropFirst(EchoFilter.delay + 84_000), mine = user[84_000..<84_000 + sound.count]
+        let before = power(zip(echo[84_000...], user[84_000...]).map { $0.0 }.prefix(sound.count))
+        XCTAssertLessThan(power(zip(sound, mine).map { $0 - $1 }[...]), 0.5 * before, "less is left of the call than was there")
+    }
+
+    /// What is said again at the same moment is taken out of lines with the echo in them, and of no other.
+    func testEchoedWordsAreTakenOut() {
+        func line(_ track: CallTrack, _ start: Double, _ text: String, edited: Bool = false) -> CallLine {
+            CallLine(track: track, speaker: track == .call ? 1 : CallLine.user, start: start, end: start + 3, text: text, isEdited: edited)
+        }
+        let theirs = line(.call, 10, "We ship on Friday, not before."), echo = line(.microphone, 10, "we ship on Friday not")
+        let repeated = line(.microphone, 12, "We ship on Friday"), later = line(.microphone, 30, "we ship on Friday")
+        let short = line(.microphone, 11, "On Friday?"), mixed = line(.microphone, 9, "We ship on Friday if the tests are green by then")
+        let mine = line(.microphone, 11, "we ship on Friday", edited: true)
+        var transcript = CallTranscript([theirs, echo, repeated, later, short, mixed, mine])
+        XCTAssertEqual(transcript.dropEcho(among: []), [])
+        XCTAssertEqual(transcript.dropEcho(among: [echo.id, later.id, short.id, mixed.id, mine.id]), [.lineRemoved(echo.id)])
+        XCTAssertEqual(transcript.lines.count, 6)
     }
 }
 

@@ -140,6 +140,10 @@ actor CallTranscriptionQueue {
 
     private var ears: [CallTrack: Ear] = [:]
     private var detector: (any VoiceActivityDetector)?
+    /// Tells the call's echo in the microphone from its user, as the microphone is heard.
+    private var echo = EchoFilter()
+    /// Lines with the echo in most of them, whose words are looked for among the call's.
+    private var echoed: Set<UUID> = []
     /// Everything that was said is cut.
     private var isHeard = false
     /// A track could not be read to its end, so something in it may never have been heard.
@@ -173,7 +177,12 @@ actor CallTranscriptionQueue {
             if let end = pause ?? (state.isOver ? max(samples, from) : nil), from + UtteranceCutter.window >= end {
                 return (track, from..<end, pause == nil ? .recording : .pause)
             }
-            if from + UtteranceCutter.window <= samples { return (track, from..<from + UtteranceCutter.window, nil) }
+            let next = from..<from + UtteranceCutter.window
+            // What the loudspeakers played has to be there to be known again. Not before a pause, which
+            // could then last as long as it likes.
+            if track == .microphone, pause == nil, !state.isOver, state.samples[.call] ?? 0 < next.upperBound,
+               samples - from < CallTimeline.frames(STTTuning.callEchoWaitSeconds) { continue }
+            if next.upperBound <= samples { return (track, next, nil) }
         }
         return nil
     }
@@ -187,7 +196,7 @@ actor CallTranscriptionQueue {
                 isUnread = true
                 return
             }
-            let window = pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32_768 } }
+            let window = Self.floats(pcm)
             // Where nothing says, judged by its loudness alone: nothing is lost to that.
             var probability: Float = AudioBufferWriter.peak(ofPCM16: pcm) >= STTTuning.silencePeakFloor ? 1 : 0
             do {
@@ -195,6 +204,8 @@ actor CallTranscriptionQueue {
             } catch {
                 dlog("Notetaker", "the voice detector failed on a window: \(logged(error))", level: .error)
             }
+            // The others' voices are lines of their own track already.
+            if track == .microphone, echo.take(Self.whole(window), call: played(frames)).isEcho { probability = 0 }
             if let utterance = ears[track]!.cutter.take(window, probability: probability) { await cut(utterance, of: track) }
         }
         guard let end else { return }
@@ -227,6 +238,51 @@ actor CallTranscriptionQueue {
             dlog("Notetaker", "the \(track.rawValue) track could not be read: \(logged(error))", level: .error)
         }
         return nil
+    }
+
+    private static func whole(_ samples: [Float]) -> [Float] {
+        samples + [Float](repeating: 0, count: max(0, EchoFilter.window - samples.count))
+    }
+
+    /// A window of the call's track, silent where that has nothing, or not yet.
+    private func played(_ frames: Range<Int>) -> [Float] {
+        guard let file = ears[.call]!.file, (try? file.seek(toOffset: UInt64(frames.lowerBound * 2))) != nil,
+              let pcm = try? file.read(upToCount: frames.count * 2) else { return Self.whole([]) }
+        return Self.whole(Self.floats(pcm.prefix(pcm.count / 2 * 2)))
+    }
+
+    private static func floats(_ pcm: Data) -> [Float] {
+        Data(pcm).withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32_768 } }
+    }
+
+    /// What the user said in a line, without what the microphone heard of the call, and whether most of the
+    /// line had that in it; nil when none had, and its audio is as good as it is. Worked out from the tracks anew for each request,
+    /// so that a line found at a launch is cleaned like any other and no more audio is kept.
+    private func cleaned(_ frames: Range<Int>) -> (pcm: Data, isEchoed: Bool)? {
+        guard let microphone = ears[.microphone]!.file else { return nil }
+        let window = EchoFilter.window
+        guard stride(from: frames.lowerBound, to: frames.upperBound, by: window).contains(where: { EchoFilter.isPlaying(played($0..<$0 + window)) }) else { return nil }
+        let from = max(0, frames.lowerBound - CallTimeline.frames(STTTuning.callEchoLessonSeconds))
+        var filter = EchoFilter(), sound: [Float] = [], windows = 0, echoes = 0
+        for at in stride(from: from, to: frames.upperBound + EchoFilter.delay, by: window) {
+            let pcm: Data
+            do {
+                try microphone.seek(toOffset: UInt64(at * 2))
+                // Nothing past the end, which the last window may begin at.
+                pcm = try microphone.read(upToCount: window * 2) ?? Data()
+            } catch { return nil }
+            let heard = filter.take(Self.whole(Self.floats(pcm.prefix(pcm.count / 2 * 2))), call: played(at..<at + window), sounding: true)
+            if frames.overlaps(at..<at + window) {
+                windows += 1
+                if heard.hasEcho { echoes += 1 }
+            }
+            sound += heard.sound
+        }
+        guard echoes > 0 else { return nil }
+        let pcm = sound.dropFirst(EchoFilter.delay + frames.lowerBound - from).prefix(frames.count)
+            .map { Int16(max(-1, min(1, $0)) * 32_767) }.withUnsafeBytes { Data($0) }
+        // The end of what the others said is in the beginning of any quick answer.
+        return (pcm, 2 * echoes >= windows)
     }
 
     // MARK: From utterances to lines
@@ -278,7 +334,16 @@ actor CallTranscriptionQueue {
                 return
             }
             do {
-                guard let pcm = samples(frames, of: line.track) else { throw CocoaError(.fileReadCorruptFile) }
+                guard var pcm = samples(frames, of: line.track) else { throw CocoaError(.fileReadCorruptFile) }
+                if line.track == .microphone, let own = cleaned(frames) {
+                    if own.isEchoed { echoed.insert(line.id) }
+                    pcm = own.pcm
+                }
+                // Nothing but echo, now that it is looked at by itself.
+                guard AudioBufferWriter.peak(ofPCM16: pcm) > 0 else {
+                    await change(transcript.answer(line.id, text: "", language: nil))
+                    return
+                }
                 let answer = try await ask(AudioBufferWriter.writeAudioFile(pcm16: pcm), seconds: line.end - line.start)
                 await found(network: true)
                 // The order of a dictation's guards; the voice check was the cut's
@@ -288,6 +353,8 @@ actor CallTranscriptionQueue {
                 let rejection = HallucinationFilter.rejection(said, segmentSeconds: line.end - line.start, languages: [])
                 if let rejection { dlog("Notetaker", "a line's whole text is \(rejection), dropped") }
                 await change(transcript.answer(line.id, text: rejection == nil ? hearing.corrected(said) : "", language: answer.language))
+                // The others' line may come before the echo's or after it.
+                for record in transcript.dropEcho(among: echoed) { await change(record) }
                 let failed = transcript.lines.filter { $0.missing == .failed && !triedAgain.contains($0.id) }.map(\.id)
                 again += failed
                 triedAgain.formUnion(failed)
