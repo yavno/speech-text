@@ -173,6 +173,81 @@ public enum STTTuning {
     /// 2.0 s); the noise clips are 10–15 s.
     public static let voiceShortSegmentSeconds = 2.5
 
+    // A call's utterances (`UtteranceCutter`, `CallTranscriptionQueue`). Starting points, every
+    // one, until the call corpus measures them: the generated call they were tried on
+    // (2026-12-17, two voices of 75 turns each) has no pause for thought and no room in it.
+
+    /// A window under this is quiet, and one between it and `voiceProbabilityThreshold` goes on
+    /// with speech that has begun but begins none: 0.15 below the threshold, the detector's own
+    /// step (FluidAudio 0.18.7, `VadSegmentationConfig.negativeThresholdOffset`). Silence read up
+    /// to 0.49 there, but for the one window right after a voice, which may still read as one.
+    static let callQuietProbability: Float = 0.7
+
+    /// Quiet windows in a row that end an utterance: 0.77 s, the detector's own default of 0.75
+    /// in whole windows. The cut came 0.77 to 1.05 s after the voice, and 0.52 to 0.80 s with two.
+    /// With both voices put on one track, 0.7 s between them, three ran some of the turns
+    /// together (150 turns, 114 utterances) and two none; but two would cut a sentence at every
+    /// pause for thought, each half then written as a sentence (`vadSilenceThresholdSeconds`).
+    static let callPauseWindows = 3
+
+    /// How much quieter, in dB, a window of the microphone is without the call's echo for it to be the
+    /// echo's alone (`EchoFilter`). In two calls on a MacBook Pro's loudspeakers, 356 s, with 261 words of
+    /// the others' heard twice, 8 left 19 of them and 10 left 23, and both kept as many of the user's own
+    /// (Scribe v2, 2026-12-24).
+    static let callEchoLoss: Float = 8
+
+    /// How long before a line the echo filter begins to learn the room, for the line's sound.
+    static let callEchoLessonSeconds: TimeInterval = 8
+
+    /// The share of a line's words that have to be the others' of that moment for it to be the echo that
+    /// got past the filter, and the fewest words it is asked of. First guesses.
+    static let callEchoWords = (share: 0.8, fewest: 3)
+
+    /// How far the microphone may run ahead of the call's track before it is heard without that: a tap
+    /// that delivers nothing has nothing to wait for. The two were read 14 to 157 ms after their time
+    /// (2026-12-24), so this is long.
+    static let callEchoWaitSeconds: TimeInterval = 3
+
+    /// The longest utterance: the detector's own default for a whole recording, under the 15 s
+    /// its package's speech models read at once.
+    static let callUtteranceSeconds: TimeInterval = 14
+
+    /// How long one request for an utterance may take before its line is taken for one that
+    /// could not be transcribed: as long as an upload's reply is waited for. Core's own, since
+    /// nothing else ends a request to a model on this Mac that hangs.
+    static let callAnswerSeconds: TimeInterval = batchRequestTimeoutSeconds
+
+    /// How long the calls' requests rest after each refusal for too many of them, one refusal
+    /// after another; past the last the line is taken for one that could not be transcribed.
+    /// Groq's free tier allows 20 a minute, one every 3 s.
+    static let callRefusedSeconds: [TimeInterval] = [3, 6, 12, 24, 48]
+
+    /// How long, of time the Mac is awake, lines that failed rest before their last try once the
+    /// recording is over. A lid closed on a call fails every line that waits at once, and a Mac
+    /// that has just woken is not on its network yet. A first guess.
+    static let callLastTrySeconds: TimeInterval = 30
+
+    /// The least time between two writes of a call's note for lines that have come.
+    static let callNoteSeconds: TimeInterval = 15
+    /// How long after a call's note was found to be gone it is looked for again, before the call is ended for
+    /// it: a program that saves or syncs a note may take it away for a moment. A first guess.
+    static let callNoteGoneSeconds: TimeInterval = 2
+
+    /// How far behind the recording the oldest line without its text may be before the strip says
+    /// that lines are running late. One usually comes a few seconds after its pause; this lets the
+    /// first two rests after a refusal (`callRefusedSeconds`) pass without a word.
+    static let callLateSeconds: TimeInterval = 20
+
+    /// How much of a call is recorded before the strip stops saying where what is said is sent. A
+    /// first guess: long enough to read it twice.
+    static let callSentSeconds: TimeInterval = 15
+
+    /// How long, of time the Mac is awake, a line that found no network waits for the network's
+    /// return before it is tried without one: a path that was up all along, as behind a hotel's
+    /// sign-in page, never says that it is back. A request that finds no network costs nothing. A
+    /// first guess.
+    static let callOfflineSeconds: TimeInterval = 60
+
     /// Batch upload timeouts. `URLSession.shared` ignores `URLRequest.timeoutInterval`
     /// and enforces its own 60 s default, which a multi-minute FLAC can exceed. 120 s
     /// per request covers a stalled response; 300 s for the whole resource covers a
@@ -215,6 +290,9 @@ extension BatchTranscriber {
 public struct Transcription: Equatable, Sendable {
     public let text: String
     public var billing: SpeechBilling? = nil
+    /// The language the engine says it heard, as a BCP-47 code, for a call's line. No
+    /// transcriber fills it yet.
+    public var language: String? = nil
 }
 
 /// What one speech request was billed for, in the vendor's own words. Only what the
@@ -290,7 +368,8 @@ func multipartAudioPart(for fileURL: URL) -> (filename: String, mimeType: String
 /// the same snapshot. The realtime→scribe_v2 and Apple→Groq mappings live on
 /// `RecordingConfiguration.batchModel`. The local tier goes through `LocalSTT` so this
 /// file never names WhisperKit (it is compiled into the standalone test bundle).
-public func makeBatchTranscriber(configuration: RecordingConfiguration) -> BatchTranscriber {
+/// `forCall` is a call's line, which lets a dictation go first on the one model this Mac runs.
+public func makeBatchTranscriber(configuration: RecordingConfiguration, forCall: Bool = false) -> BatchTranscriber {
     switch configuration.provider {
     case .elevenlabs:
         ElevenLabsTranscriber(apiKey: configuration.apiKey(for: .elevenLabs), model: configuration.batchModel,
@@ -302,7 +381,8 @@ public func makeBatchTranscriber(configuration: RecordingConfiguration) -> Batch
                                     model: configuration.batchModel,
                                     prompt: configuration.whisperPrompt, keywords: configuration.batchVocabulary)
     case .local:
-        LocalSTT.transcriberFactory(configuration.modelID(for: .local))
+        TakingTurns(transcriber: LocalSTT.transcriberFactory(configuration.modelID(for: .local)), isCall: forCall,
+                    turns: .of(configuration.modelID(for: .local)))
     case .server:
         ServerTranscriber(endpoint: configuration.serverEndpoint, apiKey: configuration.apiKey(for: .server),
                           model: configuration.batchModel, prompt: configuration.whisperPrompt)
