@@ -353,32 +353,32 @@ public final class Notetaker {
 
     /// Looks at the notes folder for Settings and for a call's closing line: whether it is there,
     /// and the style that follows it. One that does not answer is not there.
-    public nonisolated static func look(_ settings: NotetakerSettings) async -> (isThere: Bool, style: NoteStyle) {
-        guard let folder = settings.folder else { return (false, .markdown) }
-        return await answer(of: folder, within: folderPatience) { seen(folder, settings) } ?? (false, .markdown)
+    public nonisolated static func look(_ settings: NotetakerSettings) async -> (isThere: Bool, isWritable: Bool, style: NoteStyle) {
+        guard let folder = settings.folder else { return (false, false, .markdown) }
+        return await answer(of: folder, within: folderPatience) { seen(folder, settings) } ?? (false, false, .markdown)
     }
 
     /// The same look for the Notetaker page, whose silence costs no call its folder; nil when there
     /// was no answer, which says nothing of the folder.
-    public nonisolated static func lookForPage(_ settings: NotetakerSettings) async -> (isThere: Bool, style: NoteStyle)? {
+    public nonisolated static func lookForPage(_ settings: NotetakerSettings) async -> (isThere: Bool, isWritable: Bool, style: NoteStyle)? {
         await lookForPage(settings, patience: folderPatience, asked: {})
     }
 
     nonisolated static func lookForPage(_ settings: NotetakerSettings, patience: TimeInterval,
-                                        asked: @escaping @Sendable () -> Void) async -> (isThere: Bool, style: NoteStyle)? {
-        guard let folder = settings.folder else { return (false, .markdown) }
+                                        asked: @escaping @Sendable () -> Void) async -> (isThere: Bool, isWritable: Bool, style: NoteStyle)? {
+        guard let folder = settings.folder else { return (false, false, .markdown) }
         return await answer(of: folder, within: patience, for: .look) {
             asked()
             return seen(folder, settings)
         }
     }
 
-    private nonisolated static func seen(_ folder: URL, _ settings: NotetakerSettings) -> (isThere: Bool, style: NoteStyle) {
+    private nonisolated static func seen(_ folder: URL, _ settings: NotetakerSettings) -> (isThere: Bool, isWritable: Bool, style: NoteStyle) {
         func isDirectory(_ url: URL) -> Bool {
             var isDirectory: ObjCBool = false
             return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
         }
-        return (isDirectory(folder), settings.folderStyle(isDirectory: isDirectory))
+        return (isDirectory(folder), FileManager.default.isWritableFile(atPath: folder.path), settings.folderStyle(isDirectory: isDirectory))
     }
 
     // MARK: A call's lines

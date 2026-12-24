@@ -461,8 +461,8 @@ final class NotetakerController {
     private func lookForPage() async {
         let settings = Self.settings, seen = await Notetaker.lookForPage(settings)
         let waiting = Set(await notetaker.waitingNotes().map(\.id))
-        guard settings.folder == Self.settings.folder, let seen = seen ?? folderStatus.map({ ($0.isThere, $0.style) }) else { return }
-        folderStatus = NotesFolderStatus(isThere: seen.0, style: seen.1, waiting: waiting, after: folderStatus)
+        guard settings.folder == Self.settings.folder, let seen = seen ?? folderStatus.map({ ($0.isThere, $0.isWritable, $0.style) }) else { return }
+        folderStatus = NotesFolderStatus(isThere: seen.0, isWritable: seen.1, style: seen.2, waiting: waiting, after: folderStatus)
     }
 
     #if DEBUG
@@ -492,11 +492,11 @@ final class NotetakerController {
 
     /// Looks at the folder and at the notes that wait, for Settings.
     func look() async {
-        let settings = Self.settings, (isThere, style) = await Notetaker.look(settings)
+        let settings = Self.settings, (isThere, isWritable, style) = await Notetaker.look(settings)
         let waiting = Set(await notetaker.waitingNotes().map(\.id))
         // Another folder may have been chosen, and answered, while this one took its time.
         guard settings.folder == Self.settings.folder else { return }
-        folderStatus = NotesFolderStatus(isThere: isThere, style: style, waiting: waiting, after: folderStatus)
+        folderStatus = NotesFolderStatus(isThere: isThere, isWritable: isWritable, style: style, waiting: waiting, after: folderStatus)
     }
 
     @ObservationIgnored private var picker: NSOpenPanel?

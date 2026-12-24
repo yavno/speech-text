@@ -28,6 +28,8 @@ extension NoteAudio {
 public struct NotesFolderStatus: Equatable, Sendable {
     /// There is a folder, and it answers.
     public var isThere: Bool
+    /// Notes can be written there: a folder of another account's, or of the system's, can be read all the same.
+    public var isWritable: Bool
     /// The style *Automatic* gives.
     public var style: NoteStyle
     /// The notes that wait on this Mac.
@@ -35,8 +37,8 @@ public struct NotesFolderStatus: Equatable, Sendable {
     /// Those a move has been tried for and has left.
     public private(set) var refused: Set<UUID> = []
 
-    public init(isThere: Bool, style: NoteStyle, waiting: Set<UUID>, after earlier: NotesFolderStatus? = nil) {
-        (self.isThere, self.style, self.waiting) = (isThere, style, waiting)
+    public init(isThere: Bool, isWritable: Bool = true, style: NoteStyle, waiting: Set<UUID>, after earlier: NotesFolderStatus? = nil) {
+        (self.isThere, self.isWritable, self.style, self.waiting) = (isThere, isWritable, style, waiting)
         refused = (earlier?.refused ?? []).intersection(waiting)
     }
 

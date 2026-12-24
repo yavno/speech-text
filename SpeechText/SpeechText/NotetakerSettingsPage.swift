@@ -195,8 +195,9 @@ struct NotesFolderRow: View {
         guard let shown = NotetakerSettings({ [SettingsKeys.notesFolder: folder][$0] }).folderShown(home: NSHomeDirectory()) else {
             return Text("Not chosen yet. Notes are kept on this Mac, and SpeechText asks where they go after a call.")
         }
-        return notetaker.folderStatus?.isThere != false ? Text(verbatim: shown)
-            : Text("\(shown) — not available now. New notes are kept on this Mac.")
+        if notetaker.folderStatus?.isThere == false { return Text("\(shown) — not available now. New notes are kept on this Mac.") }
+        return notetaker.folderStatus?.isWritable != false ? Text(verbatim: shown)
+            : Text("\(shown) — SpeechText isn't allowed to write there. Choose another folder. New notes are kept on this Mac.")
     }
 }
 
@@ -210,13 +211,14 @@ struct WaitingNotesRow: View {
         SettingsRow(title: "Notes kept on this Mac", detailText: detail) {
             Button("Move to Folder") { Task { await notetaker.moveWaitingNotes() } }
                 .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
-                .disabled(!status.isThere || notetaker.isMoving)
+                .disabled(!status.isThere || !status.isWritable || notetaker.isMoving)
         }
     }
 
     private var detail: Text {
         if NotetakerSettings({ [SettingsKeys.notesFolder: folder][$0] }).folder == nil { return Text("\(status.waiting.count) notes wait here until you choose a folder.") }
         if !status.isThere { return Text("\(status.waiting.count) notes can be moved once your folder is available.") }
+        if !status.isWritable { return Text("\(status.waiting.count) notes can be moved once you choose a folder SpeechText can write to.") }
         return status.couldNotMove ? Text("\(status.waiting.count) notes couldn't be moved and are still on this Mac.")
             : Text("\(status.waiting.count) notes can be moved to your folder.")
     }

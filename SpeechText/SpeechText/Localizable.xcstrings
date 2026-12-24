@@ -340,6 +340,9 @@
     "%@ — not available now. New notes are kept on this Mac." : {
       "comment" : "Settings › Notetaker: under Folder, when the chosen folder is not there (a drive unplugged). %@ is its path."
     },
+    "%@ — SpeechText isn't allowed to write there. Choose another folder. New notes are kept on this Mac." : {
+
+    },
     "%@ of %@ left" : {
       "comment" : "Usage page, Limits: what is left of a rate limit, e.g. 13,999 of 14,400 left.",
       "localizations" : {
@@ -1129,6 +1132,9 @@
           }
         }
       }
+    },
+    "%lld notes can be moved once you choose a folder SpeechText can write to." : {
+
     },
     "%lld notes can be moved to your folder." : {
       "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', beside the Move to Folder button. %lld is their number.",
