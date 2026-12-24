@@ -211,7 +211,8 @@ struct WaitingNotesRow: View {
         SettingsRow(title: "Notes kept on this Mac", detailText: detail) {
             Button("Move to Folder") { Task { await notetaker.moveWaitingNotes() } }
                 .buttonStyle(SetupButtonStyle(kind: .secondary, height: 28))
-                .disabled(!status.isThere || !status.isWritable || notetaker.isMoving)
+                // Not for a folder that can't be written to: the year's or the month's in it may take them.
+                .disabled(!status.isThere || notetaker.isMoving)
         }
     }
 

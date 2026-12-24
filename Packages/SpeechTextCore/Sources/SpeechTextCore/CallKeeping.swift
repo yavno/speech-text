@@ -669,7 +669,8 @@ struct CallKeeping: Sendable {
     /// A call's note, at one of `urls` or under another name beside it, with its text.
     func read(_ id: UUID, at urls: [URL], by end: DispatchTime) throws -> (url: URL, text: String) {
         guard let url = urls.first(where: { isNote($0, of: id) }) ?? urls.lazy.compactMap({ note(of: id, in: $0.deletingLastPathComponent(), by: end) }).first,
-              let text = try text(url) else { throw CallSummaryFailure.noteGone }
+              // Asked of the very text that is read: another call's note may have taken the name in between.
+              let text = try text(url), NoteReading(text).id == id else { throw CallSummaryFailure.noteGone }
         return (url, text)
     }
 
