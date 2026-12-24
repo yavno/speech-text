@@ -341,7 +341,7 @@
       "comment" : "Settings › Notetaker: under Folder, when the chosen folder is not there (a drive unplugged). %@ is its path."
     },
     "%@ — SpeechText isn't allowed to write there. Choose another folder. New notes are kept on this Mac." : {
-
+      "comment" : "Settings › Notetaker: under Folder, when the chosen folder is there but its files belong to another account or to macOS. %@ is its path."
     },
     "%@ of %@ left" : {
       "comment" : "Usage page, Limits: what is left of a rate limit, e.g. 13,999 of 14,400 left.",
@@ -1134,7 +1134,27 @@
       }
     },
     "%lld notes can be moved once you choose a folder SpeechText can write to." : {
-
+      "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', when the chosen folder can't be written to. %lld is their number.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld note can be moved once you choose a folder SpeechText can write to."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%lld notes can be moved once you choose a folder SpeechText can write to."
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld notes can be moved to your folder." : {
       "comment" : "Settings › Notetaker: under 'Notes kept on this Mac', beside the Move to Folder button. %lld is their number.",
