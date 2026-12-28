@@ -8,7 +8,7 @@ import Foundation
 /// Settings changed mid-recording must not affect the running session — a picker
 /// change while the mic was live used to switch the provider between pause and stop.
 public struct RecordingConfiguration: Sendable {
-    public let provider: STTProviderType
+    public internal(set) var provider: STTProviderType
     /// The recognition locale, always a concrete identifier. `var` because
     /// `SpeechEngine.resumeRecording(locale:)` follows the keyboard layout across
     /// segments; everything else is fixed for the session.
@@ -182,7 +182,7 @@ public struct RecordingConfiguration: Sendable {
     }
 
     /// The model a file upload goes to, per the selected model's `batchUpload`.
-    private var batchDescriptor: STTModelDescriptor {
+    var batchDescriptor: STTModelDescriptor {
         let selected = model
         switch selected.batchUpload {
         case .itself:
@@ -199,27 +199,36 @@ public struct RecordingConfiguration: Sendable {
     /// model on disk rather than a key, and "add a Groq key" would be the wrong advice.
     /// `modelInstalled` is a parameter so the check stays testable without a filesystem.
     public func batchUnavailableReason(modelInstalled: (String) -> Bool = { isLocalModelInstalled($0) }) -> String? {
+        switch batchLacks(modelInstalled: modelInstalled) {
+        case nil: nil
+        case .address: localized("Set your server's address in Settings › Models.")
+        case .model(.local): localized("Choose a model for this Mac in Settings.")
+        case .model(let vendor): localized("Choose a model for \(vendor.displayName) in Settings.")
+        case .download(let model): localized("\(model) isn't installed — download it in Settings.")
+        case .key(let vendor) where vendor.takesAn: localized("Retry needs an \(vendor.displayName) API key — add one in Settings.")
+        case .key(let vendor): localized("Retry needs a \(vendor.displayName) API key — add one in Settings.")
+        }
+    }
+
+    /// What a file transcription can lack. A retry and a call each say it in words of their own.
+    public enum BatchLack: Equatable, Sendable {
+        /// The user's server has no usable address.
+        case address
+        /// No model is chosen for the provider.
+        case model(Provider)
+        /// The model, by its name, is not on this Mac.
+        case download(String)
+        case key(Provider)
+    }
+
+    func batchLacks(modelInstalled: (String) -> Bool) -> BatchLack? {
         let batch = batchDescriptor
-        if batch.vendor == .server, serverEndpoint == nil {
-            return localized("Set your server's address in Settings › Models.")
-        }
-        if models[batch.vendor] == clearedModelChoice {
-            return batch.vendor == .local
-                ? localized("Choose a model for this Mac in Settings.")
-                : localized("Choose a model for \(batch.vendor.displayName) in Settings.")
-        }
+        if batch.vendor == .server, serverEndpoint == nil { return .address }
+        if models[batch.vendor] == clearedModelChoice { return .model(batch.vendor) }
         switch batch.requirement {
-        case .none:
-            return nil
-        case .installedModel:
-            guard !modelInstalled(batch.id) else { return nil }
-            return localized("\(batch.displayName) isn't installed — download it in Settings.")
-        case .apiKey:
-            guard apiKey(for: batch.vendor).isEmpty else { return nil }
-            let vendor = batch.vendor.displayName
-            return batch.vendor.takesAn
-                ? localized("Retry needs an \(vendor) API key — add one in Settings.")
-                : localized("Retry needs a \(vendor) API key — add one in Settings.")
+        case .none: return nil
+        case .installedModel: return modelInstalled(batch.id) ? nil : .download(batch.displayName)
+        case .apiKey: return apiKey(for: batch.vendor).isEmpty ? .key(batch.vendor) : nil
         }
     }
 
@@ -239,13 +248,14 @@ public struct RecordingConfiguration: Sendable {
     }
 
     /// One read of UserDefaults, and of the API keys `APIKeyStore` holds. `locale` defaults to `resolvedLocale()` (keyboard-layout
-    /// aware) but callers that already resolved it pass it through.
-    public static func current(locale: String = resolvedLocale()) -> RecordingConfiguration {
+    /// aware) but callers that already resolved it pass it through. `provider` is another engine
+    /// than dictation's, for a call that was given one.
+    public static func current(locale: String = resolvedLocale(), provider: STTProviderType? = nil) -> RecordingConfiguration {
         let defaults = UserDefaults.standard
         let raw = defaults.string(forKey: SettingsKeys.sttProvider) ?? "apple"
         let spoken = storedSpokenLanguages()
         var configuration = RecordingConfiguration(
-            provider: STTProviderType(rawValue: raw) ?? .apple,
+            provider: provider ?? STTProviderType(rawValue: raw) ?? .apple,
             locale: locale,
             languages: spoken,
             localeIsAutomatic: spoken.count != 1,

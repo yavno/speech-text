@@ -88,6 +88,7 @@ These have no SwiftUI views, no `AppState`, no `SpeechEngine`. The package's man
 | Local models | `LocalModelCatalog.swift` (`LocalSTT` registration box, `MacTier`), `LocalChatCatalog.swift` (`LocalChat` box), `ChatTemplates.swift` (the ChatTemplates product), `SystemCapabilities.swift` |
 | History and usage | `TranscriptionHistory.swift` (`TranscriptionRecord`), `HistorySummary.swift`, `HomeSummary.swift`, `UsageSummary.swift`, `NetworkFailure.swift`, `OfflineRetryQueue.swift`, `RateLimits.swift`, `DictationTrace.swift`, `DebugLog.swift` |
 | Overlay | `OverlayPlacement.swift` (where the overlay sits, as geometry) |
+| Notetaker (behind a hidden switch) | `Notetaker.swift` (one call at a time), `CallSession.swift` (a call while it is recorded), `CallTrackCapture.swift` with `CaptureWatch.swift`, `CaptureRing.swift` and `CallApps.swift` (a track from a real device, over `CallDevice`), `CallTimeline.swift`, `CallJournal.swift`, `CallKeeping.swift` (from a journal to the note and its file), `CallNote.swift`, `CallBanner.swift`, `CallSummary.swift` (what a model is given of a call, and its answer), `CallSummaries.swift` (when, and what its page shows) |
 
 ### App-only services
 
@@ -96,6 +97,7 @@ These have no SwiftUI views, no `AppState`, no `SpeechEngine`. The package's man
 | `App.swift` | `AppDelegate` (status menu, launch migrations) and `AppState` (the dictation, edit and Record Window flows, overlay, paste-back) |
 | `SpeechEngine.swift` | The microphone, the writer, `RecordingPhase`, device-change restarts, History bookkeeping |
 | `AudioCapture.swift`, `AudioInputDevices.swift` | `EngineCapture`, `DeviceCapture`; Core Audio device lists |
+| `NotetakerController.swift`, `CallDevices.swift` | The Notetaker in the running app; the tap on what the Mac plays and the call's microphone |
 | `RecognitionSessionFactory.swift`, `AppleRecognitionSession.swift` | Tier selection; Apple's recogniser |
 | `HotkeyManager.swift` | Carbon hotkeys, `HeldShortcuts`, `HotkeyRegistrationStatus` |
 | `PasteService.swift` | Clipboard, ⌘V/⌘C/⌘X, every Accessibility read of another app |

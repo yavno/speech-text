@@ -57,12 +57,24 @@ across a bundle-identifier rename.
 | `failedAudioRetention` | How long a failed dictation's audio is kept for a retry, on the same scale; never longer than its record. Machine-local | `"7d"` |
 | `vocabulary` | The Dictionary: JSON-encoded `[VocabularyEntry]` (term, the spellings replaced by it). In `portable`; written only by the page and the one-time move of `customVocabulary` | absent |
 | `typingWordsPerMinute` | The user's typing speed, which Usage's and Home's time saved weigh dictation against; below 10 or absent means 40 wpm, an average | absent |
-| `microphone` | The microphone a dictation records from: empty for Automatic, `"system"` for System Default, otherwise a Core Audio device UID. Machine-local, not in `portable` | `""` |
+| `microphone` | The microphone a dictation records from, and a call when no call app names one: empty for Automatic, `"system"` for System Default, otherwise a Core Audio device UID. Machine-local, not in `portable` | `""` |
 | `microphoneName` | The picked device's name, so the picker can name it while it is not connected. Machine-local | absent |
 | `modelMigrations` | Stored model choices the launch moved to a replacement or cleared (JSON `[ModelMigration]`, newest last, at most 20): a move is told once, at the next dictation; a cleared choice refuses each dictation with a notice until the user picks a model. Machine-local, not in `portable` | absent |
 | `modelNoticesShown` | The IDs of lifecycle notices already shown (`ModelNotice.id`, such as `moved:<key>:<old model>`), so each is told once. Machine-local | absent |
 | `microphoneNoticeShown` | The one-time notice that Automatic recorded with the Mac's microphone instead of Bluetooth headphones was shown. Machine-local | `false` |
 | `overlayOrigin` | Where the user dragged the inline overlay: the strip's bottom-left corner as `"x,y"` in screen coordinates; empty means the bottom-right corner. Machine-local, not in `portable` | `""` |
+| `notetaker` | The Notetaker, half built: no screen shows this switch, and with it off nothing of the Notetaker runs. Read once, at launch. Machine-local, not in `portable` | `false` |
+| `notesFolder` | The folder call notes are saved in, as its path; absent until one is chosen, and notes wait on this Mac meanwhile. In `portable`, as the nine rows below: the user's own choices. Read and written only with `notetaker` on, as they all are, but for `callEngine`, which every launch reads to pin its model | absent |
+| `noteStyle` | How a note is written (`NoteStyle`: `"obsidian"`, `"markdown"`, `"plain"`); empty is *Automatic*, Obsidian when the folder or one above it is a vault and Markdown otherwise | `""` |
+| `noteLayout` | Where a note goes in the folder (`NoteLayout`: `"oneFolder"`, `"byYear"`, `"byYearAndMonth"`) | `"byYearAndMonth"` |
+| `noteFileName` | The pattern a note's file is named by, from `{date}`, `{time}`, `{app}` and `{title}`; empty is the default one | `""` (`{date} {time} {title}`) |
+| `callAudio` | What becomes of a call's audio (`NoteAudio`: `"besideNote"`, `"attachmentsFolder"`, `"deleteWhenFinal"`, `"doNotKeep"`). Settings offers the first two, and the other two read as the default, until there is a final pass (`NoteAudio.offered`). A call keeps the choice it began with | `"attachmentsFolder"` |
+| `callEngine` | The engine that transcribes calls (`"groq"`, `"elevenlabs"`, `"openai"`, `"local"`, `"server"`), each with the model stored for it, a stream's through its upload model. Empty, unknown or `"apple"` is dictation's engine. One that cannot be used leaves calls without a transcript and is never replaced by another (`CallEngine`). A call keeps the one it began with | `""` |
+| `yourNameInNotes` | How notes name the user; empty is "Me", in the note's language | `""` |
+| `consentReminder` | How often the user is asked to tell the others before a call is recorded (`ConsentReminder`: `"once"`, `"beforeEveryRecording"`) | `"once"` |
+| `callSummary` | Summarize a call by itself once its transcript is ready, with AI Rewrite's model. In `portable`, as the row below; read only with `notetaker` on | `true` |
+| `callSummaryPrompt` | What a call's summary is to be, for every call, as the user wrote it; empty is the app's own prompt (`CallSummaryPrompt.standard`) | `""` |
+| `consentGiven` | The button of that question was pressed; *Cancel* stores nothing. Not in `portable`: an app under a new identifier asks once more | `false` |
 | `recordDictationTraces` | Debug Log › Record traces: save each streamed inline dictation to `Traces/` (dictated text in plain text); machine-local, not in `portable` | `false` |
 | `hasRegisteredLaunchAtLogin` | One-shot marker: on the launch it is not set, the app registers itself as a login item (default ON) and sets it, so a user who later switches it off is not re-registered. While setup is showing, its Permissions step does this instead | `false` |
 | `onboardingCompleted` | Setup was finished, or the install predates it. Absent on a new install until its first launch decides: `false` while setup is unfinished; not in `portable` | absent |

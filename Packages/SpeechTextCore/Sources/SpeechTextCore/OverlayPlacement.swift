@@ -126,6 +126,48 @@ public enum OverlayPlacement {
         return clamped(CGPoint(x: overlay.maxX - size.width, y: y), size: size, in: screen)
     }
 
+    /// The most a notice beside the overlay is taken to need when the notetaker's strip keeps
+    /// clear of it: a title and the six lines of detail it is limited to, rounded up.
+    static let noticeRoom: CGFloat = 130
+
+    /// What the notetaker's strip keeps clear of for the overlay's sake: the overlay at its
+    /// largest where it stands or would open, and the notice beside it.
+    public static func reserved(_ placement: Placement, _ geometry: OverlayGeometry, noticeWidth: CGFloat, in screen: CGRect) -> CGRect {
+        let full = frame(strip: placement.strip, geometry, growth: placement.growth, transcriptHeight: geometry.maxTranscriptHeight)
+        let size = CGSize(width: noticeWidth, height: noticeRoom)
+        return full.union(CGRect(origin: noticeOrigin(size, beside: full, in: screen), size: size))
+    }
+
+    /// Where the notetaker's strip of `size` goes: the top-right corner, under the menu bar icon
+    /// that shows the same recording, and across the screen from the overlay's own default
+    /// corner; another corner when something has that one, the one covered least when all four
+    /// are taken. `onScreen` is what is there now, the overlay, its notice, the Record Window, and
+    /// `reserved` where the overlay would open.
+    ///
+    /// `current` is the strip's frame while it is up, by its own doing or dragged there by the
+    /// user: it stays, where the overlay would open too, until something really on the screen
+    /// comes to stand there. Its top right corner stays when it grows or shrinks, as far as the
+    /// screen has room.
+    public static func notetakerOrigin(_ size: CGSize, in screen: CGRect, onScreen: [CGRect], reserved: CGRect? = nil,
+                                       current: CGRect? = nil) -> CGPoint {
+        func covered(_ origin: CGPoint, _ taken: [CGRect]) -> CGFloat {
+            taken.reduce(0) { $0 + area($1.intersection(CGRect(origin: origin, size: size))) }
+        }
+        // One whose display is gone starts again.
+        if let current, current.intersects(screen) {
+            let origin = current.size == size ? current.origin
+                : clamped(CGPoint(x: current.maxX - size.width, y: current.maxY - size.height), size: size, in: screen)
+            if covered(origin, onScreen) == 0 { return origin }
+        }
+        let taken = onScreen + (reserved.map { [$0] } ?? [])
+        let (left, right) = (screen.minX + margin, screen.maxX - margin - size.width)
+        let (bottom, top) = (screen.minY + margin, screen.maxY - margin - size.height)
+        let corners = [(right, top), (right, bottom), (left, top), (left, bottom)]
+            .map { clamped(CGPoint(x: $0.0, y: $0.1), size: size, in: screen) }
+        // The first of the least covered, since `min` keeps the earlier of equals.
+        return corners.min { covered($0, taken) < covered($1, taken) }!
+    }
+
     /// `origin` moved inside `screen`. A panel bigger than the screen keeps its bottom-left
     /// corner on it.
     static func clamped(_ origin: CGPoint, size: CGSize, in screen: CGRect) -> CGPoint {

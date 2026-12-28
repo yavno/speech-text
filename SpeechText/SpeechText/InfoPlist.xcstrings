@@ -25,6 +25,66 @@
         }
       }
     },
+    "NSAudioCaptureUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks to record the Mac's sound. Shown the first time notes are taken on a call. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText records the sound this Mac plays while you take notes on a call."
+          }
+        }
+      }
+    },
+    "NSDesktopFolderUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for the Desktop folder. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the folder you chose on your Desktop."
+          }
+        }
+      }
+    },
+    "NSDocumentsFolderUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for the Documents folder. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the folder you chose in Documents."
+          }
+        }
+      }
+    },
+    "NSDownloadsFolderUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for the Downloads folder. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the folder you chose in Downloads."
+          }
+        }
+      }
+    },
+    "NSFileProviderDomainUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for a folder that a cloud storage app keeps in step (a file provider). Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the cloud folder you chose."
+          }
+        }
+      }
+    },
     "NSHumanReadableCopyright" : {
       "comment" : "Copyright line in the About window. Keep the name and the year; 'GNU GPL v3' is the license's name.",
       "extractionState" : "extracted_with_value",
@@ -93,6 +153,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SpeechText потрібен доступ до мікрофона для розпізнавання мовлення"
+          }
+        }
+      }
+    },
+    "NSNetworkVolumesUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for a network volume. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the folder you chose on this network volume."
+          }
+        }
+      }
+    },
+    "NSRemovableVolumesUsageDescription" : {
+      "comment" : "macOS permission prompt: why the app asks for a removable volume, such as a USB drive. Shown when a call's notes are saved in a folder the user chose there. SpeechText is the app's name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "SpeechText saves your call notes in the folder you chose on this removable volume."
           }
         }
       }

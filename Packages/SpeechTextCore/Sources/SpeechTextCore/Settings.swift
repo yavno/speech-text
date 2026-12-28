@@ -169,6 +169,39 @@ public enum SettingsKeys {
     /// Machine-local.
     public static let modelNoticesShown = "modelNoticesShown"
 
+    /// The Notetaker, half built: no screen shows this switch, and with it off none of the
+    /// Notetaker runs (docs/decisions.md › Notetaker). Read once, at launch. Not in `portable`,
+    /// so that an app under a new identifier starts without it, and because any key in there
+    /// tells a first launch that the app was used before (`OnboardingGate`).
+    public static let notetaker = "notetaker"
+    /// The notes folder's path (`NotetakerSettings.folder`); absent until one is chosen. This and
+    /// the choices below are the user's own, so they are in `portable`: an app under a new name
+    /// that had lost the folder would keep every note to itself. Nothing writes any of them with
+    /// the switch off.
+    public static let notesFolder = "notesFolder"
+    /// `NoteStyle.rawValue`; empty while the style follows the folder.
+    public static let noteStyle = "noteStyle"
+    /// `NoteLayout.rawValue`.
+    public static let noteLayout = "noteLayout"
+    /// The pattern a note's file is named by (`NotePlaces`); empty for the default one.
+    public static let noteFileName = "noteFileName"
+    /// `NoteAudio.rawValue`: what becomes of a call's audio.
+    public static let callAudio = "callAudio"
+    /// `STTProviderType.rawValue` of the engine that transcribes calls; empty for dictation's.
+    public static let callEngine = "callEngine"
+    /// How notes name the user; empty for "Me", in the note's language.
+    public static let yourNameInNotes = "yourNameInNotes"
+    /// Whether a call is summarized by itself once its transcript is whole; absent is on.
+    public static let callSummary = "callSummary"
+    /// What a call's summary is to be, for every call; empty for `CallSummaryPrompt.standard`.
+    public static let callSummaryPrompt = "callSummaryPrompt"
+    /// `ConsentReminder.rawValue`: how often the user is asked to tell the others.
+    public static let consentReminder = "consentReminder"
+    /// The button of that question was pressed, whenever it was. Not in `portable`: an app under
+    /// a new identifier asks once more, which costs a click, where a mark carried over wrongly
+    /// would cost the question.
+    public static let consentGiven = "consentGiven"
+
     // Debug
     /// Whether inline dictations are written to `Traces/` for `DictationReplay`. Machine-
     /// local, like the traces themselves, so not in `portable`.
@@ -218,6 +251,8 @@ public enum SettingsKeys {
         promptPresets, defaultPresetID, aiModeInRecordWindow,
         appSkin, accentColor, technoPhosphor, glassTransparency, dockIconMode,
         hotkeyLayoutVersion,
+        notesFolder, noteStyle, noteLayout, noteFileName, callAudio, callEngine, yourNameInNotes, consentReminder,
+        callSummary, callSummaryPrompt,
     ] + Provider.allCases.flatMap { provider in
         [provider.descriptor.speechModel, provider.descriptor.chatModel].compactMap { $0?.settingsKey }
     }

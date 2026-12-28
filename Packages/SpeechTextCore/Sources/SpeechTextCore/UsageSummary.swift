@@ -9,7 +9,9 @@ import Foundation
 // the providers' list prices (`UsagePrices`) for what they price, as an estimate — an AI
 // pass at the tokens its provider reported, estimated from its words only when it
 // predates them (`ChatRates.cost(of:)`). History keeps what `HistoryRetention` lets it, so
-// "All" is what it holds. The page is UsageView.swift.
+// "All" is what it holds. The Notetaker's calls have a ledger of their own (`CallLedger`): they
+// add to the cost, the engines and the requests, and never to the words or the time saved. The
+// page is UsageView.swift.
 
 /// The page's periods.
 public enum UsagePeriod: String, CaseIterable, Identifiable, Sendable {
@@ -136,6 +138,13 @@ public struct UsageSummary: Equatable, Sendable {
         public var isEmpty: Bool { self == Overhead() }
     }
 
+    /// The calls notes were taken on, beside the dictations.
+    public struct Calls: Equatable, Sendable {
+        public var count = 0
+        public var seconds: Double = 0
+        public var cost: Double = 0
+    }
+
     public struct AppUse: Equatable, Identifiable, Sendable {
         public let app: String
         public var words = 0
@@ -169,6 +178,7 @@ public struct UsageSummary: Equatable, Sendable {
     public var ledgerSince: Date?
     public var granularity: Granularity = .day
     public var kinds: [Kind: KindUse] = [:]
+    public var calls = Calls()
     public var engines: [EngineUse] = []
     public var apps: [AppUse] = []
     /// The oldest dictation History still holds.
@@ -178,7 +188,7 @@ public struct UsageSummary: Equatable, Sendable {
     public var chartSince: Date?
     public let typingWordsPerMinute: Double
 
-    public var spent: Double { speechCost + aiCost }
+    public var spent: Double { speechCost + aiCost + calls.cost }
 
     /// Words a minute while speaking; nil before there is a minute's worth to divide.
     public var speakingWordsPerMinute: Double? {
@@ -191,18 +201,20 @@ public struct UsageSummary: Equatable, Sendable {
         speakingWordsPerMinute.map { $0 / typingWordsPerMinute }
     }
 
-    init(records: [TranscriptionRecord], period: UsagePeriod, typingWordsPerMinute: Double = HomeWeek.typingWordsPerMinute,
+    init(records: [TranscriptionRecord], calls: [CallUse] = [], period: UsagePeriod, typingWordsPerMinute: Double = HomeWeek.typingWordsPerMinute,
          now: Date = Date(), calendar: Calendar = .current) {
         self.typingWordsPerMinute = typingWordsPerMinute
         let today = calendar.startOfDay(for: now)
         since = records.map(\.date).min()
+        // What the page's days begin with: a call may be older than History is kept.
+        let oldest = ([since] + calls.map(\.date)).compactMap { $0 }.min()
 
         // The period's first day: the period back from today, or History's oldest day.
         let first: Date
         if let days = period.days {
             first = calendar.date(byAdding: .day, value: -(days - 1), to: today) ?? today
         } else {
-            first = since.map { calendar.startOfDay(for: $0) } ?? today
+            first = oldest.map { calendar.startOfDay(for: $0) } ?? today
         }
         let span = (calendar.dateComponents([.day], from: first, to: today).day ?? 0) + 1
         granularity = span <= 31 ? .day : span <= 120 ? .week : .month
@@ -211,12 +223,12 @@ public struct UsageSummary: Equatable, Sendable {
         // — though never with fewer than a week of days or a month of weeks. The scale
         // (`granularity`) is still the period's.
         var chartStart = first
-        if let since, calendar.startOfDay(for: since) > first {
+        if let oldest, calendar.startOfDay(for: oldest) > first {
             let shortest = granularity == .day
                 ? calendar.date(byAdding: .day, value: -6, to: today)
                 : calendar.date(byAdding: .weekOfYear, value: -3, to: today)
-            chartStart = min(calendar.startOfDay(for: since), shortest ?? today)
-            if chartStart > first { chartSince = calendar.startOfDay(for: since) }
+            chartStart = min(calendar.startOfDay(for: oldest), shortest ?? today)
+            if chartStart > first, oldest == since { chartSince = calendar.startOfDay(for: oldest) }
         }
         buckets = Self.bucketStarts(from: max(first, chartStart), to: today, granularity: granularity, calendar: calendar)
             .map { Bucket(start: $0) }
@@ -308,6 +320,26 @@ public struct UsageSummary: Equatable, Sendable {
             kinds[kind] = use
         }
 
+        for call in calls where call.date >= first && call.date <= now {
+            self.calls.count += 1
+            self.calls.seconds += call.seconds
+            let bucket = Self.bucketIndex(for: call.date, in: buckets, granularity: granularity, calendar: calendar)
+            for use in call.requests {
+                let cost = use.cost, isFree = UsagePrices.speech(vendor: use.vendor, model: use.model).isFree
+                self.calls.cost += cost ?? 0
+                if let bucket { buckets[bucket].speechCost += cost ?? 0 }
+                if cost == nil { unpriced.append(UsagePrices.speechName(vendor: use.vendor, model: use.model)) }
+                let provider = STTProviderType.allCases.first { $0.vendor == use.vendor }?.rawValue ?? ""
+                let s = engine(.speech, provider, provider: use.model)
+                engines[s].uses += 1
+                engines[s].minutes += use.sent / 60
+                engines[s].isLocal = isFree
+                engines[s].cost = cost.flatMap { cost in engines[s].cost.map { $0 + cost } }
+                // A model on this Mac is asked nothing over the network.
+                if !isFree { count(use, index: &requestIndex) }
+            }
+        }
+
         var seen = Set<String>()
         unpricedModels = unpriced.filter { seen.insert($0).inserted }
         engines.sort { ($0.step == .speech ? 0 : 1, -($0.cost ?? 0), -$0.uses) < ($1.step == .speech ? 0 : 1, -($1.cost ?? 0), -$1.uses) }
@@ -328,13 +360,7 @@ public struct UsageSummary: Equatable, Sendable {
         // streamed segment, whether the socket broke or answered with nothing.
         let fellBack = events.contains { $0.kind == .stream } && events.contains { $0.kind == .upload }
         for event in events {
-            let step: EngineUse.Step = event.kind.isSpeech ? .speech : .ai
-            let key = "\(step)-\(event.vendor.rawValue)-\(event.model)"
-            if index[key] == nil {
-                requests.append(RequestUse(step: step, vendor: event.vendor, model: event.model))
-                index[key] = requests.count - 1
-            }
-            guard let i = index[key] else { continue }
+            let i = request(event.kind.isSpeech ? .speech : .ai, event.vendor, event.model, index: &index)
             requests[i].requests += 1
             if !event.succeeded {
                 requests[i].failed += 1
@@ -354,6 +380,28 @@ public struct UsageSummary: Equatable, Sendable {
                 overhead.retrySeconds += event.audioSeconds ?? 0
             }
         }
+    }
+
+    /// The row of a model's requests.
+    private mutating func request(_ step: EngineUse.Step, _ vendor: Provider, _ model: String, index: inout [String: Int]) -> Int {
+        let key = "\(step)-\(vendor.rawValue)-\(model)"
+        if let row = index[key] { return row }
+        requests.append(RequestUse(step: step, vendor: vendor, model: model))
+        index[key] = requests.count - 1
+        return requests.count - 1
+    }
+
+    /// One model's requests for a call. How long each took is not kept.
+    private mutating func count(_ use: CallUse.Requests, index: inout [String: Int]) {
+        let i = request(.speech, use.vendor, use.model, index: &index)
+        requests[i].requests += use.count
+        requests[i].failed += use.failed
+        overhead.failedRequests += use.failed
+        requests[i].audioSeconds += use.sent
+        requests[i].billedSeconds += use.billed
+        requests[i].billedRequests += use.billedCount
+        requests[i].inputTokens += use.inputTokens
+        requests[i].outputTokens += use.outputTokens
     }
 
     /// Each bucket's first day, oldest first, ending with the one that holds today.
@@ -394,6 +442,7 @@ public struct UsageSummary: Equatable, Sendable {
 public final class UsageSummaryCache {
     private struct Key: Equatable {
         let records: [TranscriptionRecord]
+        let calls: [CallUse]
         let typingWordsPerMinute: Double
         /// What the periods and the chart's buckets count back from.
         let today: Date
@@ -405,17 +454,17 @@ public final class UsageSummaryCache {
 
     public init() {}
 
-    public func summary(records: [TranscriptionRecord], period: UsagePeriod, typingWordsPerMinute: Double,
+    public func summary(records: [TranscriptionRecord], calls: [CallUse] = [], period: UsagePeriod, typingWordsPerMinute: Double,
                  now: Date = Date(), calendar: Calendar = .current) -> UsageSummary {
         // An unchanged History is the same array, which compares at once.
-        let key = Key(records: records, typingWordsPerMinute: typingWordsPerMinute,
+        let key = Key(records: records, calls: calls, typingWordsPerMinute: typingWordsPerMinute,
                       today: calendar.startOfDay(for: now), calendar: calendar)
         if key != self.key {
             self.key = key
             summaries = [:]
         }
         if let summary = summaries[period] { return summary }
-        let summary = UsageSummary(records: records, period: period, typingWordsPerMinute: typingWordsPerMinute,
+        let summary = UsageSummary(records: records, calls: calls, period: period, typingWordsPerMinute: typingWordsPerMinute,
                                    now: now, calendar: calendar)
         summaries[period] = summary
         return summary

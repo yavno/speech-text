@@ -217,8 +217,9 @@ public enum Vocabulary {
         try? JSONEncoder().encode(entries)
     }
 
-    /// The user's words, as stored. Read once per recording by `RecordingConfiguration`
-    /// and once per rewrite, never by the tests.
+    /// The user's words, as stored. Read by each `RecordingConfiguration.current` — once per
+    /// recording, and by the Settings rows that say what is sent — and once per rewrite, never
+    /// by the tests.
     public static func load() -> [VocabularyEntry] {
         decode(UserDefaults.standard.data(forKey: SettingsKeys.vocabulary))
     }

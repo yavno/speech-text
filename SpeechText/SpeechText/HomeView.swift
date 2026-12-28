@@ -777,15 +777,30 @@ enum AppIcons {
 
     static func icon(named name: String) -> NSImage? {
         if let known = cache[name] { return known }
-        let found = lookUp(name).map(small)
+        let found = lookUp(name, bundleID: AppIdentity.bundleID(forAppNamed: name, in: TranscriptionHistory.shared.records)).map(small)
         cache[name] = found
         return found
     }
 
+    static func isKnown(_ name: String) -> Bool { cache[name] != nil }
+
+    /// The same look made off the main thread, for a name somebody else may have written — in a
+    /// call's note — and that there may be any number of: past `mostKnown` no more are looked up.
+    static func prepare(_ name: String) async {
+        guard cache[name] == nil, cache.count < mostKnown else { return }
+        let id = AppIdentity.bundleID(forAppNamed: name, in: TranscriptionHistory.shared.records)
+        let found = await Task.detached(priority: .utility) { lookUp(name, bundleID: id).map(small) }.value
+        // A name with no icon is remembered too, as no icon.
+        cache.updateValue(found, forKey: name)
+    }
+
+    /// Far more apps than anyone takes calls in or dictates into.
+    private static let mostKnown = 500
+
     /// The icon drawn once into a 48 pt bitmap at twice the pixels: the workspace's icon
     /// carries every size up to 1024, which each row drawing it would otherwise scale down
     /// again on every frame of a scroll. No mark is drawn larger than about 40 pt.
-    private static func small(_ icon: NSImage) -> NSImage {
+    private nonisolated static func small(_ icon: NSImage) -> NSImage {
         let side: CGFloat = 48
         let pixels = Int(side * 2)
         // Drawn in pixels into a plain CGContext: an NSGraphicsContext made on a bitmap rep
@@ -802,21 +817,20 @@ enum AppIcons {
         return NSImage(cgImage: drawn, size: NSSize(width: side, height: side))
     }
 
-    private static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+    private nonisolated static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
                                   "/Applications/Utilities", NSHomeDirectory() + "/Applications"]
 
     /// The running app of that name, else the app History recorded under that name by its
     /// bundle identifier (found wherever it is installed, and under a new name), else the
     /// bundle of that name, else another channel of it — "T3 Code (Beta)" for a record of
     /// "T3 Code (Alpha)" once Alpha was replaced (`AppIdentity`).
-    private static func lookUp(_ name: String) -> NSImage? {
+    private nonisolated static func lookUp(_ name: String, bundleID id: String?) -> NSImage? {
         let workspace = NSWorkspace.shared
         if let running = workspace.runningApplications.first(where: { $0.localizedName == name }),
            let url = running.bundleURL {
             return workspace.icon(forFile: url.path)
         }
-        if let id = AppIdentity.bundleID(forAppNamed: name, in: TranscriptionHistory.shared.records),
-           let url = workspace.urlForApplication(withBundleIdentifier: id) {
+        if let id, let url = workspace.urlForApplication(withBundleIdentifier: id) {
             return workspace.icon(forFile: url.path)
         }
         for folder in folders {

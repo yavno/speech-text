@@ -237,6 +237,22 @@ private final class ReportingUserDriver: SPUStandardUserDriver {
     /// Sparkle keeps one status window through all three stages and reports none of them.
     private weak var statusWindow: NSWindow?
 
+    /// The "update is available" window. Its Install leads to `showReady`, which asks while a call
+    /// is recorded, but for an update an earlier session had begun to install: that one Sparkle
+    /// finishes at once (`SPUUIBasedUpdateDriver`, the installing stage, 2.10), so it is asked
+    /// about here. No is that window's own *Install on Quit*.
+    override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        super.showUpdateFound(with: appcastItem, state: state) { choice in
+            guard state.stage == .installing, choice == .install, let notetaker = AppState.current?.notetaker else { return reply(choice) }
+            guard notetaker.allowsInstalling() else { return reply(.dismiss) }
+            Task {
+                await notetaker.stop()
+                reply(.install)
+            }
+        }
+    }
+
     override func showDownloadInitiated(cancellation: @escaping () -> Void) {
         bringingStatusWindowForward { super.showDownloadInitiated(cancellation: cancellation) }
         progress.downloadStarted()
@@ -264,12 +280,16 @@ private final class ReportingUserDriver: SPUStandardUserDriver {
 
     override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         installReply = reply
-        // Sparkle's button goes through the same one-shot as Settings', so a click on each
-        // answers Sparkle once.
+        offerInstall()
+        progress.readyToInstall()
+    }
+
+    /// Sparkle's button goes through the same one-shot as Settings', so a click on each
+    /// answers Sparkle once.
+    private func offerInstall() {
         bringingStatusWindowForward {
             super.showReady { [weak self] _ in self?.installReadyUpdate() }
         }
-        progress.readyToInstall()
     }
 
     override func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
@@ -292,6 +312,22 @@ private final class ReportingUserDriver: SPUStandardUserDriver {
     }
 
     func installReadyUpdate() {
+        guard installReply != nil else { return }
+        guard let notetaker = AppState.current?.notetaker else { return install() }
+        let allowed = notetaker.allowsInstalling()
+        Task {
+            if allowed {
+                await notetaker.stop()
+                install()
+            } else if installReply != nil {
+                // Sparkle lets go of its button's answer once this returns
+                // (`-[SPUStandardUserDriver installAndRestart:]`, 2.10), so it is given again.
+                offerInstall()
+            }
+        }
+    }
+
+    private func install() {
         guard let reply = installReply else { return }
         installReply = nil
         reply(.install)

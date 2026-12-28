@@ -91,6 +91,17 @@ enum LocalChatError: LocalizedError {
     }
 }
 
+extension LocalChatError: ErrorOfLength {
+    /// A piece of a call that did not fit, or that a slow Mac could not read in time.
+    var isOfLength: Bool {
+        switch self {
+        case .tooLong, .timedOut: true
+        case .service(let message): LocalChatFailure(wire: message) == .promptTooLong
+        case .notInstalled, .interrupted: false
+        }
+    }
+}
+
 /// The one connection to the service. launchd starts the service on the first message
 /// and again after it exits (idle, or a crash): an interrupted connection stays usable, so
 /// only an invalidated one is replaced. `@unchecked Sendable`: `connection` and

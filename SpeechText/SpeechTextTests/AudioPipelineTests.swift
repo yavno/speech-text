@@ -256,6 +256,7 @@ private final class FakeVoiceDetector: VoiceActivityDetector, @unchecked Sendabl
         guard let probabilities else { throw URLError(.cannotDecodeContentData) }
         return probabilities
     }
+    func stream() -> any VoiceActivityStream { preconditionFailure("a dictation is not streamed") }
 }
 
 /// A transcriber that must never be asked.

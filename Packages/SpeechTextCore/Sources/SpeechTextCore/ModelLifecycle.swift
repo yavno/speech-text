@@ -296,19 +296,22 @@ public func storedModelMigrations(in defaults: UserDefaults) -> [ModelMigration]
 /// default does not move it: only new installs get a new default, and everyone else is
 /// *offered* it (`ModelLifecycle.superseded`).
 ///
-/// Only the speech engine and AI provider in use are pinned. Writing every provider's
-/// default would hand a Groq user `localSTTModel = <today's default>`, and once that
+/// Only the speech engines in use — dictation's and the calls' — and the AI provider are
+/// pinned. Writing every provider's default would hand a Groq user
+/// `localSTTModel = <today's default>`, and once that
 /// default moved, switching to the local tier would point at a model they never
 /// downloaded. The local tier is not pinned here at all: `preserveInstalledLocalModel`
 /// pins it to a model on disk, whichever engine is in use, and with none installed there
 /// is nothing to keep. A cleared choice (`clearedModelChoice`) is a stored value, so it is
 /// never pinned over.
 func pinUntouchedModelChoices(in defaults: UserDefaults) {
-    let engine = defaults.string(forKey: SettingsKeys.sttProvider).flatMap(STTProviderType.init(rawValue:)) ?? .apple
-    if engine != .local, let setting = engine.vendor.descriptor.speechModel, setting.normalized,
-       let key = setting.settingsKey, defaults.string(forKey: key) == nil {
-        dlog("Settings", "\(key) was never set — pinning \(setting.defaultID)")
-        defaults.set(setting.defaultID, forKey: key)
+    // Dictation's engine, and one picked for calls.
+    for engine in [SettingsKeys.sttProvider, SettingsKeys.callEngine].compactMap({ defaults.string(forKey: $0).flatMap(STTProviderType.init) }) {
+        if engine != .local, let setting = engine.vendor.descriptor.speechModel, setting.normalized,
+           let key = setting.settingsKey, defaults.string(forKey: key) == nil {
+            dlog("Settings", "\(key) was never set — pinning \(setting.defaultID)")
+            defaults.set(setting.defaultID, forKey: key)
+        }
     }
     let ai = defaults.string(forKey: SettingsKeys.llmProvider).flatMap(LLMProviderType.init(rawValue:)) ?? .groq
     if let setting = ai.vendor.descriptor.chatModel, setting.normalized,

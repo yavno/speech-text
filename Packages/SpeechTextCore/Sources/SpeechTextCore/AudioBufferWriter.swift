@@ -321,6 +321,16 @@ public final class AudioBufferWriter: @unchecked Sendable {
         return tempURL
     }
 
+    /// The same file for 16 kHz mono 16-bit samples that someone else holds: an utterance of a
+    /// call, read from its journal. The caller deletes it.
+    static func writeAudioFile(pcm16: Data) throws -> URL {
+        let frames = pcm16.count / MemoryLayout<Int16>.size
+        guard frames > 0 else { throw AudioBufferWriterError.noAudio }
+        return try writeWithCodecFallback(preferred: uploadCodec(forFrames: frames)) { codec, url in
+            try writeConverted(pcm16: pcm16, frames: frames, to: makeOutputFile(codec: codec, at: url))
+        }
+    }
+
     private static func makeTempURL(codec: UploadCodec) -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

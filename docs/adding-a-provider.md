@@ -110,8 +110,8 @@ no clipboard pick-up) · a free authenticated request for the key check (usually
 - Changing a default: the `defaultID` of the provider's `ModelSetting` in
   `ProviderDescriptor`, and `testTheDefaultModelsAreTheChosenOnes`; then mark the old
   default `.superseded(by: <new>)`. Nobody is moved: every launch pins the model an
-  untouched install runs (`pinUntouchedModelChoices` for the engine and AI provider in
-  use, `preserveInstalledLocalModel` for a local model on disk), so only new installs get
+  untouched install runs (`pinUntouchedModelChoices` for the engines in use, dictation's and
+  the calls', and the AI provider, `preserveInstalledLocalModel` for a local model on disk), so only new installs get
   the new default and everyone else is offered it. Pinning only protects installs that
   launched a release with it before the default moved. A realtime model's fallback
   (`batchUpload: .model(id)`) is its own decision.
