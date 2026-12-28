@@ -16,6 +16,8 @@ public enum CallPhase: Equatable, Sendable {
 public enum CallEnding: Equatable, Sendable {
     /// The user: a stop, or a quit or an update they agreed to.
     case asked
+    /// The call itself, which had ended by then (`CallEndWatch`).
+    case callEnded
     /// The Mac going to sleep.
     case sleep
     /// A write that failed (`CallSession.trouble`).
@@ -65,6 +67,8 @@ public final class CallSession: @unchecked Sendable {
     /// What the timeline placed and the journal took, which after a failed write is less.
     private var journaled: [CallTrack: Int] = [:]
     private var queue: CallTranscriptionQueue?
+    /// When the call seemed to end, while that is asked about: no line is made of what comes after.
+    private var seemsOver: TimeInterval?
 
     /// What the session shows of itself.
     private struct Shown {
@@ -183,7 +187,7 @@ public final class CallSession: @unchecked Sendable {
             try buffer.samples.withUnsafeBufferPointer { try writer.append(writes, of: $0, to: track) }
             journaled[track] = timeline.written[track]
             // A buffer left out for a pause says that everything before the pause has come.
-            if phase == .paused, writes.isEmpty { queue?.pause(track) } else if let samples = journaled[track] { queue?.wrote(track, upTo: samples) }
+            if phase == .paused, writes.isEmpty { queue?.pause(track) } else if let samples = journaled[track], seemsOver == nil { queue?.wrote(track, upTo: samples) }
         } catch {
             // The recording ends here (`CallTimeline.place`): nothing more goes to either track.
             // The stop waits for this very delivery to return, so it is made from another thread.
@@ -221,6 +225,29 @@ public final class CallSession: @unchecked Sendable {
         }
     }
 
+    /// The call seems to have ended at `time`, on the clock's host time. It is recorded on, since that is
+    /// only asked, and what comes now is not transcribed until it is known: the user may be speaking to
+    /// somebody in the room.
+    public func seemsOver(since time: TimeInterval) {
+        lock.withLock {
+            guard phase != .ended, seemsOver == nil else { return }
+            seemsOver = time
+            let now = clock.hostTime()
+            do { try writer.record(.mark(CallMark(.endSuspected, at: timeline.time(at: time, now: now)))) } catch {
+                dlog("Notetaker", "a mark could not be journaled: \(logged(error))", level: .error)
+            }
+        }
+    }
+
+    /// It goes on after all, and so do its lines.
+    public func goesOn() {
+        lock.withLock {
+            guard seemsOver != nil, phase != .ended else { return }
+            seemsOver = nil
+            queue.map(tell)
+        }
+    }
+
     /// Ends the recording and returns once its journal is closed and flushed, `trouble` saying so
     /// when it was not: the user's
     /// stop, the Mac about to sleep, and a quit, logout or shutdown that goes ahead are all
@@ -229,6 +256,10 @@ public final class CallSession: @unchecked Sendable {
     ///
     /// `ending` is who asks. A write that failed before they did has ended the recording already,
     /// and its own stop may come second.
+    ///
+    /// One that comes while the call seems to be over (`seemsOver`), whoever asks, ends the recording there
+    /// and not now: what was recorded since is taken back, and the lines that began after it with it. A line
+    /// that was being said then stays whole.
     public func stop(_ ending: CallEnding = .asked) {
         let asked = clock.hostTime(), date = clock.date()
         stopping.lock()
@@ -242,7 +273,8 @@ public final class CallSession: @unchecked Sendable {
         // After a failed write the silence owed is counted from samples that never reached the
         // file, so it is dropped and the shorter track left as a crash would leave it, for the
         // encoder to fill (`CallTracks.samples`).
-        let owed = timeline.end(at: asked, now: clock.hostTime())
+        let over = seemsOver
+        let owed = timeline.end(at: over ?? asked, now: clock.hostTime())
         if trouble == nil {
             do {
                 for (track, count) in owed {
@@ -253,8 +285,24 @@ public final class CallSession: @unchecked Sendable {
                 fail(error)
             }
         }
+        if let over, trouble == nil {
+            let end = timeline.time(at: over, now: over)
+            let last = queue?.isOver(at: CallTimeline.frames(end)) ?? [:]
+            do {
+                for track in CallTrack.allCases {
+                    let last = last[track] ?? CallTimeline.frames(end)
+                    // The queue takes them out too, but a quit does not wait for it, and the next launch
+                    // would look for their audio.
+                    for line in transcript.lines where line.track == track && !line.isEdited && CallTimeline.frames(line.start) >= last {
+                        try writer.record(.lineRemoved(line.id))
+                    }
+                    try writer.cut(track, to: last)
+                    journaled[track] = journaled[track].map { min($0, last) }
+                }
+            } catch { fail(error) }
+        }
         // Without this record the end is read off the files' times (`CallKeeping.ended`).
-        do { try writer.record(.ended(date)) } catch { fail(error) }
+        do { try writer.record(.ended(over.map { date.addingTimeInterval($0 - asked) } ?? date)) } catch { fail(error) }
         do {
             try writer.synchronize()
         } catch {
@@ -304,7 +352,7 @@ public final class CallSession: @unchecked Sendable {
     func transcribe(with queue: CallTranscriptionQueue) {
         lock.withLock {
             self.queue = queue
-            if phase == .ended { endLines(queue) } else { tell(queue) }
+            if phase == .ended { endLines(queue) } else if seemsOver == nil { tell(queue) }
         }
     }
 

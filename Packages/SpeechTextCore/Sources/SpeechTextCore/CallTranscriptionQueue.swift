@@ -92,6 +92,10 @@ actor CallTranscriptionQueue {
         /// Where each pause of the user's is in the tracks.
         var pauses: [CallTrack: [Int]] = [:]
         var isOver = false
+        /// Where the tracks end when the recording went on past the call: nothing after it is anybody's line.
+        var last: [CallTrack: Int]?
+        /// What is a line of each track's by now.
+        var utterances: [CallTrack: [Range<Int>]] = [:]
     }
 
     private nonisolated let recording = OSAllocatedUnfairLock(initialState: Recording())
@@ -117,6 +121,20 @@ actor CallTranscriptionQueue {
             return true
         }
         if isNew { written.continuation.yield() }
+    }
+
+    /// The call ended at `end`, and the recording is to be cut back to what this returns: there, or where
+    /// the line that was being said ends. Asked before it is cut, and before `end()`.
+    nonisolated func isOver(at end: Int) -> [CallTrack: Int] {
+        recording.withLock { state in
+            var last: [CallTrack: Int] = [:]
+            for track in CallTrack.allCases {
+                last[track] = state.utterances[track, default: []].first { $0.contains(end) }?.upperBound ?? end
+                state.pauses[track]?.removeAll { $0 >= last[track]! }
+            }
+            state.last = last
+            return last
+        }
     }
 
     /// Nothing more is written.
@@ -157,6 +175,10 @@ actor CallTranscriptionQueue {
             while !isGivenUp, let (track, frames, end) = nextWindow() { await hear(frames, of: track, end: end) }
             if isGivenUp || ears.values.allSatisfy(\.isDone) { break }
         }
+        // Lines of what was said after the call, heard before anyone knew that it was over.
+        if let last = recording.withLock({ $0.last }) {
+            for line in transcript.lines where CallTimeline.frames(line.start) >= last[line.track]! { await change(transcript.remove(line.id)) }
+        }
         isHeard = true
         queued.continuation.yield()
     }
@@ -172,7 +194,7 @@ actor CallTranscriptionQueue {
             ($0.value.cutter.position, $0.key.rawValue) < ($1.value.cutter.position, $1.key.rawValue)
         }
         for (track, ear) in behind {
-            let from = ear.cutter.position, samples = state.samples[track] ?? 0
+            let from = ear.cutter.position, samples = min(state.samples[track] ?? 0, state.last?[track] ?? .max)
             let pause = state.pauses[track]?.dropFirst(ear.pauses).first
             if let end = pause ?? (state.isOver ? max(samples, from) : nil), from + UtteranceCutter.window >= end {
                 return (track, from..<end, pause == nil ? .recording : .pause)
@@ -190,6 +212,8 @@ actor CallTranscriptionQueue {
     private func hear(_ frames: Range<Int>, of track: CallTrack, end: End?) async {
         if !frames.isEmpty {
             guard let pcm = samples(frames, of: track) else {
+                // Cut back under this very window: what is left of it is asked for next.
+                if let last = recording.withLock({ $0.last?[track] }), frames.upperBound > last { return }
                 // Not for the detector to mend: the audio itself is not there to read. What was not
                 // cut yet is left to the next launch, with the rest of the track.
                 ears[track]!.isDone = true
@@ -218,7 +242,13 @@ actor CallTranscriptionQueue {
         }
     }
 
-    private func cut(_ frames: Range<Int>, of track: CallTrack) async {
+    private func cut(_ whole: Range<Int>, of track: CallTrack) async {
+        let frames = recording.withLock { state in
+            let frames = whole.clamped(to: 0..<(state.last?[track] ?? .max))
+            state.utterances[track, default: []].append(frames)
+            return frames
+        }
+        guard !frames.isEmpty else { return }
         let line = CallLine(track: track, speaker: track == .microphone ? CallLine.user : 1,
                             start: CallTimeline.time(ofFrame: frames.lowerBound), end: CallTimeline.time(ofFrame: frames.upperBound),
                             text: "", missing: .waiting)

@@ -28,7 +28,7 @@ public struct AudioProcess: Equatable, Sendable {
 /// only records may be a dictation tool, which holds a microphone all day, or a voice note.
 public enum CallApps {
     /// The processes that record for a call.
-    private static func recorders(_ processes: [AudioProcess]) -> [AudioProcess] {
+    static func recorders(_ processes: [AudioProcess]) -> [AudioProcess] {
         processes.filter { one in
             one.isRecording && (one.isPlaying || processes.contains { $0.isPlaying && $0.app != nil && $0.app == one.app })
         }

@@ -472,6 +472,106 @@ final class CaptureWatchTests: XCTestCase {
 
 // MARK: - Who is on the call (CallApps.swift)
 
+// MARK: - Whether the call is over (CallEndWatch.swift)
+
+final class CallEndWatchTests: XCTestCase {
+
+    private let slack = "/Applications/Slack.app", chrome = "/Applications/Google Chrome.app", tool = "/Applications/Dictation.app"
+    private func process(_ app: String?, records: Bool = false, plays: Bool = false, pid: Int32 = 1) -> AudioProcess {
+        AudioProcess(pid: pid, app: app, isRecording: records, isPlaying: plays)
+    }
+
+    /// Looks once a second at what `script` says of that second.
+    private func watch(_ seconds: Range<Int>, _ watch: inout CallEndWatch, _ script: (Int) -> [AudioProcess]) -> [CallEndWatch.Verdict] {
+        seconds.map { second in
+            watch.look(script(second), at: Double(second))
+            return watch.verdict(at: Double(second))
+        }
+    }
+
+    /// The call in Slack of 2026-12-28: it let go of the microphone as it was hung up and its sound went on
+    /// for 8 s. It is asked 8 s after that, stops 30 s later, and ended with the microphone.
+    func testACallThatIsHungUp() {
+        var one = CallEndWatch()
+        let verdicts = watch(0..<200, &one) { second in
+            // A helper records and the app itself plays.
+            [process(slack, records: true, pid: 2), process(slack, plays: true)].filter { $0.isRecording ? second < 100 : second < 108 }
+        }
+        XCTAssertEqual(verdicts.firstIndex { $0 != .goesOn }, 115)
+        XCTAssertEqual(verdicts[115], .asks(30))
+        XCTAssertEqual(verdicts[144], .asks(1))
+        XCTAssertEqual(verdicts.firstIndex(of: .over), 145)
+        XCTAssertEqual(one.endedAt, 99)
+    }
+
+    /// What ends no call: a mute that lets go of the microphone, a change of headset, a call that comes
+    /// back while it is asked about. One muted for long ended with its sound.
+    func testWhatEndsNothing() {
+        var one = CallEndWatch()
+        XCTAssertEqual(Set(watch(0..<900, &one) { [process(chrome, records: $0 < 60, plays: true)] }.map { "\($0)" }), ["goesOn"])
+        XCTAssertEqual(watch(900..<920, &one) { _ in [] }.last, .asks(18))
+        XCTAssertEqual(one.endedAt, 899)
+
+        var other = CallEndWatch()
+        let verdicts = watch(0..<100, &other) { (30..<36).contains($0) || (50..<65).contains($0) ? [] : [process(slack, records: true, plays: true)] }
+        XCTAssertTrue(verdicts[..<57].allSatisfy { $0 == .goesOn })
+        XCTAssertEqual(verdicts[60], .asks(27))
+        XCTAssertTrue(verdicts[65...].allSatisfy { $0 == .goesOn })
+        XCTAssertNil(other.endedAt)
+    }
+
+    /// A message that rings after the hang-up, for as long as the app keeps its sound open, changes neither
+    /// the question nor when the call ended. One muted that plays again after a gap is on it still.
+    func testASoundAfterTheEnd() {
+        var one = CallEndWatch()
+        let verdicts = watch(0..<200, &one) { second in
+            [process(slack, records: second < 100, plays: second < 108 || (112..<121).contains(second) || (130..<140).contains(second))].filter { $0.isRecording || $0.isPlaying }
+        }
+        XCTAssertEqual(verdicts.firstIndex { $0 != .goesOn }, 115)
+        XCTAssertEqual(verdicts.firstIndex(of: .over), 145)
+        XCTAssertEqual(one.endedAt, 99)
+
+        var muted = CallEndWatch()
+        let others = watch(0..<200, &muted) { second in (60..<70).contains(second) ? [] : [process(slack, records: second < 40, plays: true)] }
+        XCTAssertNotEqual(others[80], .goesOn)
+        XCTAssertTrue(others[86...].allSatisfy { $0 == .goesOn })
+    }
+
+    /// A call that somebody takes long after a recording of something else began is not what is recorded;
+    /// one that follows another is.
+    func testACallThatComesLater() {
+        var room = CallEndWatch()
+        XCTAssertTrue(watch(0..<900, &room) { (600..<700).contains($0) ? [process(slack, records: true, plays: true)] : [] }.allSatisfy { $0 == .goesOn })
+        var moved = CallEndWatch()
+        let verdicts = watch(0..<900, &moved) { $0 < 600 ? [process(slack, records: true, plays: true)] : $0 < 700 ? [process(chrome, records: true, plays: true)] : [] }
+        XCTAssertEqual(verdicts.firstIndex(of: .over), 737)
+    }
+
+    /// Who is on no call says nothing of one: a video, a dictation tool that plays its sound with a sentence.
+    /// Nothing of a tool's keeps a call alive either.
+    func testWhoIsOnNoCall() {
+        var video = CallEndWatch()
+        XCTAssertTrue(watch(0..<200, &video) { $0 < 100 ? [process(chrome, plays: true)] : [] }.allSatisfy { $0 == .goesOn })
+        var sentence = CallEndWatch()
+        XCTAssertTrue(watch(0..<200, &sentence) { (20..<28).contains($0) ? [process(tool, records: true, plays: true)] : [] }.allSatisfy { $0 == .goesOn })
+        var call = CallEndWatch()
+        let verdicts = watch(0..<200, &call) { [process(tool, records: true, pid: 3)] + ($0 < 100 ? [process(slack, records: true, plays: true)] : []) }
+        XCTAssertEqual(verdicts.firstIndex(of: .over), 137)
+    }
+
+    /// Kept, it is not asked about again until somebody is on a call again. A service of the system's is
+    /// known by its process.
+    func testKeptUntilTheNextCall() {
+        var one = CallEndWatch()
+        func script(_ second: Int) -> [AudioProcess] { second < 50 || (300..<330).contains(second) ? [process(nil, records: true, plays: true, pid: 9)] : [] }
+        XCTAssertEqual(watch(0..<60, &one, script).last, .asks(28))
+        one.keep()
+        XCTAssertNil(one.endedAt)
+        XCTAssertTrue(watch(60..<330, &one, script).allSatisfy { $0 == .goesOn })
+        XCTAssertEqual(watch(330..<400, &one, script).firstIndex(of: .over), 37)
+    }
+}
+
 final class CallAppsTests: XCTestCase {
 
     private let zoom = "/Applications/zoom.us.app", chrome = "/Applications/Google Chrome.app", tool = "/Applications/Dictation.app"

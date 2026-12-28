@@ -639,6 +639,82 @@ final class CallTranscriptionTests: XCTestCase {
         }
     }
 
+    /// Over at 6 s, recorded until 14 s: what came since is in neither the recording nor the lines, also what
+    /// was sent before anyone knew; the line being said as it ended stays whole. Asked about and gone on
+    /// with, all of it is there.
+    func testARecordingThatEndsWithItsCall() async throws {
+        for goesOn in [false, true] {
+            let mac = try mac("\(goesOn)")
+            try await mac.start(folder: mac.folder)
+            let begun = 5_000 + mac.clock.elapsed
+            talk(mac)
+            // `m8 m9` was said by then, after the end.
+            await until("the lines") { texts(mac) == Self.said }
+            mac.session.seemsOver(since: begun + 6)
+            mac.play(2, [.microphone], quiet: true)
+            mac.play(1, [], quiet: true)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(texts(mac), Self.said, "nothing more is heard while it is asked")
+            if goesOn { mac.session.goesOn() }
+            await mac.notetaker.stop(goesOn ? .asked : .callEnded)
+            let outcome = await ended(mac, await mac.notetaker.outcome(of: mac.session)), note = try mac.note(outcome.note)
+            XCTAssertEqual(outcome.state, .final)
+            XCTAssertEqual(mac.session.ending, goesOn ? .asked : .callEnded)
+            XCTAssertEqual(note.lines.map(\.text), goesOn ? Self.said + ["m12 m13"] : ["m1 m2", "c4 c5 c6"])
+            let file = try FakeEncoder.file(XCTUnwrap(outcome.audio))
+            // The line of the call's last words goes on for a window past them.
+            XCTAssertEqual(Double(file.samples) / 16_000, goesOn ? 14 : 6, accuracy: 0.6)
+            XCTAssertEqual(note.frontMatter.text("ended"), goesOn ? "2026-11-25T14:02:31+02:00" : "2026-11-25T14:02:23+02:00")
+        }
+    }
+
+    /// A line of one track that goes on past the end keeps its audio, and does not keep one that the other
+    /// track begins meanwhile. Any stop is a yes to the question, and what it takes out is out of the
+    /// journal by the time it returns, for a quit that waits for no more.
+    func testALineAcrossTheEnd() async throws {
+        let mac = try mac(waits: Self.gone)
+        try await mac.start(folder: mac.folder)
+        let begun = 5_000 + mac.clock.elapsed
+        talk(mac)
+        await until("the lines") { texts(mac) == Self.said }
+        // In the middle of `m1 m2`: the call's line begins after it, and so does the user's next.
+        mac.session.seemsOver(since: begun + 1)
+        await mac.notetaker.stop()
+        let found = try journal(mac)
+        XCTAssertEqual(found.lines.map(\.text), ["m1 m2"])
+        XCTAssertEqual(found.samples[.microphone], CallTimeline.frames(try XCTUnwrap(found.lines.first).end))
+        XCTAssertEqual(found.samples[.call], 16_000)
+        let outcome = await ended(mac, await mac.notetaker.outcome(of: mac.session))
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), ["m1 m2"])
+    }
+
+    /// The same when the end comes in a pause, and when a crash comes instead of the answer: then all of it
+    /// is kept.
+    func testAnEndInAPauseAndAnEndNobodyAnswered() async throws {
+        let mac = try mac("paused")
+        try await mac.start(folder: mac.folder)
+        let begun = 5_000 + mac.clock.elapsed
+        mac.play(3, [.microphone], quiet: true)
+        mac.session.pause()
+        mac.play(5, [], recorded: false, quiet: true)
+        mac.session.seemsOver(since: begun + 5)
+        mac.play(2, [], recorded: false, quiet: true)
+        await mac.notetaker.stop(.callEnded)
+        let outcome = await ended(mac, await mac.notetaker.outcome(of: mac.session))
+        XCTAssertEqual(outcome.state, .final)
+        XCTAssertEqual(try mac.note(outcome.note).lines.map(\.text), ["m1 m2 m3"])
+        XCTAssertEqual(try FakeEncoder.file(XCTUnwrap(outcome.audio)).samples, 48_000)
+
+        let gone = try self.mac("gone", waits: Self.gone)
+        try await gone.start(folder: gone.folder)
+        gone.play(2, [.microphone], quiet: true)
+        gone.session.seemsOver(since: 5_000 + gone.clock.elapsed - 1)
+        gone.play(2, [], quiet: true)
+        XCTAssertEqual(try journal(gone).marks.map(\.kind), [.endSuspected])
+        XCTAssertEqual(try journal(gone).samples[.call], 64_000)
+    }
+
     /// A tap that delivers nothing is not waited for by the microphone.
     func testAMicrophoneWithoutTheCallIsHeard() async throws {
         let mac = try mac()

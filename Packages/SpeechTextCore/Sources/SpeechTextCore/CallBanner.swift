@@ -28,6 +28,8 @@ public struct CallBanner: Equatable, Sendable {
     public enum State: Equatable, Sendable {
         case recording(TimeInterval)
         case paused(TimeInterval)
+        /// The call seems to be over, and the recording stops in so many seconds.
+        case ending(TimeInterval)
         /// The recording has ended, and its file and note are being made.
         case saving
         /// In the notes folder.
@@ -47,7 +49,7 @@ public struct CallBanner: Equatable, Sendable {
     }
 
     public enum Button: String, CaseIterable, Sendable {
-        case pause, resume, stop, open, chooseFolder, tryAgain, close, openSettings
+        case pause, resume, stop, keepRecording, open, chooseFolder, tryAgain, close, openSettings
     }
 
     /// How long a line that goes by itself stays. A first guess: long enough to read it and
@@ -76,14 +78,24 @@ public struct CallBanner: Equatable, Sendable {
 
     /// A call whose note is not written yet. `isStopping` is a stop the user asked for that the
     /// session has not made yet: it waits for the captures and the disk, and the click has to
-    /// show at once. `unheard` is the session's `missing` with what `CallTrackCapture.isUnheard` says.
+    /// show at once. `end` is what the call app says of the call. `unheard` is the session's `missing` with what `CallTrackCapture.isUnheard` says.
     public init(callName: String, phase: CallPhase, recorded: TimeInterval, isStopping: Bool, ending: CallEnding?, unheard: Set<CallTrack> = [],
-                lines: CallLinesTrouble? = nil, sent: String? = nil) {
+                lines: CallLinesTrouble? = nil, sent: String? = nil, end: CallEndWatch.Verdict = .goesOn) {
         let state: State = switch phase {
         case _ where isStopping: .saving
         case .recording: .recording(recorded)
         case .paused: .paused(recorded)
         case .ended: .saving
+        }
+        // Asked over everything else: what is wrong with a call that has ended mends nothing.
+        let left: TimeInterval? = switch end {
+        case .goesOn: nil
+        case .asks(let left): left
+        case .over: 0
+        }
+        if let left, phase != .ended, !isStopping {
+            self.init(state: .ending(left), callName: callName)
+            return
         }
         self.init(state: state, callName: callName, ending: ending ?? .asked, unheard: unheard, lines: lines, sent: sent)
     }
@@ -112,7 +124,7 @@ public struct CallBanner: Equatable, Sendable {
 
     /// Whether the line goes after `closingSeconds`. One about something the user did does; one
     /// about something they did not, or that asks them something, stays until it is closed.
-    public var goesByItself: Bool { state == .saved && ending == .asked && lateTrouble == nil }
+    public var goesByItself: Bool { state == .saved && (ending == .asked || ending == .callEnded) && lateTrouble == nil }
 
     public var buttons: [Button] {
         let open: [Button] = note == nil ? [] : [.open]
@@ -120,6 +132,7 @@ public struct CallBanner: Equatable, Sendable {
         // The permission is the one thing about a silent call that the user can look at and mend.
         case .recording: unheard.contains(.call) ? [.openSettings, .pause, .stop] : [.pause, .stop]
         case .paused: [.resume, .stop]
+        case .ending: [.keepRecording, .stop]
         case .saving: []
         case .saved: goesByItself ? open : open + [.close]
         case .asksForFolder: [.chooseFolder, .close]
@@ -134,6 +147,7 @@ public struct CallBanner: Equatable, Sendable {
         switch state {
         case .recording: localized("Taking notes · \(callName)")
         case .paused: localized("Paused · \(callName)")
+        case .ending: localized("Call ended? · \(callName)")
         case .saving: localized("Saving notes…")
         case .saved: localized("Notes saved · \(callName)")
         case .asksForFolder: localized("Where should these notes go?")
@@ -154,7 +168,8 @@ public struct CallBanner: Equatable, Sendable {
     public var detail: String? {
         var sentences: [String] = []
         switch (state, ending) {
-        case (.recording, _), (.paused, _), (_, .asked): break
+        case (.recording, _), (.paused, _), (.ending, _), (_, .asked): break
+        case (_, .callEnded): sentences.append(localized("The recording ended with the call."))
         case (_, .sleep): sentences.append(localized("The recording ended when your Mac went to sleep."))
         // Said once when the disk that ended the recording is what is in the way of saving it.
         case (.unsaved(let trouble), .trouble(let same)) where trouble == same: break
@@ -172,6 +187,8 @@ public struct CallBanner: Equatable, Sendable {
         switch state {
         case .recording: sentences += [sent, Self.silence(of: unheard), Self.words(for: lines)].compactMap { $0 }
         case .paused: sentences += [sent, Self.words(for: lines)].compactMap { $0 }
+        case .ending(let left):
+            sentences.append(localized("Stopping in \(Int(left.rounded(.up))) s. What was recorded after the call isn't kept."))
         case .saving, .saved: break
         case .asksForFolder:
             sentences.append(localized("They're kept on this Mac until you choose a folder."))
@@ -232,6 +249,7 @@ extension CallBanner.Button {
         case .pause: localized("Pause")
         case .resume: localized("Resume")
         case .stop: localized("Stop")
+        case .keepRecording: localized("Keep Recording")
         case .open: localized("Open")
         case .chooseFolder: localized("Choose Folder…")
         case .tryAgain: localized("Try Again")

@@ -175,6 +175,7 @@ final class NotetakerController {
         else { return }
         self.captures = captures
         recording = call
+        endWatch = CallEndWatch()
         // As a dictation's start does: loaded by the time the first line is cut.
         let engine = CallEngine.current(Self.settings.engine)
         if engine.id == .local, engine.lack == nil { LocalSTT.prewarm(engine.modelID) }
@@ -199,10 +200,10 @@ final class NotetakerController {
     /// Off the main thread, as everything that asks Core Audio: it may take its time to answer.
     private nonisolated static func callName() async -> String { CallApps.name(AudioProcesses.all()) }
 
-    func stop() async {
+    func stop(_ ending: CallEnding = .asked) async {
         isStopping = true
         refresh()
-        await notetaker.stop()
+        await notetaker.stop(ending)
         isStopping = false
         refresh()
     }
@@ -217,6 +218,9 @@ final class NotetakerController {
     @ObservationIgnored private var recording: CallSession?
     /// What `recording` is recorded with, to ask whether it is heard; none for a scripted call.
     @ObservationIgnored private var captures: [CallTrackCapture] = []
+    /// Whether the app that holds the call still does; a scripted call has none.
+    @ObservationIgnored private var endWatch = CallEndWatch()
+    @ObservationIgnored private var isLookingForEnd = false
     @ObservationIgnored private var ended: [UUID: Ended] = [:]
     @ObservationIgnored private var banners = CallBanners()
     /// Pauses and resumes, one after the other and off the main thread: each waits for the
@@ -281,6 +285,10 @@ final class NotetakerController {
         case .pause: change { $0.pause() }
         case .resume: change { $0.resume() }
         case .stop: Task { await stop() }
+        case .keepRecording:
+            endWatch.keep()
+            change { $0.goesOn() }
+            refresh()
         case .open:
             if let note = id.flatMap({ banners.banner(for: $0)?.note }) { Self.open(note) }
             id.map(close)
@@ -337,15 +345,41 @@ final class NotetakerController {
     @ObservationIgnored private var strip: NotetakerStripPanel?
     @ObservationIgnored private var ticker: Timer?
 
+    /// Asks what records and plays, off the main thread as everything that asks Core Audio, and goes by
+    /// what that says of the call's end (docs/decisions.md › The end of a call is asked about).
+    private func lookForEnd(of call: CallSession) {
+        guard !isLookingForEnd, !captures.isEmpty else { return }
+        isLookingForEnd = true
+        Task {
+            let processes = await Task.detached(priority: .utility) { AudioProcesses.all() }.value
+            isLookingForEnd = false
+            guard recording === call, !isStopping else { return }
+            let now = CallClock.system.hostTime(), before = endWatch.endedAt
+            endWatch.look(processes, at: now)
+            switch (before, endWatch.endedAt) {
+            case (nil, let time?):
+                dlog("Notetaker", "the call seems to be over since \(Int(now - time)) s")
+                presses.async { call.seemsOver(since: time) }
+            case (_?, nil):
+                dlog("Notetaker", "the call goes on after all")
+                presses.async { call.goesOn() }
+            default: break
+            }
+            if endWatch.verdict(at: now) == .over { await stop(.callEnded) } else if (before == nil) != (endWatch.endedAt == nil) { refresh() }
+        }
+    }
+
     /// Has the strip show what there is to show now. Everything that changes that calls it, and
     /// while the strip is up so does a timer, once a second: for the time recorded, for a
     /// recording that ended by itself, and for a strip something has come to stand on.
     private func refresh() {
         page.refresh(stopping: isStopping ? recording : nil)
         if let call = recording {
+            if call.phase != .ended { lookForEnd(of: call) }
             let banner = CallBanner(callName: call.name, phase: call.phase, recorded: call.recorded, isStopping: isStopping,
                                     ending: call.ending, unheard: call.missing.union(captures.filter(\.isUnheard).map(\.track)),
-                                    lines: notetaker.linesTrouble(of: call), sent: call.sent)
+                                    lines: notetaker.linesTrouble(of: call), sent: call.sent,
+                                    end: endWatch.verdict(at: CallClock.system.hostTime()))
             if call.phase == .ended {
                 (recording, captures) = (nil, [])
                 banners.show(underWay: nil)

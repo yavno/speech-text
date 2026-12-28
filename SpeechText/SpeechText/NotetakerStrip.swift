@@ -102,6 +102,7 @@ struct NotetakerStripView: View {
         // What resuming does here, as the Record Window's knob: recording goes on.
         case .resume: "record.circle"
         case .stop: "stop.fill"
+        case .keepRecording: "record.circle"
         case .close: "xmark"
         case .open: "doc.text"
         case .chooseFolder: "folder"
@@ -191,6 +192,7 @@ struct NotetakerStripView: View {
         // Red, as the menu bar icon is and for the same reason.
         case .recording: Circle().fill(skin == .techno ? techno.phosphor : AccentColor.transport(AccentColor.neutral)).frame(width: 9, height: 9)
         case .paused: symbol("pause.fill", faint)
+        case .ending: symbol("phone.down", ink)
         case .saving: ProgressView().controlSize(.small)
             // The device's display is dark whatever the Mac's appearance.
             .environment(\.colorScheme, skin == .techno ? .dark : colorScheme)

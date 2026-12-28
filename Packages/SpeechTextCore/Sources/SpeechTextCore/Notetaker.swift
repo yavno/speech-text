@@ -229,12 +229,12 @@ public final class Notetaker {
     /// captures and the disk, so it is made on a thread that may wait: not this one, which draws
     /// the menu, none of Swift's own, and none of the shared queue's, which questions to a folder
     /// that hangs may hold.
-    public func stop() async {
+    public func stop(_ ending: CallEnding = .asked) async {
         await started()
         guard let call else { return }
         await withCheckedContinuation { waiter in
             Self.stops.async {
-                call.stop()
+                call.stop(ending)
                 waiter.resume()
             }
         }

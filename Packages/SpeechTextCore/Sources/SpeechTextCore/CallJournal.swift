@@ -503,6 +503,17 @@ public final class CallJournalWriter: @unchecked Sendable {
         }
     }
 
+    /// Takes back what a track has past `samples`: what was recorded after the call was over.
+    public func cut(_ track: CallTrack, to samples: Int) throws {
+        try locked {
+            let handle = tracks[track]!, length = UInt64(max(0, samples) * 2)
+            guard length < lengths[ObjectIdentifier(handle)] ?? 0 else { return }
+            try handle.truncate(atOffset: length)
+            try handle.seekToEnd()
+            lengths[ObjectIdentifier(handle)] = length
+        }
+    }
+
     /// A line, a change to one, a name, a mark or the end. The start and the stop have their
     /// own places: the start is written when the journal opens, the stop by `stop(audio:)`.
     public func record(_ record: CallJournalRecord) throws {

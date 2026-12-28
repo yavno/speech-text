@@ -59,6 +59,13 @@ public struct CallTranscript: Equatable, Sendable {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
+    /// Takes out a line that is no part of the call, unless a person has written it.
+    mutating func remove(_ id: UUID) -> CallJournalRecord? {
+        guard let index = lines.firstIndex(where: { $0.id == id }), !lines[index].isEdited else { return nil }
+        lines.remove(at: index)
+        return .lineRemoved(id)
+    }
+
     mutating func fail(_ id: UUID) -> CallJournalRecord? {
         guard let index = owed(id), lines[index].missing != .failed else { return nil }
         lines[index].missing = .failed

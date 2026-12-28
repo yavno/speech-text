@@ -3101,7 +3101,7 @@ enum WindowSnapshots {
         }
         let engine = CallEngine.current(NotetakerController.settings.engine)
         let states: [(String, NotetakerStrip)] = [
-            ("consent", .consent(engine.line)), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("saving", banner(.saving)),
+            ("consent", .consent(engine.line)), ("recording", banner(.recording(761))), ("paused", banner(.paused(761))), ("ending", banner(.ending(27))), ("saving", banner(.saving)),
             ("no-call-sound", banner(.recording(761), unheard: [.call])), ("no-microphone", banner(.recording(761), unheard: [.microphone])),
             ("begins", banner(.recording(3), sent: engine.sentShort)), ("lines-offline", banner(.recording(761), lines: .offline)),
             ("lines-late", banner(.recording(761), lines: .late)), ("lines-failing", banner(.recording(761), lines: .failing)),

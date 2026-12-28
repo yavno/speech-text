@@ -136,6 +136,18 @@ final class CallBannerTests: XCTestCase {
         XCTAssertEqual(banner.goesByItself, goes, line: line)
     }
 
+    func testTheEndIsAskedAbout() {
+        func banner(_ phase: CallPhase, isStopping: Bool = false) -> CallBanner {
+            CallBanner(callName: "Slack", phase: phase, recorded: 761, isStopping: isStopping, ending: nil, unheard: [.call], lines: .late, end: .asks(26.4))
+        }
+        for phase in [CallPhase.recording, .paused] {
+            assertSays(banner(phase), "Call ended? · Slack", "Stopping in 27 s. What was recorded after the call isn't kept.", [.keepRecording, .stop])
+        }
+        XCTAssertEqual(banner(.recording, isStopping: true).state, .saving)
+        XCTAssertEqual(banner(.ended).state, .saving)
+        assertSays(CallBanner(state: .saved, callName: "Slack", ending: .callEnded), "Notes saved · Slack", "The recording ended with the call.", [], goes: true)
+    }
+
     func testWhileTheCallRuns() {
         func banner(_ phase: CallPhase, isStopping: Bool = false, ending: CallEnding? = nil) -> CallBanner {
             CallBanner(callName: "Zoom", phase: phase, recorded: 761, isStopping: isStopping, ending: ending)
