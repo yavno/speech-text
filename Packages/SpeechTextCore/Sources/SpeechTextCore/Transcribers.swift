@@ -196,6 +196,13 @@ public enum STTTuning {
     /// (Scribe v2, 2026-12-24).
     static let callEchoLoss: Float = 8
 
+    /// How much quieter, in dB, a window is without the echo for the echo to be in it: at 3 dB it is as
+    /// loud as whatever else is there. A line with one such window is cleaned, and one where they are
+    /// `most` of its windows or more has its words compared with the others' (`callEchoWords`). First
+    /// guesses: no line of the user's was lost by them in the two calls above, and only one of those has
+    /// both people talking at once.
+    static let callEchoFound = (loss: Float(3), most: 0.5)
+
     /// How long before a line the echo filter begins to learn the room, for the line's sound.
     static let callEchoLessonSeconds: TimeInterval = 8
 

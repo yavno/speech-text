@@ -282,7 +282,7 @@ actor CallTranscriptionQueue {
         let pcm = sound.dropFirst(EchoFilter.delay + frames.lowerBound - from).prefix(frames.count)
             .map { Int16(max(-1, min(1, $0)) * 32_767) }.withUnsafeBytes { Data($0) }
         // The end of what the others said is in the beginning of any quick answer.
-        return (pcm, 2 * echoes >= windows)
+        return (pcm, Double(echoes) >= STTTuning.callEchoFound.most * Double(windows))
     }
 
     // MARK: From utterances to lines

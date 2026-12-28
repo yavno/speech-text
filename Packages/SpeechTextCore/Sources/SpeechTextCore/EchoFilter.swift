@@ -23,7 +23,7 @@ struct EchoFilter {
         /// The call was playing, and nothing but it is in the window.
         var isEcho: Bool { loss >= STTTuning.callEchoLoss }
         /// The echo is at least as loud as whatever else is in the window.
-        var hasEcho: Bool { loss >= 3 }
+        var hasEcho: Bool { loss >= STTTuning.callEchoFound.loss }
         /// What is left of the last `window` samples but `delay`, silence where all was echo.
         var sound: [Float] = []
     }
@@ -39,7 +39,9 @@ struct EchoFilter {
     /// call, so a longer memory finds less: over two calls on one Mac the median loss was 12 and 7 dB
     /// with this and 2 and 4 dB with 0.99 (2026-12-24).
     private static let fade = 0.95
-    /// The share of the echo found that is taken to be left over.
+    /// The share of the echo found that is taken to be left over. Of 261 echoed words in the two calls the
+    /// engine made 188 at 0.1, 136 at this and 47 at 0.5 with no window skipped; with the echo's own windows
+    /// skipped it was 30, 19 and 13, and this kept the most of the user's own words (2026-12-24).
     private static let share: Float = 0.25
     /// The call is silent under this: -66 dB.
     private static let silence: Float = 2.5e-7
